@@ -17,3 +17,5 @@ status: accepted
 - 领域单据（`Ticket`、`ComplianceReview`、`ApprovalRequest`）与 Agent 运行态共享同一 PostgreSQL ACID 事务，彻底消除分布式一致性问题。
 - 通过 `pyright`（strict）+ `ruff` + Pydantic v2 边界校验 + OpenAPI→TS 代码生成对冲 Python 动态类型重构风险。
 - 进程内严格划分 6 个深模块切缝（`intake_and_guard`、`domain_ledger`、`model_gateway`、`agent_workflow`、`delivery_and_audit`、`api`），未来若出现高并发网关瓶颈或长时异步作业需求，可沿模块切缝平滑抽离或叠加能力。
+
+> **演进注记**：一期法规知识库与多轮上下文方案已由 [ADR-0005](./0005-structured-compliance-rules-and-turn-rehydrated-context.md) 细化定稿——深模块由 6 个显式演进为 **7 个**（新增 `compliance_knowledge`），且一期法规检索确定采用结构化过滤 + PostgreSQL 原生 `pg_trgm`（一期不上 `pgvector`）。

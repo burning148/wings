@@ -16,3 +16,5 @@ status: accepted
 
 - **严守 LangGraph `interrupt()` 幂等铁律**：`AsyncPostgresSaver` 仅承载图执行恢复所需的短期检查点，不得取代领域实表作为查询或审计真相源；任何带副作用的写库动作（创建 `ApprovalRequest`、写入模拟外发记录）必须与 `interrupt()` 拆分在不同节点并配备业务幂等键，防止恢复时节点重跑产生重复副作用。
 - 离线评测与在线可观测路线相应对齐 LangGraph 开源生态（`openevals` / `agentevals` + Langfuse / OTel），不绑定商业版 LangSmith Platform。
+
+> **演进注记**：在线可观测性与离线评测体系已由 [ADR-0006](./0006-postgres-audit-otel-and-layered-eval-loop.md) 细化定稿——确立同库 PostgreSQL `agent_run_traces` / `audit_events` 为业务与审计唯一真相源，辅以可插拔 OTel Span 导出（默认零额外容器或单容器 Arize Phoenix，生产可切 Langfuse）。
