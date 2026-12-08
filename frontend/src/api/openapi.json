@@ -1,6 +1,271 @@
 {
   "components": {
     "schemas": {
+      "CityParametersSummary": {
+        "additionalProperties": false,
+        "description": "Aggregated active municipal labor parameters for a supported city (SH / SZ).",
+        "properties": {
+          "city_code": {
+            "enum": [
+              "SH",
+              "SZ"
+            ],
+            "title": "City Code",
+            "type": "string"
+          },
+          "city_name": {
+            "title": "City Name",
+            "type": "string"
+          },
+          "parameters": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "title": "Parameters",
+            "type": "object"
+          },
+          "rule_refs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Rule Refs",
+            "type": "array"
+          },
+          "rule_set_version": {
+            "title": "Rule Set Version",
+            "type": "string"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/ComplianceRuleView"
+            },
+            "title": "Rules",
+            "type": "array"
+          }
+        },
+        "required": [
+          "city_code",
+          "city_name",
+          "rule_set_version",
+          "parameters",
+          "rule_refs",
+          "rules"
+        ],
+        "title": "CityParametersSummary",
+        "type": "object"
+      },
+      "ComplianceRuleView": {
+        "additionalProperties": false,
+        "description": "Read-only authoritative view of a persisted ComplianceRule.",
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "citation_title": {
+            "title": "Citation Title",
+            "type": "string"
+          },
+          "effective_from": {
+            "format": "date",
+            "title": "Effective From",
+            "type": "string"
+          },
+          "effective_to": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective To"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "jurisdiction": {
+            "enum": [
+              "national",
+              "SH",
+              "SZ"
+            ],
+            "title": "Jurisdiction",
+            "type": "string"
+          },
+          "min_risk_level": {
+            "$ref": "#/components/schemas/RiskLevel"
+          },
+          "numeric_params": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "title": "Numeric Params",
+            "type": "object"
+          },
+          "rewrite_guidance": {
+            "title": "Rewrite Guidance",
+            "type": "string"
+          },
+          "rule_code": {
+            "title": "Rule Code",
+            "type": "string"
+          },
+          "rule_ref": {
+            "title": "Rule Ref",
+            "type": "string"
+          },
+          "rule_set_version": {
+            "title": "Rule Set Version",
+            "type": "string"
+          },
+          "search_keywords": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Search Keywords",
+            "type": "array"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "synonyms": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Synonyms",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule_code",
+          "version",
+          "rule_ref",
+          "jurisdiction",
+          "category",
+          "min_risk_level",
+          "title",
+          "citation_title",
+          "summary",
+          "rewrite_guidance",
+          "search_keywords",
+          "synonyms",
+          "numeric_params",
+          "effective_from",
+          "effective_to",
+          "is_active",
+          "rule_set_version"
+        ],
+        "title": "ComplianceRuleView",
+        "type": "object"
+      },
+      "ComplianceRulesListResponse": {
+        "additionalProperties": false,
+        "description": "Read-only response payload for the ComplianceRule version library.",
+        "properties": {
+          "city_parameters": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CityParametersSummary"
+            },
+            "title": "City Parameters",
+            "type": "object"
+          },
+          "empty_reason": {
+            "anyOf": [
+              {
+                "const": "unsupported_jurisdiction",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Empty Reason"
+          },
+          "rule_set_version": {
+            "title": "Rule Set Version",
+            "type": "string"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/ComplianceRuleView"
+            },
+            "title": "Rules",
+            "type": "array"
+          },
+          "supported_cities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Supported Cities",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rule_set_version",
+          "supported_cities",
+          "total",
+          "rules",
+          "city_parameters"
+        ],
+        "title": "ComplianceRulesListResponse",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
       "HealthzResponse": {
         "additionalProperties": false,
         "description": "Pure liveness response (no DB or external dependency checks).",
@@ -79,6 +344,16 @@
         "title": "ReadyzResponse",
         "type": "object"
       },
+      "RiskLevel": {
+        "description": "Compliance and dispute severity tier determining auto-close vs HITL approval.",
+        "enum": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "title": "RiskLevel",
+        "type": "string"
+      },
       "SystemInfoResponse": {
         "additionalProperties": false,
         "description": "Authenticated system runtime summary.",
@@ -121,6 +396,46 @@
         ],
         "title": "SystemInfoResponse",
         "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
       }
     }
   },
@@ -131,6 +446,87 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/compliance-rules": {
+      "get": {
+        "operationId": "listComplianceRules",
+        "parameters": [
+          {
+            "description": "Optional jurisdiction filter (national, SH, SZ, 上海, 深圳)",
+            "in": "query",
+            "name": "city_code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional jurisdiction filter (national, SH, SZ, 上海, 深圳)",
+              "title": "City Code"
+            }
+          },
+          {
+            "description": "Optional ComplianceRule category filter",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional ComplianceRule category filter",
+              "title": "Category"
+            }
+          },
+          {
+            "description": "When filtering by SH or SZ, also include national core redline rules",
+            "in": "query",
+            "name": "include_national",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "When filtering by SH or SZ, also include national core redline rules",
+              "title": "Include National",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceRulesListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List active Git-versioned ComplianceRules and SH/SZ municipal labor parameters",
+        "tags": [
+          "compliance-rules"
+        ]
+      }
+    },
     "/api/v1/system/info": {
       "get": {
         "operationId": "getSystemInfo",

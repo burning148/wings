@@ -3,15 +3,23 @@
 from __future__ import annotations
 
 import hmac
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from wings.api.config import AppSettings
 from wings.api.probes import DatabaseReadinessProbe, ReadinessProbe
+from wings.api.routes.compliance_rules import build_compliance_rules_router
 from wings.api.schemas import HealthzResponse, ReadyzResponse, SystemInfoResponse
 from wings.shared import ConfigurationError
 
@@ -110,10 +118,43 @@ def create_app(
         config_dir=effective_settings.config_dir,
     )
 
+    lifespan_state: dict[str, AsyncEngine | async_sessionmaker[AsyncSession] | None] = {
+        "engine": None,
+        "session_factory": None,
+    }
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
+        engine = create_async_engine(effective_settings.database_url, pool_pre_ping=True)
+        lifespan_state["engine"] = engine
+        lifespan_state["session_factory"] = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            yield
+        finally:
+            lifespan_state["session_factory"] = None
+            lifespan_state["engine"] = None
+            await engine.dispose()
+
+    async def get_db_session() -> AsyncIterator[AsyncSession]:
+        factory = lifespan_state["session_factory"]
+        if isinstance(factory, async_sessionmaker):
+            async with factory() as session:
+                yield session
+            return
+        # Fallback for ASGI test transports invoked without lifespan startup
+        ephemeral_engine = create_async_engine(effective_settings.database_url, pool_pre_ping=True)
+        ephemeral_factory = async_sessionmaker(ephemeral_engine, expire_on_commit=False)
+        try:
+            async with ephemeral_factory() as session:
+                yield session
+        finally:
+            await ephemeral_engine.dispose()
+
     app = FastAPI(
         title="Wings Agent Platform API",
         version=effective_settings.app_version,
         description="Flex-work compliance pre-review and service ticket triage platform.",
+        lifespan=lifespan,
     )
 
     verify_token = _build_token_dependency(effective_settings)
@@ -162,6 +203,13 @@ def create_app(
             sandbox_reset_enabled=effective_settings.sandbox_reset_enabled,
             modules=list(CANONICAL_MODULES),
         )
+
+    app.include_router(
+        build_compliance_rules_router(
+            get_session=get_db_session,
+            verify_token=verify_token,
+        )
+    )
 
     if effective_settings.frontend_dist_dir is not None:
         _mount_static_frontend(app, effective_settings.frontend_dist_dir)
