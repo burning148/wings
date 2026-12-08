@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import psycopg
 import pytest
-from alembic.config import Config
+from alembic.config import Config as AlembicConfig
 from alembic.script import ScriptDirectory
 
 from wings.api.app import create_app
@@ -26,19 +26,19 @@ DEFAULT_EVAL_DB_URL = (
 )
 
 
+def _get_expected_alembic_head() -> str:
+    script_dir = ScriptDirectory.from_config(AlembicConfig(str(resolve_alembic_ini_path())))
+    head = script_dir.get_current_head()
+    assert head is not None
+    return head
+
+
 def _get_eval_db_url() -> str:
     return (
         os.environ.get("WINGS_EVAL_DATABASE_URL")
         or os.environ.get("EVAL_DATABASE_URL")
         or DEFAULT_EVAL_DB_URL
     )
-
-
-def _get_expected_alembic_head() -> str:
-    alembic_cfg = Config(str(resolve_alembic_ini_path()))
-    head = ScriptDirectory.from_config(alembic_cfg).get_current_head()
-    assert head is not None
-    return head
 
 
 def _postgres_reachable(db_url: str) -> bool:
@@ -82,9 +82,10 @@ def test_serialized_alembic_upgrade_and_schema_isolation_on_real_wings_eval() ->
         trgm = conn.execute("SELECT extname FROM pg_extension WHERE extname = 'pg_trgm'").fetchone()
         assert trgm is not None and trgm[0] == "pg_trgm"
 
-        # 2. alembic_version exists in public schema and points to head
+        # 2. alembic_version exists in public schema and points to current head
+        expected_head = _get_expected_alembic_head()
         rev = conn.execute("SELECT version_num FROM public.alembic_version").fetchone()
-        assert rev is not None and rev[0] == _get_expected_alembic_head()
+        assert rev is not None and rev[0] == expected_head
 
         # 3. langgraph schema and its table remain completely untouched
         sentinel = conn.execute(
@@ -137,5 +138,6 @@ async def test_live_readyz_passes_against_migrated_wings_eval() -> None:
     body = resp.json()
     assert body["status"] == "ready"
     assert body["checks"]["database"]["ok"] is True
-    assert _get_expected_alembic_head() in body["checks"]["database"]["detail"]
+    expected_head = _get_expected_alembic_head()
+    assert expected_head in body["checks"]["database"]["detail"]
     assert body["checks"]["config"]["ok"] is True

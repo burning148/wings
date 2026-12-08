@@ -1,7 +1,7 @@
 """Create public.compliance_rules table with pg_trgm GIN index for deterministic rule retrieval.
 
 Revision ID: 20260401_0003
-Revises: 20260401_0001
+Revises: 20260401_0002
 Create Date: 2026-04-01 00:03:00
 """
 
@@ -14,7 +14,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "20260401_0003"
-down_revision: str | Sequence[str] | None = "20260401_0001"
+down_revision: str | Sequence[str] | None = "20260401_0002"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

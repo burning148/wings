@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import (
 from wings.api.config import AppSettings
 from wings.api.probes import DatabaseReadinessProbe, ReadinessProbe
 from wings.api.routes.compliance_rules import build_compliance_rules_router
+from wings.api.routes.sandbox import build_sandbox_router
 from wings.api.schemas import HealthzResponse, ReadyzResponse, SystemInfoResponse
 from wings.shared import ConfigurationError
 
@@ -210,6 +211,7 @@ def create_app(
             verify_token=verify_token,
         )
     )
+    app.include_router(build_sandbox_router(settings=effective_settings, verify_token=verify_token))
 
     if effective_settings.frontend_dist_dir is not None:
         _mount_static_frontend(app, effective_settings.frontend_dist_dir)

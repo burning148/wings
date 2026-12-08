@@ -354,6 +354,54 @@
         "title": "RiskLevel",
         "type": "string"
       },
+      "SandboxResetResponse": {
+        "additionalProperties": false,
+        "description": "Response payload returned after an idempotent Demo Sandbox reset.",
+        "properties": {
+          "anchor_date": {
+            "format": "date",
+            "title": "Anchor Date",
+            "type": "string"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "scenario_codes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scenario Codes",
+            "type": "array"
+          },
+          "scenario_count": {
+            "title": "Scenario Count",
+            "type": "integer"
+          },
+          "seed_version": {
+            "title": "Seed Version",
+            "type": "string"
+          },
+          "status": {
+            "const": "reset_completed",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "seed_version",
+          "anchor_date",
+          "counts",
+          "scenario_count",
+          "scenario_codes"
+        ],
+        "title": "SandboxResetResponse",
+        "type": "object"
+      },
       "SystemInfoResponse": {
         "additionalProperties": false,
         "description": "Authenticated system runtime summary.",
@@ -524,6 +572,27 @@
         "summary": "List active Git-versioned ComplianceRules and SH/SZ municipal labor parameters",
         "tags": [
           "compliance-rules"
+        ]
+      }
+    },
+    "/api/v1/sandbox/reset": {
+      "post": {
+        "operationId": "resetSandbox",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxResetResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Reset Sandbox",
+        "tags": [
+          "sandbox"
         ]
       }
     },
