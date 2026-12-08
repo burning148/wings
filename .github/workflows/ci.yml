@@ -1,0 +1,151 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+      - feat/phase1-agent-platform
+
+permissions:
+  contents: read
+
+jobs:
+  backend-static:
+    name: Backend Lint, Typecheck & DAG Guard
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Sync backend dependencies
+        run: uv sync --frozen
+      - name: Ruff lint
+        run: uv run ruff check .
+      - name: Ruff format check
+        run: uv run ruff format --check .
+      - name: Pyright strict
+        run: uv run pyright
+      - name: Module DAG import guard
+        run: uv run pytest tests/test_architecture_dag.py
+
+  frontend-static:
+    name: Frontend Lint, Typecheck & Vite Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: ESLint
+        run: npm run lint
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+      - name: Vite production build
+        run: npm run build
+
+  openapi-zero-drift:
+    name: OpenAPI 3.1 -> TypeScript Zero-Drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Verify backend OpenAPI 3.1 matches frontend/src/api/openapi.json
+        working-directory: backend
+        run: |
+          uv sync --frozen
+          uv run python scripts/export_openapi.py --check
+      - name: Verify frontend TypeScript schema matches openapi.json
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run api:check
+
+  secret-scan:
+    name: Gitleaks Secret Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  backend-test-postgres:
+    name: PostgreSQL Migration & Pytest Suite
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: wings
+          POSTGRES_PASSWORD: wings_ci_password
+          POSTGRES_DB: wings_demo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U wings -d wings_demo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://wings:wings_ci_password@127.0.0.1:5432/wings_demo
+      EVAL_DATABASE_URL: postgresql+psycopg://wings:wings_ci_password@127.0.0.1:5432/wings_eval
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Initialize wings_demo and wings_eval schemas
+        run: |
+          PGPASSWORD=wings_ci_password psql -h 127.0.0.1 -U wings -d wings_demo -v ON_ERROR_STOP=1 -f infra/postgres/init/01_init_databases.sql
+      - name: Sync backend dependencies
+        working-directory: backend
+        run: uv sync --frozen
+      - name: Run serialized Alembic upgrade on wings_demo
+        working-directory: backend
+        run: uv run python -m wings.api.bootstrap --migrate-only
+      - name: Run serialized Alembic upgrade on wings_eval
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+psycopg://wings:wings_ci_password@127.0.0.1:5432/wings_eval
+        run: uv run python -m wings.api.bootstrap --migrate-only
+      - name: Run full backend pytest suite against real PostgreSQL wings_eval
+        working-directory: backend
+        run: uv run pytest -v
+
+  docker-build:
+    name: Multi-Stage Docker Image Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

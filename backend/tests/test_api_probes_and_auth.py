@@ -1,0 +1,170 @@
+"""Behavior tests for wings.api app factory: probes, DEMO_ACCESS_TOKEN gate, and static hosting."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import httpx
+import pytest
+from pydantic import SecretStr
+
+from wings.api.app import create_app
+from wings.api.config import AppSettings
+from wings.api.probes import ReadinessCheckResult, ReadinessReport
+from wings.shared import ConfigurationError
+
+
+class _StubReadinessProbe:
+    def __init__(self, *, ready: bool, detail: str = "ok", explode: bool = False) -> None:
+        self._ready = ready
+        self._detail = detail
+        self._explode = explode
+        self.calls = 0
+
+    async def check(self) -> ReadinessReport:
+        self.calls += 1
+        if self._explode:
+            raise RuntimeError("DB unreachable")
+        return ReadinessReport(
+            ready=self._ready,
+            checks={
+                "database": ReadinessCheckResult(ok=self._ready, detail=self._detail),
+                "config": ReadinessCheckResult(ok=True, detail="loaded"),
+            },
+        )
+
+
+async def test_healthz_is_pure_liveness_without_touching_readiness_probe() -> None:
+    probe = _StubReadinessProbe(ready=False, explode=True)
+    app = create_app(AppSettings(app_env="local"), readiness_probe=probe)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        resp = await client.get("/healthz")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "ok"
+    assert body["service"] == "wings"
+    assert body["app_env"] == "local"
+    assert probe.calls == 0
+
+
+async def test_readyz_reflects_probe_status_200_and_503() -> None:
+    healthy_probe = _StubReadinessProbe(ready=True, detail="alembic head verified")
+    healthy_app = create_app(AppSettings(app_env="local"), readiness_probe=healthy_probe)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=healthy_app), base_url="http://testserver"
+    ) as client:
+        ok_resp = await client.get("/readyz")
+
+    assert ok_resp.status_code == 200
+    assert ok_resp.json()["status"] == "ready"
+    assert ok_resp.json()["checks"]["database"]["ok"] is True
+
+    degraded_probe = _StubReadinessProbe(ready=False, detail="pending migration")
+    degraded_app = create_app(AppSettings(app_env="local"), readiness_probe=degraded_probe)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=degraded_app), base_url="http://testserver"
+    ) as client:
+        fail_resp = await client.get("/readyz")
+
+    assert fail_resp.status_code == 503
+    assert fail_resp.json()["status"] == "not_ready"
+    assert fail_resp.json()["checks"]["database"]["ok"] is False
+
+
+def test_non_local_env_requires_demo_access_token_fail_fast() -> None:
+    for env in ("demo", "staging", "production"):
+        with pytest.raises(ConfigurationError):
+            create_app(AppSettings(app_env=env, demo_access_token=None))
+
+
+async def test_demo_access_token_gate_protects_api_but_exempts_probes() -> None:
+    probe = _StubReadinessProbe(ready=True)
+    settings = AppSettings(
+        app_env="demo",
+        demo_access_token=SecretStr("secret-demo-token-123"),
+    )
+    app = create_app(settings, readiness_probe=probe)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        # Probes always bypass token auth
+        assert (await client.get("/healthz")).status_code == 200
+        assert (await client.get("/readyz")).status_code == 200
+
+        # API requires valid token
+        assert (await client.get("/api/v1/system/info")).status_code == 401
+        assert (
+            await client.get(
+                "/api/v1/system/info",
+                headers={"Authorization": "Bearer wrong-token"},
+            )
+        ).status_code == 401
+
+        # Valid Bearer token succeeds
+        bearer_resp = await client.get(
+            "/api/v1/system/info",
+            headers={"Authorization": "Bearer secret-demo-token-123"},
+        )
+        assert bearer_resp.status_code == 200
+        assert bearer_resp.json()["auth_required"] is True
+
+        # Valid X-Demo-Access-Token header also succeeds
+        header_resp = await client.get(
+            "/api/v1/system/info",
+            headers={"X-Demo-Access-Token": "secret-demo-token-123"},
+        )
+        assert header_resp.status_code == 200
+
+
+async def test_local_env_allows_no_auth_on_api() -> None:
+    probe = _StubReadinessProbe(ready=True)
+    app = create_app(AppSettings(app_env="local", demo_access_token=None), readiness_probe=probe)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        resp = await client.get("/api/v1/system/info")
+
+    assert resp.status_code == 200
+    assert resp.json()["auth_required"] is False
+
+
+async def test_static_vite_dist_hosting_and_spa_fallback(tmp_path: Path) -> None:
+    dist_dir = tmp_path / "dist"
+    assets_dir = dist_dir / "assets"
+    assets_dir.mkdir(parents=True)
+    (dist_dir / "index.html").write_text(
+        "<!doctype html><html><body><div id='root'>Wings UI</div></body></html>",
+        encoding="utf-8",
+    )
+    (assets_dir / "bundle.js").write_text("console.log('wings');", encoding="utf-8")
+
+    probe = _StubReadinessProbe(ready=True)
+    settings = AppSettings(app_env="local", frontend_dist_dir=dist_dir)
+    app = create_app(settings, readiness_probe=probe)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        root_resp = await client.get("/")
+        assert root_resp.status_code == 200
+        assert "Wings UI" in root_resp.text
+
+        asset_resp = await client.get("/assets/bundle.js")
+        assert asset_resp.status_code == 200
+        assert "console.log('wings')" in asset_resp.text
+
+        spa_resp = await client.get("/workbench/approvals/APR-1001")
+        assert spa_resp.status_code == 200
+        assert "Wings UI" in spa_resp.text
+
+        missing_api_resp = await client.get("/api/v1/does-not-exist")
+        assert missing_api_resp.status_code == 404
+        assert "Wings UI" not in missing_api_resp.text

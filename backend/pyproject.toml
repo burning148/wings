@@ -1,0 +1,74 @@
+[project]
+name = "wings-backend"
+version = "0.1.0"
+description = "Wings Phase 1 Flex-Work Compliance & Ticket Triage Agent Platform"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "alembic>=1.14.0,<2.0.0",
+    "fastapi>=0.115.6,<1.0.0",
+    "psycopg[binary]>=3.2.3,<4.0.0",
+    "pydantic>=2.10.4,<3.0.0",
+    "pydantic-settings>=2.7.0,<3.0.0",
+    "pyyaml>=6.0.2,<7.0.0",
+    "sqlalchemy[asyncio]>=2.0.36,<3.0.0",
+    "uvicorn[standard]>=0.34.0,<1.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1,<1.0.0",
+    "pyright>=1.1.391,<2.0.0",
+    "pytest>=8.3.4,<9.0.0",
+    "pytest-asyncio>=0.25.0,<1.0.0",
+    "ruff>=0.8.4,<1.0.0",
+    "types-PyYAML>=6.0.12.20241230",
+]
+
+[build-system]
+requires = ["hatchling>=1.26.3"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/wings"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = [
+    "E",
+    "F",
+    "I",
+    "B",
+    "UP",
+    "SIM",
+    "N",
+    "RUF",
+]
+ignore = [
+    "B008",
+    "RUF001",
+    "RUF002",
+    "RUF003",
+]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+
+[tool.pyright]
+pythonVersion = "3.12"
+typeCheckingMode = "strict"
+venvPath = "."
+venv = ".venv"
+include = ["src", "tests", "scripts"]
+exclude = ["alembic/versions"]
+reportMissingTypeStubs = "warning"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+addopts = "-ra"

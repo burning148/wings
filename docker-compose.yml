@@ -1,0 +1,73 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: wings-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-wings}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-wings_dev_password_change_me}
+      POSTGRES_DB: wings_demo
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - wings_pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-wings} -d wings_demo"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: wings-app
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-local}
+      APP_HOST: 0.0.0.0
+      APP_PORT: 8000
+      APP_WORKERS: ${APP_WORKERS:-1}
+      DEMO_ACCESS_TOKEN: ${DEMO_ACCESS_TOKEN:-}
+      ALLOW_SANDBOX_RESET: ${ALLOW_SANDBOX_RESET:-false}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-wings}:${POSTGRES_PASSWORD:-wings_dev_password_change_me}@postgres:5432/wings_demo
+      ARK_API_KEY: ${ARK_API_KEY:-}
+      ARK_BASE_URL: ${ARK_BASE_URL:-https://ark.cn-beijing.volces.com/api/v3}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_PROXY_URL: ${GEMINI_PROXY_URL:-}
+      NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1,postgres,ark.cn-beijing.volces.com}
+      ALLOW_SINGLE_PROVIDER_DEGRADED: ${ALLOW_SINGLE_PROVIDER_DEGRADED:-false}
+      DAILY_LLM_BUDGET_CNY: ${DAILY_LLM_BUDGET_CNY:-20.0}
+      MONTHLY_LLM_BUDGET_CNY: ${MONTHLY_LLM_BUDGET_CNY:-300.0}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      FRONTEND_DIST_DIR: /app/frontend_dist
+      CONFIG_DIR: /app/config
+    ports:
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    container_name: wings-phoenix
+    profiles:
+      - observability
+    ports:
+      - "127.0.0.1:6006:6006"
+      - "127.0.0.1:4317:4317"
+
+volumes:
+  wings_pgdata:
