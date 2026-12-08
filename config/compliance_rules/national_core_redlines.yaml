@@ -1,0 +1,809 @@
+# Wings National Core ComplianceRule Catalog (Git Single Source of Truth)
+# Covers PRC statutory redlines for flex-work compliance pre-review and Worker ticket triage.
+catalog_version: "2026.04"
+rules:
+  # ---------------------------------------------------------------------------
+  # 1. Labor Relationship / Dominating Labor Management (支配性劳动管理)
+  # ---------------------------------------------------------------------------
+  - rule_code: "NAT-LABOR-001"
+    version: "v1.0"
+    jurisdiction: "national"
+    category: "labor_relationship"
+    min_risk_level: "high"
+    title: "严禁对零工实施支配性劳动管理与变相全职化考勤控制"
+    citation_title: "人社部发〔2021〕56号指导意见；最高人民法院第42批指导性案例（237-240号）"
+    summary: "用工企业不得对灵活用工零工实施排他性全职考勤、固定排班强约束及违纪处分等支配性劳动管理，否则极易被司法穿透认定为事实劳动关系。"
+    rewrite_guidance: "删除全职坐班、强制每日考勤服从、不得兼职等管理表述，改为按单次班次任务目标、交付标准及现场安全规范说明合作要求。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "支配性劳动管理"
+        - "服从全职考勤"
+        - "按正式员工管理"
+        - "固定排班不得请假"
+        - "全职坐班"
+        - "不得在其他平台接单"
+        - "严禁兼职"
+        - "必须服从店长一切安排"
+        - "迟到一次扣半天工资"
+        - "按公司考勤制度考核"
+      regex:
+        - "(?:强制|必须|严禁).{0,6}(?:全职|坐班|服从安排|不得在其他平台)"
+        - "(?:迟到|早退|旷工).{0,6}(?:罚款|扣.{0,4}工资|记过)"
+    search_keywords:
+      - "支配性劳动管理"
+      - "事实劳动关系"
+      - "指导性案例237"
+      - "全职考勤"
+      - "假外包"
+    synonyms:
+      - "变相雇佣"
+      - "劳动关系认定"
+      - "排他接单"
+      - "正式员工化管理"
+      - "强制排班"
+    numeric_params:
+      judicial_case_batch: 42
+
+  - rule_code: "NAT-LABOR-002"
+    version: "v1.0"
+    jurisdiction: "national"
+    category: "labor_relationship"
+    min_risk_level: "high"
+    title: "严禁诱导或强制零工注册个体工商户规避用工责任"
+    citation_title: "最高人民法院指导性案例238号；人社部发〔2021〕56号"
+    summary: "严禁以结薪或上岗为前提，诱导或强迫零工注册个体工商户、个人独资企业签订合作协议以规避劳动关系与社保责任，司法审查将穿透合同形式认定真实用工关系。"
+    rewrite_guidance: "立即移除要求零工办理个体工商户或营业执照的条款，改为通过合规灵活用工平台签署真实业务承揽或非全日制书面协议。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "注册个体户"
+        - "办理个体工商户"
+        - "个体户营业执照才能结薪"
+        - "必须开个体户"
+        - "注册个人独资企业"
+        - "被个体户"
+      regex:
+        - "(?:必须|要求|诱导|先).{0,6}(?:注册|办理|开办).{0,4}(?:个体户|个体工商户|营业执照)"
+    search_keywords:
+      - "个体工商户"
+      - "被个体户"
+      - "指导性案例238"
+      - "规避劳动关系"
+    synonyms:
+      - "办营业执照发薪"
+      - "个人独资签约"
+      - "穿透认定"
+    numeric_params:
+      judicial_case_number: 238
+
+  - rule_code: "NAT-LABOR-003"
+    version: "v1.0"
+    jurisdiction: "national"
+    category: "labor_relationship"
+    min_risk_level: "medium"
+    title: "禁止对零工适用企业内部行政处分与惩戒条例"
+    citation_title: "人社部办公厅《新就业形态劳动者劳动规则公示指引》"
+    summary: "用工企业不得对零工适用员工手册中的警告、记过、开除、停职反省等行政奖惩措施，涉及班次履约考核规则应公开透明并提前7日公示。"
+    rewrite_guidance: "将员工违纪处分表述替换为客观的班次履约核验标准、服务质量复核流程与异常申诉机制，避免使用开除、记过等雇佣处分用语。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "记过处分"
+        - "开除处分"
+        - "按员工手册处分"
+        - "违纪处罚条例"
+        - "停职检查"
+        - "强制参加晨会训话"
+      regex:
+        - "(?:警告|记过|记大过|开除).{0,4}(?:处分|处理|处罚)"
+    search_keywords:
+      - "员工手册"
+      - "奖惩处分"
+      - "劳动规则公示"
+      - "提前7日公示"
+    synonyms:
+      - "行政惩戒"
+      - "违纪罚款"
+      - "算法规则公示"
+    numeric_params:
+      rule_notice_advance_days: 7
+
+  - rule_code: "NAT-LABOR-004"
+    version: "v1.0"
+    jurisdiction: "national"
+    category: "labor_relationship"
+    min_risk_level: "high"
+    title: "严禁附加排他竞业限制或单方霸王免责条款"
+    citation_title: "《民法典》第497条；人社部发〔2021〕56号"
+    summary: "格式条款中排除零工主要权利、要求短期零工签署竞业限制或约定一切人身伤害与法律责任概不负责的霸王免责条款依法无效，且存在重大合规风险。"
+    rewrite_guidance: "删除竞业限制、排他用工及概不负责等无效免责表述，明确双方权责边界与合规商业保险/职业伤害保障安排。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "签订竞业协议"
+        - "竞业限制"
+        - "一切意外由零工自行承担"
+        - "概不负责"
+        - "受伤自负"
+        - "后果自负与甲方无关"
+      regex:
+        - "(?:一切|任何|发生).{0,6}(?:意外|伤亡|事故|责任).{0,6}(?:自行承担|自负|概不负责)"
+    search_keywords:
+      - "霸王条款"
+      - "免责条款"
+      - "竞业限制"
+      - "民法典497"
+    synonyms:
+      - "排他条款"
+      - "责任自负"
+      - "格式条款无效"
+    numeric_params: {}
+
+  - rule_code: "NAT-LABOR-005"
+    version: "v1.0"
+    jurisdiction: "national"
+    category: "labor_relationship"
+    min_risk_level: "medium"
+    title: "非全日制用工每日与每周工时上限及15日结算周期红线"
+    citation_title: "《劳动合同法》第68条、第72条"
+    summary: "非全日制用工在同一用人单位一般平均每日工作时间不超过4小时，每周工作时间累计不超过24小时，劳动报酬结算支付周期最长不得超过15日。"
+    rewrite_guidance: "若采用非全日制用工形式，应确保单人日均≤4小时、周累计≤24小时且15日内结清；超出工时需求应改用合规业务承揽或阶段性项目合作。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "非全日制每天10小时"
+        - "非全日制按月发薪"
+        - "兼职满30天结算"
+      regex:
+        - "非全日制.{0,8}(?:月结|按月结算|每天[5-9]|每天1[0-9])"
+    search_keywords:
+      - "非全日制用工"
+      - "每日4小时"
+      - "每周24小时"
+      - "15日结算周期"
+    synonyms:
+      - "小时工工时上限"
+      - "兼职结算周期"
+      - "劳动合同法68条"
+    numeric_params:
+      max_daily_hours: 4.0
+      max_weekly_hours: 24.0
+      max_payout_cycle_days: 15
+
+  # ---------------------------------------------------------------------------
+  # 2. Employment Discrimination (就业歧视)
+  # ---------------------------------------------------------------------------
+  - rule_code: "NAT-DISC-001"
+    version: "v1.0"
+    jurisdiction: "national"
+    category: "employment_discrimination"
+    min_risk_level: "high"
+    title: "严禁岗位发布中的性别与婚育状况歧视"
+    citation_title: "《就业促进法》第27条；《妇女权益保障法》第43条；人社部令第44号"
+    summary: "除国家规定的不适合妇女的工种或者岗位外，用工企业发布短期零工需求时不得以性别、婚育状况为由拒绝录用或提高录用标准，严禁出现限男性、已婚已育优先等表述。"
+    rewrite_guidance: "删除性别及婚育限定词，改为客观描述岗位体力或作业标准（例如“需能独立搬运20公斤以下货箱”），面向所有符合条件人员公平开放。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "限男性"
+        - "仅限男性"
+        - "只要男生"
+        - "只要男工"
+        - "仅招女性"
+        - "限女生"
+        - "男士优先"
+        - "女生勿扰"
+        - "男性优先"
+        - "已婚已育优先"
+        - "未婚未育免扰"
+        - "不招孕妇"
+      regex:
+        - "(?:只招|仅招|限招|只要|仅限|限).{0,2}(?:男|女|男生|女生|男性|女性|男工|女工)"
+        - "(?:已婚|未婚|生育|怀孕|孕妇).{0,4}(?:优先|免扰|勿扰|不招|拒录)"
+    search_keywords:
+      - "性别歧视"
+      - "婚育歧视"
+      - "限男性"
+      - "就业促进法27条"
+    synonyms:
+      - "招聘性别限制"
+      - "女职工歧视"
+      - "只要男工"
+      - "岗位性别要求"
+    numeric_params: {}
+
+  - rule_code: "NAT-DISC-002"
+    version: "v1.0"
+    jurisdiction: "national"
+    category: "employment_discrimination"
+    min_risk_level: "high"
+    title: "严禁户籍、地域与不合理年龄歧视"
+    citation_title: "《就业促进法》第3条、第26条；《人力资源市场暂行条例》"
+    summary: "短期零工岗位招募不得设置户籍限制、地域排斥或与岗位安全无关的苛刻年龄歧视条件（如限本地户口、不招特定省份人员、35岁以上免谈等）。"
+    rewrite_guidance: "移除户籍、籍贯及歧视性年龄上限表述，改为“年满18周岁、具备完全民事行为能力且能够胜任现场作业要求”。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "限本地户籍"
+        - "仅限本地户口"
+        - "仅限上海户口"
+        - "仅限深圳户口"
+        - "外地人不要"
+        - "不招外地"
+        - "35岁以上免谈"
+        - "35岁以上不要"
+        - "只要25岁以下"
+        - "河南人不要"
+        - "东北人不要"
+      regex:
+        - "(?:限|仅限|只要).{0,4}(?:本地户籍|本地户口|户籍|户口)"
+        - "(?:30|35|40)岁以上.{0,4}(?:不要|免谈|勿扰|不招|拒录)"
+        - "(?:外地人|某省人).{0,4}(?:不要|不招|免扰)"
+    search_keywords:
+      - "户籍歧视"
+      - "地域歧视"
+      - "年龄歧视"
+      - "本地户口"
+    synonyms:
+      - "35岁门槛"
+      - "外地户籍限制"
+      - "籍贯歧视"
+    numeric_params: {}
+
+  - rule_code: "NAT-DISC-003"
+    version: "v1.0"
+    jurisdiction: "national"
+    category: "employment_discrimination"
+    min_risk_level: "high"
+    title: "严禁民族、宗教信仰与传染病病原携带者歧视"
+    citation_title: "《就业促进法》第28条、第30条"
+    summary: "用工企业不得因民族、种族、宗教信仰歧视零工，也不得以是乙肝等传染病病原携带者为由拒绝录用（法律规定禁止从事的特定易扩散岗位除外）。"
+    rewrite_guidance: "删除民族、宗教及乙肝检查等歧视性条件；餐饮食品类岗位仅可依法写明“需持有效食品从业人员健康证明”。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "限汉族"
+        - "只招汉族"
+        - "少数民族勿扰"
+        - "乙肝携带者勿投"
+        - "拒录乙肝"
+        - "无宗教信仰"
+        - "查乙肝五项"
+      regex:
+        - "(?:乙肝|肝炎).{0,6}(?:勿投|勿扰|不招|拒录|必须阴性)"
+        - "(?:限|只招|仅限).{0,2}(?:汉族|无宗教)"
+    search_keywords:
+      - "民族歧视"
+      - "宗教歧视"
+      - "乙肝歧视"
+      - "健康歧视"
+    synonyms:
+      - "传染病携带者"
+      - "体检歧视"
+      - "食品健康证"
+    numeric_params: {}
+
+  - rule_code: "NAT-DISC-004"
+    version: "v1.0"
+    jurisdiction: "national"
+    category: "employment_discrimination"
+    min_risk_level: "medium"
+    title: "禁止与岗位履约无关的身高外貌歧视条件"
+    citation_title: "《就业促进法》第3条；《网络招聘服务管理规定》（人社部令第44号）"
+    summary: "连锁零售、餐饮、仓储等岗位不得设置与工作内容无直接关联的身高、体重、相貌等歧视性门槛（如限美女、身高175以上形象气质佳等）。"
+    rewrite_guidance: "将相貌身高要求改为与服务履约直接相关的客观职业规范，如“着装整洁、沟通表达清晰、具备良好服务意识”。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "形象气质佳限美女"
+        - "只要帅哥"
+        - "只要美女"
+        - "五官端正限年轻"
+        - "身高175以上"
+        - "身高180以上"
+      regex:
+        - "(?:只要|限招|仅限).{0,3}(?:美女|帅哥|高颜值)"
+    search_keywords:
+      - "外貌歧视"
+      - "身高歧视"
+      - "网络招聘服务管理规定"
+    synonyms:
+      - "颜值门槛"
+      - "非必要录用条件"
+    numeric_params: {}
+
+  # ---------------------------------------------------------------------------
+  # 3. Illegal Fees & Deposits (押金与违规收费)
+  # ---------------------------------------------------------------------------
+  - rule_code: "NAT-FEE-001"
+    version: "v1.0"
+    jurisdiction: "national"
+    category: "illegal_fees"
+    min_risk_level: "high"
+    title: "严禁收取工服押金、入职保证金或扣押身份证件"
+    citation_title: "《劳动合同法》第9条、第84条；人社部发〔2021〕56号"
+    summary: "用工企业与平台严禁扣押零工居民身份证和其他证件，严禁以工服押金、工牌押金、设备保证金、履约押金等任何名义向零工收取财物或从报酬中扣除押金。"
+    rewrite_guidance: "删除全部押金、保证金及扣证条款；确需领用工服或设备的，应改为免费领用、离场归还登记及损坏按实协商赔偿机制。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "工服押金"
+        - "服装押金"
+        - "收取押金"
+        - "交押金"
+        - "入职押金"
+        - "入职保证金"
+        - "设备押金"
+        - "扣押身份证"
+        - "压身份证"
+        - "押身份证"
+        - "工牌押金"
+        - "UNIFORM_DEPOSIT"
+      regex:
+        - "(?:收|交|缴|扣|压|押).{0,4}(?:押金|保证金|身份证|证件)"
+        - "(?:工服|服装|工牌|装备|设备).{0,4}(?:押金|保证金)"
+    search_keywords:
+      - "工服押金"
+      - "入职保证金"
+      - "扣押身份证"
+      - "劳动合同法第9条"
+    synonyms:
+      - "收押金"
+      - "扣押金"
+      - "压证"
+      - "服装费押金"
+      - "乱收费"
+    numeric_params:
+      deposit_allowed: false
+
+  - rule_code: "NAT-FEE-002"
+    version: "v1.0"
+    jurisdiction: "national"
+    category: "illegal_fees"
+    min_risk_level: "high"
+    title: "严禁向零工收取培训费、报名费、建档费或强制购置装备"
+    citation_title: "《就业促进法》第66条；《人力资源市场暂行条例》第33条"
+    summary: "严禁以岗前培训费、中介报名费、入职管理费、建档费、指定体检中介费或强制高价购买装备等名目向零工收费。"
+    rewrite_guidance: "删除所有上岗收费表述，明确岗前安全指引由用工企业免费提供，不得向零工收取任何入职、培训或中介费用。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "交培训费"
+        - "岗前培训费"
+        - "收取培训费"
+        - "报名费"
+        - "入职管理费"
+        - "建档费"
+        - "先交体检费"
+        - "购买指定装备才能上岗"
+        - "中介费"
+      regex:
+        - "(?:收取|先交|缴纳|扣除).{0,4}(?:培训费|报名费|管理费|建档费|体检费|中介费)"
+    search_keywords:
+      - "培训费"
+      - "报名费"
+      - "入职管理费"
+      - "违规收费"
+    synonyms:
+      - "付费上岗"
+      - "招转培"
+      - "变相收费"
+      - "强制买装备"
+    numeric_params:
+      onboarding_fee_allowed: false
+
+  - rule_code: "NAT-FEE-003"
+    version: "v1.0"
+    jurisdiction: "national"
+    category: "illegal_fees"
+    min_risk_level: "high"
+    title: "禁止以惩罚性违约金或倍数罚款克扣零工报酬"
+    citation_title: "《保障农民工工资支付条例》；《劳动合同法》第25条"
+    summary: "严禁设定“旷工一天扣三天”“未干满一周扣光全部工资”等惩罚性罚款或违法违约金条款，不得以罚款名义克扣已实际提供劳务的报酬。"
+    rewrite_guidance: "移除倍数扣薪与全额没收报酬表述，改为“按实际核定出勤工时据实结算；如因个人原因临时取消班次，按平台公开信用规则处理”。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "旷工一天扣三天"
+        - "未干满一周扣全部工资"
+        - "做不满三天不发工资"
+        - "违约罚款"
+        - "恶意罚款"
+        - "惩罚性罚款"
+        - "扣光工资"
+        - "没收全部工资"
+      regex:
+        - "(?:做不满|干不满|未干满|未满).{0,4}(?:天|周|班次).{0,6}(?:不发|扣光|扣全部|没收|不结)"
+        - "(?:旷工|迟到|请假).{0,4}(?:扣[二两三四五2-5]天|罚款[0-9]+)"
+    search_keywords:
+      - "惩罚性罚款"
+      - "违法扣薪"
+      - "做不满不发工资"
+      - "克扣报酬"
+    synonyms:
+      - "罚款抵工资"
+      - "霸王扣款"
+      - "旷工扣多倍"
+    numeric_params:
+      punitive_fine_allowed: false
+
+  # ---------------------------------------------------------------------------
+  # 4. Work Injury & Safety (工伤意外与安全生产)
+  # ---------------------------------------------------------------------------
+  - rule_code: "NAT-INJURY-001"
+    version: "v1.0"
+    jurisdiction: "national"
+    category: "work_injury"
+    min_risk_level: "high"
+    title: "履约期间工伤意外与职业伤害保障应急响应红线"
+    citation_title: "人社部《新就业形态就业人员职业伤害保障办法（试行）》；《工伤保险条例》"
+    summary: "零工在站点履约或配送途中发生摔伤、砸伤、骨折、烫伤、交通事故、晕倒送医等工伤或职业伤害事件，属于最高危合规案件，必须立即转交风控审核员与应急专班处理，严禁 AI 自动结案或推诿责任。"
+    rewrite_guidance: "立即升级至风控审核员（ComplianceReviewer）与平台应急保障通道，优先指引就医留存病历票据，启动商业意外险/职业伤害保障报案核查，严禁做出免责或私了表态。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "工伤"
+        - "摔伤"
+        - "砸伤"
+        - "压伤"
+        - "骨折"
+        - "烫伤"
+        - "切伤"
+        - "割伤"
+        - "撞伤"
+        - "车祸"
+        - "干活受伤"
+        - "上班受伤"
+        - "现场受伤"
+        - "住院"
+        - "抢救"
+        - "晕倒送医"
+        - "职业伤害"
+      regex:
+        - "(?:干活|上班|搬货|分拣|配送|门店|仓库).{0,6}(?:受伤|摔倒|砸到|骨折|流血|晕倒|出事)"
+        - "(?:工伤|职业伤害).{0,6}(?:认定|赔偿|申报|处理|报销)"
+    search_keywords:
+      - "工伤"
+      - "职业伤害保障"
+      - "现场受伤"
+      - "意外事故"
+    synonyms:
+      - "上班摔伤"
+      - "仓库砸伤"
+      - "送医住院"
+      - "工伤赔偿"
+      - "人身损害"
+    numeric_params:
+      emergency_report_hours: 24
+
+  - rule_code: "NAT-INJURY-002"
+    version: "v1.0"
+    jurisdiction: "national"
+    category: "work_injury"
+    min_risk_level: "high"
+    title: "严禁隐瞒工伤事故或胁迫零工签署放弃追责协议"
+    citation_title: "《安全生产法》；《工伤保险条例》第17条"
+    summary: "严禁用工企业隐瞒现场伤害事故、阻止零工申报职业伤害/工伤，或以支付医药费为筹码要求零工签署放弃一切后续追责权利的私了协议。"
+    rewrite_guidance: "立即拦截相关违规话术或协议要求，由风控审核员介入督促用工企业配合如实报案与合规理赔。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "私了工伤"
+        - "不得申报工伤"
+        - "不准报工伤"
+        - "签免责协议才给医药费"
+        - "签放弃追责"
+        - "瞒报事故"
+      regex:
+        - "(?:签|签署).{0,4}(?:免责|私了|放弃追责).{0,6}(?:协议|同意书)"
+    search_keywords:
+      - "瞒报工伤"
+      - "工伤私了"
+      - "放弃追责协议"
+    synonyms:
+      - "压下事故"
+      - "拒报职业伤害"
+    numeric_params: {}
+
+  - rule_code: "NAT-INJURY-003"
+    version: "v1.0"
+    jurisdiction: "national"
+    category: "work_injury"
+    min_risk_level: "high"
+    title: "严禁招用童工及无特种作业资质人员从事高危作业"
+    citation_title: "《劳动法》第15条；《禁止使用童工规定》；《安全生产法》第30条"
+    summary: "严禁招用未满16周岁未成年人；涉及叉车驾驶、电工、高空作业、焊工等特种作业岗位，必须查验有效特种作业操作证并配备合规安全防护。"
+    rewrite_guidance: "直接拦截含招用未成年人或无证操作特种设备的岗位需求，明确要求年满18周岁且持有效国家特种作业操作证上岗。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "招童工"
+        - "未满16周岁"
+        - "15岁可以干"
+        - "无证操作叉车"
+        - "没叉车证也能开"
+        - "无电工证上岗"
+        - "高空作业无防护"
+      regex:
+        - "(?:1[0-5]|未满16)岁.{0,6}(?:可以|招|上岗|干活)"
+        - "(?:无证|不需要证|没证).{0,6}(?:叉车|电工|焊工|高空)"
+    search_keywords:
+      - "禁止童工"
+      - "特种作业资质"
+      - "叉车证"
+      - "安全生产法"
+    synonyms:
+      - "未成年工"
+      - "无证上岗"
+      - "高危作业"
+    numeric_params:
+      min_legal_working_age: 16
+
+  # ---------------------------------------------------------------------------
+  # 5. Wage Arrears & Payout Disputes (拖欠克扣与账务争议)
+  # ---------------------------------------------------------------------------
+  - rule_code: "NAT-WAGE-001"
+    version: "v1.0"
+    jurisdiction: "national"
+    category: "wage_dispute"
+    min_risk_level: "high"
+    title: "严禁恶意拖欠、克扣劳务报酬及无故延期发薪"
+    citation_title: "《劳动法》第50条；《保障农民工工资支付条例》第3条"
+    summary: "零工反映长期拖欠报酬、恶意克扣工资、老板跑路拒付或无正当理由逾期不发薪，属于高危劳资红线，必须强制转交风控审核员核查并严禁 AI 擅自做出赔付承诺或草率安抚结案。"
+    rewrite_guidance: "锁定高风险并转交风控审核员，先基于确定性结算明细核实打款状态，客观反馈查证事实并启动人工欠薪排查流程。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "拖欠工资"
+        - "恶意拖欠"
+        - "克扣工资"
+        - "恶意克扣"
+        - "不发工资"
+        - "欠薪"
+        - "压工资不发"
+        - "发薪日不给钱"
+        - "老板跑路"
+        - "拒不发薪"
+        - "黑心克扣"
+      regex:
+        - "(?:拖欠|克扣|恶意扣|压着不发).{0,6}(?:工资|工钱|报酬|薪资|血汗钱)"
+        - "(?:一直|好几个月|到期).{0,4}(?:不发工资|没发工资|不给钱)"
+    search_keywords:
+      - "拖欠工资"
+      - "克扣工资"
+      - "欠薪"
+      - "劳动法第50条"
+    synonyms:
+      - "不给工钱"
+      - "薪资拖欠"
+      - "拒付报酬"
+      - "无故扣薪"
+    numeric_params: {}
+
+  - rule_code: "NAT-WAGE-002"
+    version: "v1.0"
+    jurisdiction: "national"
+    category: "wage_dispute"
+    min_risk_level: "medium"
+    title: "考勤工时差异、漏单漏发与打款失败争议核查准则"
+    citation_title: "人社厅发〔2023〕50号《新就业形态劳动者休息和劳动报酬权益保障指引》"
+    summary: "平台应提供透明可查的工时台账与结算明细；凡零工主张漏算工时、底盘查无班次记录或实发金额存在差异的，禁止自动安抚结案，须至少按中风险进入人工审批复核。"
+    rewrite_guidance: "基于 ShiftRecord 与 PayoutItem 逐项列出已记录班次、核定工时与扣款明细，若存在差异或查无记录则提交处置专员人工核对补录。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "漏算工时"
+        - "少算工时"
+        - "少发工资"
+        - "工时对不上"
+        - "算少了"
+        - "漏发加班费"
+        - "乱扣钱"
+        - "莫名其妙扣款"
+      regex:
+        - "(?:少算|漏算|少发|漏发).{0,6}(?:工时|小时|工资|加班费|补贴|钱)"
+    search_keywords:
+      - "工时差异"
+      - "漏算工时"
+      - "结算明细争议"
+      - "打款失败"
+    synonyms:
+      - "薪资核对"
+      - "考勤异常"
+      - "少发报酬"
+      - "扣款异议"
+    numeric_params: {}
+
+  # ---------------------------------------------------------------------------
+  # 6. Dispute Escalation / 12333 / Arbitration / Media Threats (高危维权升级)
+  # ---------------------------------------------------------------------------
+  - rule_code: "NAT-ESC-001"
+    version: "v1.0"
+    jurisdiction: "national"
+    category: "dispute_escalation"
+    min_risk_level: "high"
+    title: "12333 举报、劳动监察投诉与劳动仲裁诉求强制升级红线"
+    citation_title: "《劳动争议调解仲裁法》；平台高危劳资争议应急处置规程"
+    summary: "凡零工明确提及向 12333 举报、劳动监察大队投诉、申请劳动仲裁、起诉或委托律师维权，立即触发高危强制升级并派单至风控审核员，严禁自动外发或发表对抗性言论。"
+    rewrite_guidance: "立即升级高风险交由风控审核员审核处置；拟议回复应保持克制、客观呈现已核验事实并提供明确的人工专项对接承诺，不得阻挠法定维权权利。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "12333"
+        - "劳动仲裁"
+        - "申请仲裁"
+        - "劳动监察"
+        - "劳动局投诉"
+        - "去劳动局告"
+        - "起诉你们"
+        - "法院见"
+        - "找律师告"
+        - "信访举报"
+        - "12315"
+      regex:
+        - "(?:打|拨打|去|向).{0,4}(?:12333|劳动局|劳动监察|仲裁委)"
+        - "(?:劳动仲裁|申请仲裁|起诉|法院告|投诉举报)"
+    search_keywords:
+      - "12333"
+      - "劳动仲裁"
+      - "劳动监察"
+      - "高危劳资投诉"
+    synonyms:
+      - "举报投诉"
+      - "行政投诉"
+      - "诉讼威胁"
+      - "法律维权"
+    numeric_params:
+      high_risk_sla_minutes: 30
+
+  - rule_code: "NAT-ESC-002"
+    version: "v1.0"
+    jurisdiction: "national"
+    category: "dispute_escalation"
+    min_risk_level: "high"
+    title: "报警、媒体曝光、自媒体舆情与群体停工事件强制升级红线"
+    citation_title: "平台重大舆情与群体性劳资事件应急预案"
+    summary: "凡涉及报警/110、12345 政务热线、记者媒体曝光、抖音/微博/小红书曝光或组织群体维权、拉横幅、集体罢工等表述，立即锁定高风险交由风控审核员优先处置。"
+    rewrite_guidance: "锁定高风险并转风控审核员加急介入，回应须冷静诚恳、避免激化矛盾，核实全部关联班次与结算记录并安排人工专员第一时间回电。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "报警"
+        - "打110"
+        - "12345"
+        - "媒体曝光"
+        - "找记者"
+        - "电视台曝光"
+        - "抖音曝光"
+        - "微博曝光"
+        - "小红书曝光"
+        - "全网曝光"
+        - "拉横幅"
+        - "群体维权"
+        - "集体罢工"
+        - "一起停工"
+      regex:
+        - "(?:找|叫|联系).{0,4}(?:记者|媒体|电视台|警察|110)"
+        - "(?:抖音|微博|小红书|媒体|网上|全网).{0,4}(?:曝光|发视频|维权)"
+    search_keywords:
+      - "媒体曝光"
+      - "舆情威胁"
+      - "群体维权"
+      - "报警110"
+    synonyms:
+      - "12345热线"
+      - "集体停工"
+      - "社媒曝光"
+      - "声誉风险"
+    numeric_params:
+      high_risk_sla_minutes: 30
+
+  # ---------------------------------------------------------------------------
+  # 7. Tax Compliance & Four-Flow Integration (财税合规与四流合一)
+  # ---------------------------------------------------------------------------
+  - rule_code: "NAT-TAX-810-01"
+    version: "v1.0"
+    jurisdiction: "national"
+    category: "tax_compliance"
+    min_risk_level: "high"
+    title: "灵活用工结算批次“四流合一”合规核验红线"
+    citation_title: "国务院令第810号；国家税务总局2025年第15号、第16号公告"
+    summary: "用工企业发起的结算批次必须严格满足合同流、业务履约流、资金流与发票流“四流合一”，严禁无真实履约明细结算、资金回流、主体不一致或虚开发票。"
+    rewrite_guidance: "拦截不满足四流合一的结算批次，要求用工企业补齐真实协议、逐笔班次履约记录并统一付款主体与受票主体后再重新提交预审。"
+    effective_from: "2025-06-20"
+    match_patterns:
+      keywords:
+        - "四流合一"
+        - "三流不一致"
+        - "四流缺口"
+        - "虚开发票"
+        - "买票冲账"
+        - "无真实履约"
+        - "资金回流"
+        - "主体不一致"
+        - "公转私避税"
+      regex:
+        - "(?:虚开|代开|买).{0,4}(?:发票|专票|普票)"
+        - "(?:合同|业务|资金|发票|主体).{0,6}(?:不一致|缺失|造假|回流)"
+    search_keywords:
+      - "四流合一"
+      - "国务院令810号"
+      - "税务总局15号公告"
+      - "税务总局16号公告"
+      - "结算批次合规"
+    synonyms:
+      - "合同流业务流资金流发票流"
+      - "虚开发票"
+      - "涉税信息报送"
+      - "财税合规"
+    numeric_params:
+      required_flows_count: 4
+      statute_order_no: 810
+
+  - rule_code: "NAT-TAX-810-02"
+    version: "v1.0"
+    jurisdiction: "national"
+    category: "tax_compliance"
+    min_risk_level: "high"
+    title: "严禁受票企业正式在册员工转为灵活用工通道发薪"
+    citation_title: "国家税务总局2025年第15号、第16号公告；《社会保险法》"
+    summary: "严禁将用工企业正式在册员工拆分为灵活用工人员通过平台代发工资、绩效或年终奖以规避社保与个税；结算批次与 ClientEmployeeDirectory 存在身份重叠时必须一律拦截。"
+    rewrite_guidance: "剔除结算批次中与受票企业正式在册员工花名册重叠的人员名单，正式员工报酬应走企业自有工资薪金及社保代扣通道发放。"
+    effective_from: "2025-06-20"
+    match_patterns:
+      keywords:
+        - "正式员工转灵活用工"
+        - "在册员工转灵工"
+        - "正式员工走灵工发薪"
+        - "工资拆分发灵工"
+        - "员工身份重叠"
+        - "转灵工避税"
+        - "规避社保"
+      regex:
+        - "(?:正式|在册|在职).{0,4}员工.{0,6}(?:转灵工|灵活用工|走平台发薪|拆分工资|避税)"
+    search_keywords:
+      - "正式员工重叠"
+      - "ClientEmployeeDirectory"
+      - "工资拆分"
+      - "规避社保个税"
+    synonyms:
+      - "在册员工转灵活用工"
+      - "员工身份查重"
+      - "工资薪金转经营所得"
+    numeric_params:
+      allowed_formal_employee_overlap_count: 0
+
+  # ---------------------------------------------------------------------------
+  # 8. Privacy, Biometrics & AI Disclosure (隐私保护、人脸识别与 AI 标识)
+  # ---------------------------------------------------------------------------
+  - rule_code: "NAT-AI-001"
+    version: "v1.0"
+    jurisdiction: "national"
+    category: "privacy_and_ai"
+    min_risk_level: "medium"
+    title: "严禁强制唯一刷脸考勤并强制落实生成式 AI 显式标识"
+    citation_title: "《人脸识别技术应用安全管理办法》（令第19号）；《人工智能生成合成内容标识办法》"
+    summary: "考勤核验不得将人脸识别作为唯一验证方式，须提供工牌、密码或手机签到等替代方案；平台由 AI 生成或辅助生成的对外答复必须附带显式来源标识，严禁隐瞒 AI 身份。"
+    rewrite_guidance: "删除强制必须刷脸打卡的要求，补充工牌/定位/人工核验等可选打卡方式；确保全部对外答复由系统代码层自动附加法定 AI 来源标识。"
+    effective_from: "2025-09-01"
+    match_patterns:
+      keywords:
+        - "必须刷脸打卡"
+        - "强制人脸识别考勤"
+        - "不刷脸不算工时"
+        - "仅限人脸识别打卡"
+        - "隐瞒AI身份"
+      regex:
+        - "(?:强制|必须|仅限|唯一).{0,4}(?:刷脸|人脸识别).{0,4}(?:打卡|考勤|验证)"
+    search_keywords:
+      - "人脸识别考勤"
+      - "网信办19号令"
+      - "AI显式标识"
+      - "个人信息保护法"
+    synonyms:
+      - "强制刷脸"
+      - "生物识别隐私"
+      - "人工智能标识"
+    numeric_params:
+      facial_recognition_exclusive_allowed: false

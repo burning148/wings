@@ -8,11 +8,14 @@ from pathlib import Path
 import httpx
 import psycopg
 import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 
 from wings.api.app import create_app
 from wings.api.bootstrap import (
     ALEMBIC_MIGRATION_LOCK_ID,
     alembic_include_name,
+    resolve_alembic_ini_path,
     run_serialized_migrations,
     to_sync_psycopg_dsn,
 )
@@ -24,7 +27,18 @@ DEFAULT_EVAL_DB_URL = (
 
 
 def _get_eval_db_url() -> str:
-    return os.environ.get("EVAL_DATABASE_URL", DEFAULT_EVAL_DB_URL)
+    return (
+        os.environ.get("WINGS_EVAL_DATABASE_URL")
+        or os.environ.get("EVAL_DATABASE_URL")
+        or DEFAULT_EVAL_DB_URL
+    )
+
+
+def _get_expected_alembic_head() -> str:
+    alembic_cfg = Config(str(resolve_alembic_ini_path()))
+    head = ScriptDirectory.from_config(alembic_cfg).get_current_head()
+    assert head is not None
+    return head
 
 
 def _postgres_reachable(db_url: str) -> bool:
@@ -70,7 +84,7 @@ def test_serialized_alembic_upgrade_and_schema_isolation_on_real_wings_eval() ->
 
         # 2. alembic_version exists in public schema and points to head
         rev = conn.execute("SELECT version_num FROM public.alembic_version").fetchone()
-        assert rev is not None and rev[0] == "20260401_0001"
+        assert rev is not None and rev[0] == _get_expected_alembic_head()
 
         # 3. langgraph schema and its table remain completely untouched
         sentinel = conn.execute(
@@ -123,5 +137,5 @@ async def test_live_readyz_passes_against_migrated_wings_eval() -> None:
     body = resp.json()
     assert body["status"] == "ready"
     assert body["checks"]["database"]["ok"] is True
-    assert "20260401_0001" in body["checks"]["database"]["detail"]
+    assert _get_expected_alembic_head() in body["checks"]["database"]["detail"]
     assert body["checks"]["config"]["ok"] is True
