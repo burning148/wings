@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from wings.model_gateway import ModelGatewaySettings
+from wings.model_gateway.config import DEFAULT_ARK_BASE_URL
 
 AppEnv = Literal["local", "demo", "staging", "production"]
 
@@ -38,9 +42,54 @@ class AppSettings(BaseSettings):
     config_dir: Path = DEFAULT_CONFIG_DIR
     frontend_dist_dir: Path | None = DEFAULT_FRONTEND_DIST_DIR
 
-    @field_validator("demo_access_token", mode="before")
+    # Multi-model provider settings (ADR-0002, all keys SecretStr)
+    ark_api_key: SecretStr | None = None
+    ark_base_url: str = DEFAULT_ARK_BASE_URL
+    ark_proxy_url: str | None = None
+
+    gemini_api_key: SecretStr | None = None
+    gemini_base_url: str | None = None
+    gemini_proxy_url: str | None = None
+
+    openai_api_key: SecretStr | None = None
+    openai_base_url: str | None = None
+    openai_proxy_url: str | None = None
+
+    anthropic_api_key: SecretStr | None = None
+    anthropic_base_url: str | None = None
+    anthropic_proxy_url: str | None = None
+
+    deepseek_api_key: SecretStr | None = None
+    deepseek_base_url: str | None = None
+    deepseek_proxy_url: str | None = None
+
+    allow_single_provider_degraded: bool = False
+    use_fake_provider: bool = False
+
+    # Global LLM budget fuses (CNY)
+    daily_llm_budget_cny: Decimal = Field(default=Decimal("20.00"), gt=Decimal("0"))
+    monthly_llm_budget_cny: Decimal = Field(default=Decimal("300.00"), gt=Decimal("0"))
+
+    @field_validator(
+        "demo_access_token",
+        "ark_api_key",
+        "ark_proxy_url",
+        "gemini_api_key",
+        "gemini_base_url",
+        "gemini_proxy_url",
+        "openai_api_key",
+        "openai_base_url",
+        "openai_proxy_url",
+        "anthropic_api_key",
+        "anthropic_base_url",
+        "anthropic_proxy_url",
+        "deepseek_api_key",
+        "deepseek_base_url",
+        "deepseek_proxy_url",
+        mode="before",
+    )
     @classmethod
-    def _empty_token_as_none(cls, value: Any) -> Any:
+    def _empty_secret_or_str_as_none(cls, value: Any) -> Any:
         if isinstance(value, str) and not value.strip():
             return None
         return value
@@ -62,4 +111,29 @@ class AppSettings(BaseSettings):
         """Whether DEMO_ACCESS_TOKEN authentication is active."""
         return self.demo_access_token is not None and bool(
             self.demo_access_token.get_secret_value().strip()
+        )
+
+    def to_model_gateway_settings(self) -> ModelGatewaySettings:
+        """Build ModelGatewaySettings from AppSettings without exposing raw secret values."""
+        return ModelGatewaySettings(
+            config_dir=self.config_dir,
+            ark_api_key=self.ark_api_key,
+            ark_base_url=self.ark_base_url,
+            ark_proxy_url=self.ark_proxy_url,
+            gemini_api_key=self.gemini_api_key,
+            gemini_base_url=self.gemini_base_url,
+            gemini_proxy_url=self.gemini_proxy_url,
+            openai_api_key=self.openai_api_key,
+            openai_base_url=self.openai_base_url,
+            openai_proxy_url=self.openai_proxy_url,
+            anthropic_api_key=self.anthropic_api_key,
+            anthropic_base_url=self.anthropic_base_url,
+            anthropic_proxy_url=self.anthropic_proxy_url,
+            deepseek_api_key=self.deepseek_api_key,
+            deepseek_base_url=self.deepseek_base_url,
+            deepseek_proxy_url=self.deepseek_proxy_url,
+            allow_single_provider_degraded=self.allow_single_provider_degraded,
+            use_fake_provider=self.use_fake_provider,
+            daily_llm_budget_cny=self.daily_llm_budget_cny,
+            monthly_llm_budget_cny=self.monthly_llm_budget_cny,
         )

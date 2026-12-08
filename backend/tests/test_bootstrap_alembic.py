@@ -111,6 +111,7 @@ async def test_live_readyz_passes_against_migrated_wings_eval() -> None:
         database_url=db_url,
         config_dir=repo_root / "config",
         frontend_dist_dir=None,
+        use_fake_provider=True,
     )
     app = create_app(settings)
 
@@ -125,3 +126,4 @@ async def test_live_readyz_passes_against_migrated_wings_eval() -> None:
     assert body["checks"]["database"]["ok"] is True
     assert "20260401_0001" in body["checks"]["database"]["detail"]
     assert body["checks"]["config"]["ok"] is True
+    assert body["checks"]["model_gateway"]["ok"] is True

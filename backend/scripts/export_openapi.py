@@ -23,6 +23,7 @@ def render_openapi_json() -> str:
             app_env="local",
             demo_access_token=None,
             frontend_dist_dir=None,
+            use_fake_provider=True,
         )
     )
     schema = app.openapi()
