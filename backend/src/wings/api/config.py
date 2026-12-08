@@ -70,6 +70,9 @@ class AppSettings(BaseSettings):
     daily_llm_budget_cny: Decimal = Field(default=Decimal("20.00"), gt=Decimal("0"))
     monthly_llm_budget_cny: Decimal = Field(default=Decimal("300.00"), gt=Decimal("0"))
 
+    # Optional OTel OTLP HTTP endpoint (e.g. http://phoenix:6006); disabled by default
+    otel_exporter_otlp_endpoint: str | None = None
+
     @field_validator(
         "demo_access_token",
         "ark_api_key",
@@ -86,6 +89,7 @@ class AppSettings(BaseSettings):
         "deepseek_api_key",
         "deepseek_base_url",
         "deepseek_proxy_url",
+        "otel_exporter_otlp_endpoint",
         mode="before",
     )
     @classmethod

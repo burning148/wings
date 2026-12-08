@@ -3,6 +3,7 @@
 Zero DB imports and zero LLM imports.
 """
 
+from wings.shared.citations import AllowedEvidenceItem, CitationFactValue, EvidenceCitation
 from wings.shared.enums import (
     ActorRole,
     ApprovalAction,
@@ -39,13 +40,16 @@ __all__ = [
     "NAME_PLACEHOLDER",
     "PHONE_PLACEHOLDER",
     "ActorRole",
+    "AllowedEvidenceItem",
     "ApprovalAction",
     "ApprovalStatus",
     "AuthorizationError",
+    "CitationFactValue",
     "ComplianceReviewStatus",
     "ComplianceVerdict",
     "ConfigurationError",
     "DomainValidationError",
+    "EvidenceCitation",
     "EvidenceSourceType",
     "EvidenceVerificationStatus",
     "IdempotencyConflictError",
