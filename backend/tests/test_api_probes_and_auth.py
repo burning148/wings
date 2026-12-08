@@ -168,3 +168,102 @@ async def test_static_vite_dist_hosting_and_spa_fallback(tmp_path: Path) -> None
         missing_api_resp = await client.get("/api/v1/does-not-exist")
         assert missing_api_resp.status_code == 404
         assert "Wings UI" not in missing_api_resp.text
+
+
+def test_create_app_fail_fast_on_missing_active_provider_keys_and_missing_pricing(
+    tmp_path: Path,
+) -> None:
+    # Missing active provider API keys (live mode) -> Fail-Fast ConfigurationError
+    with pytest.raises(ConfigurationError) as key_exc:
+        create_app(
+            AppSettings(
+                app_env="local",
+                ark_api_key=None,
+                gemini_api_key=None,
+                use_fake_provider=False,
+                allow_single_provider_degraded=False,
+                frontend_dist_dir=None,
+            )
+        )
+    assert "doubao_ark" in key_exc.value.message or "google_gemini" in key_exc.value.message
+
+    # Missing model in pricing_catalog.yaml -> Fail-Fast even when fake mode enabled
+    (tmp_path / "model_routing.yaml").write_text(
+        """
+routing_version: "2026-04-broken"
+tiers:
+  fast:
+    primary:
+      provider: "doubao_ark"
+      model_id: "unpriced-fast"
+  standard:
+    primary:
+      provider: "doubao_ark"
+      model_id: "unpriced-standard"
+  reasoning:
+    primary:
+      provider: "doubao_ark"
+      model_id: "unpriced-reasoning"
+""".strip()
+        + "\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "pricing_catalog.yaml").write_text(
+        'pricing_version: "empty"\nusd_to_cny_rate: 7.25\nmodels: {}\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigurationError) as price_exc:
+        create_app(
+            AppSettings(
+                app_env="local",
+                config_dir=tmp_path,
+                use_fake_provider=True,
+                frontend_dist_dir=None,
+            )
+        )
+    assert "unpriced-fast" in price_exc.value.message
+
+
+async def test_readyz_validates_model_gateway_readiness_without_live_calls_or_secret_leaks() -> (
+    None
+):
+    from wings.api.probes import validate_model_gateway_readiness
+
+    ark_secret = "ark-secret-readyz-check-123"
+    gemini_secret = "gemini-secret-readyz-check-456"
+
+    ok_settings = AppSettings(
+        app_env="local",
+        ark_api_key=SecretStr(ark_secret),
+        gemini_api_key=SecretStr(gemini_secret),
+        frontend_dist_dir=None,
+    )
+    ok_result = validate_model_gateway_readiness(ok_settings.to_model_gateway_settings())
+    assert ok_result.ok is True
+    assert ark_secret not in ok_result.detail
+    assert gemini_secret not in ok_result.detail
+
+    degraded_settings = AppSettings(
+        app_env="local",
+        ark_api_key=SecretStr(ark_secret),
+        gemini_api_key=None,
+        allow_single_provider_degraded=True,
+        frontend_dist_dir=None,
+    )
+    degraded_result = validate_model_gateway_readiness(
+        degraded_settings.to_model_gateway_settings()
+    )
+    assert degraded_result.ok is True
+    assert "degraded=true" in degraded_result.detail
+    assert ark_secret not in degraded_result.detail
+
+    missing_settings = AppSettings(
+        app_env="local",
+        ark_api_key=None,
+        gemini_api_key=None,
+        allow_single_provider_degraded=False,
+        frontend_dist_dir=None,
+    )
+    missing_result = validate_model_gateway_readiness(missing_settings.to_model_gateway_settings())
+    assert missing_result.ok is False
+    assert "doubao_ark" in missing_result.detail

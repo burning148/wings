@@ -14,6 +14,7 @@ from wings.api.config import AppSettings
 from wings.api.probes import DatabaseReadinessProbe, ReadinessProbe
 from wings.api.routes.sandbox import build_sandbox_router
 from wings.api.schemas import HealthzResponse, ReadyzResponse, SystemInfoResponse
+from wings.model_gateway import validate_gateway_configuration
 from wings.shared import ConfigurationError
 
 CANONICAL_MODULES: list[str] = [
@@ -96,6 +97,7 @@ def create_app(
     settings: AppSettings | None = None,
     *,
     readiness_probe: ReadinessProbe | None = None,
+    validate_gateway_on_startup: bool | None = None,
 ) -> FastAPI:
     """Create and wire the Wings FastAPI application."""
     effective_settings = settings or AppSettings()
@@ -106,9 +108,19 @@ def create_app(
             details={"app_env": effective_settings.app_env},
         )
 
+    should_validate_gateway = (
+        validate_gateway_on_startup
+        if validate_gateway_on_startup is not None
+        else readiness_probe is None
+    )
+    gateway_settings = effective_settings.to_model_gateway_settings()
+    if should_validate_gateway:
+        validate_gateway_configuration(gateway_settings)
+
     probe: ReadinessProbe = readiness_probe or DatabaseReadinessProbe(
         database_url=effective_settings.database_url,
         config_dir=effective_settings.config_dir,
+        model_gateway_settings=gateway_settings,
     )
 
     app = FastAPI(
