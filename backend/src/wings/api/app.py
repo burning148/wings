@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from wings.api.config import AppSettings
 from wings.api.probes import DatabaseReadinessProbe, ReadinessProbe
+from wings.api.routes.sandbox import build_sandbox_router
 from wings.api.schemas import HealthzResponse, ReadyzResponse, SystemInfoResponse
 from wings.model_gateway import validate_gateway_configuration
 from wings.shared import ConfigurationError
@@ -174,6 +175,8 @@ def create_app(
             sandbox_reset_enabled=effective_settings.sandbox_reset_enabled,
             modules=list(CANONICAL_MODULES),
         )
+
+    app.include_router(build_sandbox_router(settings=effective_settings, verify_token=verify_token))
 
     if effective_settings.frontend_dist_dir is not None:
         _mount_static_frontend(app, effective_settings.frontend_dist_dir)
