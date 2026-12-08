@@ -6,17 +6,17 @@ import os
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import MetaData, engine_from_config, pool
+from sqlalchemy import engine_from_config, pool
 
 from wings.api.bootstrap import alembic_include_name, to_sqlalchemy_psycopg_url
+from wings.domain_ledger.models import DomainLedgerBase
 
 config = context.config
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
-# Target metadata will be populated as domain tables are introduced in T2/T3.
-target_metadata = MetaData()
+target_metadata = DomainLedgerBase.metadata
 
 
 def _resolve_database_url() -> str:
