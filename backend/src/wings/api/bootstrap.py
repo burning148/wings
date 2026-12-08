@@ -17,6 +17,7 @@ from alembic.config import Config
 
 from wings.api.app import create_app
 from wings.api.config import AppSettings
+from wings.compliance_knowledge import sync_compliance_rules_sync
 
 ALEMBIC_MIGRATION_LOCK_ID: int = 7_914_623_001
 
@@ -74,9 +75,11 @@ def run_serialized_migrations(
     database_url: str,
     *,
     alembic_ini_path: Path | None = None,
+    config_dir: Path | None = None,
+    sync_rules: bool = True,
     lock_id: int = ALEMBIC_MIGRATION_LOCK_ID,
 ) -> None:
-    """Acquire a PostgreSQL session advisory lock, run `alembic upgrade head`, and release."""
+    """Acquire a PostgreSQL advisory lock, run `alembic upgrade head`, sync rules, and release."""
     ini_path = alembic_ini_path or resolve_alembic_ini_path()
     sync_dsn = to_sync_psycopg_dsn(database_url)
     alembic_url = to_sqlalchemy_psycopg_url(database_url)
@@ -87,6 +90,8 @@ def run_serialized_migrations(
             alembic_cfg = Config(str(ini_path))
             alembic_cfg.set_main_option("sqlalchemy.url", alembic_url)
             command.upgrade(alembic_cfg, "head")
+            if sync_rules:
+                sync_compliance_rules_sync(alembic_url, config_dir=config_dir)
         finally:
             conn.execute("SELECT pg_advisory_unlock(%s)", (lock_id,))
 
@@ -102,7 +107,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     settings = AppSettings()
-    run_serialized_migrations(settings.database_url)
+    run_serialized_migrations(settings.database_url, config_dir=settings.config_dir)
 
     if args.migrate_only:
         return 0

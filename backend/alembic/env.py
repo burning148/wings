@@ -9,6 +9,7 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 from wings.api.bootstrap import alembic_include_name, to_sqlalchemy_psycopg_url
+from wings.compliance_knowledge.models import ComplianceKnowledgeBase
 from wings.domain_ledger.models import DomainLedgerBase
 
 config = context.config
@@ -16,7 +17,7 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
-target_metadata = DomainLedgerBase.metadata
+target_metadata = [DomainLedgerBase.metadata, ComplianceKnowledgeBase.metadata]
 
 
 def _resolve_database_url() -> str:

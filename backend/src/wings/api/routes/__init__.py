@@ -1,1 +1,1 @@
-"""FastAPI route modules for Wings API."""
+"""FastAPI modular route sub-routers for Wings composition root."""

@@ -34,7 +34,11 @@ def _get_expected_alembic_head() -> str:
 
 
 def _get_eval_db_url() -> str:
-    return os.environ.get("EVAL_DATABASE_URL", DEFAULT_EVAL_DB_URL)
+    return (
+        os.environ.get("WINGS_EVAL_DATABASE_URL")
+        or os.environ.get("EVAL_DATABASE_URL")
+        or DEFAULT_EVAL_DB_URL
+    )
 
 
 def _postgres_reachable(db_url: str) -> bool:

@@ -1,0 +1,179 @@
+# Wings Shenzhen (SZ) Municipal Labor Parameters & ComplianceRule Catalog
+# Authoritative local baseline for Shenzhen Sites (city_code = "SZ").
+catalog_version: "2026.04"
+rules:
+  - rule_code: "CITY-SZ-MINWAGE-001"
+    version: "v2026.1"
+    jurisdiction: "SZ"
+    category: "minimum_wage"
+    min_risk_level: "high"
+    title: "深圳市非全日制小时最低工资与全日制月最低工资标准"
+    citation_title: "深圳市人社局《关于调整我市最低工资标准的通知》（2025年3月起施行，2026年现行有效）"
+    summary: "深圳市现行非全日制就业劳动者小时最低工资标准为23.7元/小时，全日制就业劳动者月最低工资标准为2520元/月。深圳用工站点折算时薪不得低于23.7元/小时。"
+    rewrite_guidance: "核对深圳用工站点岗位单价与结算折算时薪，确保不低于23.7元/小时；低于标准的岗位需求须调整单价后再予通过。"
+    effective_from: "2025-03-01"
+    match_patterns:
+      keywords:
+        - "深圳最低工资"
+        - "深圳时薪低于23.7"
+        - "低于深圳最低小时工资"
+      regex:
+        - "(?:深圳|深).{0,8}(?:时薪|每小时).{0,4}(?:1[0-9]|2[0-3])元"
+    search_keywords:
+      - "深圳最低工资"
+      - "深圳小时最低工资"
+      - "23.7元"
+      - "2520元"
+      - "非全日制时薪"
+    synonyms:
+      - "深圳时薪底线"
+      - "深圳最低时薪"
+      - "深圳最低报酬标准"
+      - "深圳基本工资底线"
+    numeric_params:
+      min_hourly_wage_cny: 23.7
+      min_monthly_wage_cny: 2520.0
+      effective_year: 2026
+
+  - rule_code: "CITY-SZ-OT-001"
+    version: "v2026.1"
+    jurisdiction: "SZ"
+    category: "overtime_and_rest"
+    min_risk_level: "medium"
+    title: "深圳市工作日、休息日及法定节假日加班工资倍率标准"
+    citation_title: "《深圳市员工工资支付条例》第18条"
+    summary: "深圳市安排延长工作时间的，工作日加班按不低于正常工资1.5倍支付；休息日加班不能安排补休的按不低于2.0倍支付；法定节假日加班按不低于3.0倍支付。"
+    rewrite_guidance: "结合深圳用工站点班次打卡记录与结算明细，核验延时及夜班加班小时数与1.5x/2.0x/3.0x加班倍率；存在漏算加班工时差异时必须转交人工审批核定。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "深圳加班不给加班费"
+        - "深圳法定节假日不给三倍"
+      regex:
+        - "(?:深圳|深).{0,8}(?:法定节假日|节假日).{0,6}(?:无加班费|按平薪|不给三倍)"
+    search_keywords:
+      - "深圳加班费"
+      - "深圳市员工工资支付条例第18条"
+      - "加班倍率"
+      - "工作日1.5倍"
+      - "休息日2倍"
+      - "法定节假日3倍"
+    synonyms:
+      - "深圳加班工时"
+      - "三倍工资"
+      - "双倍工资"
+      - "夜班加班补贴"
+    numeric_params:
+      weekday_overtime_multiplier: 1.5
+      rest_day_overtime_multiplier: 2.0
+      statutory_holiday_overtime_multiplier: 3.0
+
+  - rule_code: "CITY-SZ-SHIFT-001"
+    version: "v2026.1"
+    jurisdiction: "SZ"
+    category: "overtime_and_rest"
+    min_risk_level: "medium"
+    title: "深圳市高频零工单日班次上限、月加班上限与班间休息规范"
+    citation_title: "《深圳市员工工资支付条例》；《劳动法》第41条"
+    summary: "深圳市短期零工单日班次总时长建议不超过11小时，班次间隔不少于11小时，法定月度加班累计不超过36小时；夜班与白班切换须保障充分休息。"
+    rewrite_guidance: "对深圳仓储分拣或餐饮夜班岗位，明确排班工时上限与换班休息间隔，出现实际打卡远超排班工时记录时须发起人工工时复核。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "深圳连续上班不给休息"
+      regex: []
+    search_keywords:
+      - "深圳班次工时"
+      - "夜班工时"
+      - "月加班36小时"
+      - "休息间隔"
+    synonyms:
+      - "分拣夜班"
+      - "超时连班"
+      - "防疲劳休息"
+    numeric_params:
+      max_daily_shift_hours: 11.0
+      min_rest_between_shifts_hours: 11.0
+      max_monthly_overtime_hours: 36.0
+
+  - rule_code: "CITY-SZ-DEDUCT-001"
+    version: "v2026.1"
+    jurisdiction: "SZ"
+    category: "payout_deduction"
+    min_risk_level: "high"
+    title: "深圳市工资代扣比例上限与严禁押金罚款扣款红线"
+    citation_title: "《深圳市员工工资支付条例》第34条"
+    summary: "深圳用工站点严禁以工服押金、保证金或无依据惩罚性罚款名义扣减报酬；因本人原因造成经济损失依法扣减的，每月扣减金额不得超过当月应发工资的20%，且扣减后剩余部分不得低于深圳最低工资标准。"
+    rewrite_guidance: "核验深圳结算明细扣款码，禁止押金与违规罚款扣减；涉及合法货损赔偿代扣须控制在20%上限以内并保留双方书面确认依据。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "深圳扣工服押金"
+        - "深圳扣款超过20%"
+      regex:
+        - "(?:深圳|深).{0,8}(?:扣款|代扣).{0,6}(?:押金|罚款|一半|50%)"
+    search_keywords:
+      - "深圳工资扣款"
+      - "深圳市员工工资支付条例第34条"
+      - "代扣上限20%"
+      - "禁止工服押金"
+    synonyms:
+      - "货损扣款上限"
+      - "违规扣钱"
+      - "押金禁令"
+    numeric_params:
+      max_monthly_deduction_ratio: 0.2
+      deposit_allowed: false
+
+  - rule_code: "CITY-SZ-PAYOUT-001"
+    version: "v2026.1"
+    jurisdiction: "SZ"
+    category: "wage_dispute"
+    min_risk_level: "medium"
+    title: "深圳市非全日制结算周期与发薪逾期宽限红线"
+    citation_title: "《深圳市员工工资支付条例》第11条、第12条"
+    summary: "深圳市非全日制零工报酬结算周期最长不得超过15日；用人单位因故不能在约定日期支付的，最多可延期5日并须提前书面说明，无故逾期即构成违法拖欠。"
+    rewrite_guidance: "明确告知结薪周期与发薪日，如已超约定结薪日且无打款回执则转交人工优先核查并跟进放款。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords: []
+      regex: []
+    search_keywords:
+      - "深圳发薪周期"
+      - "深圳市员工工资支付条例第11条"
+      - "15日结清"
+      - "逾期5日"
+    synonyms:
+      - "深圳结薪时间"
+      - "延期发薪上限"
+      - "发薪宽限期"
+    numeric_params:
+      max_part_time_payout_cycle_days: 15
+      max_payout_grace_days: 5
+
+  - rule_code: "CITY-SZ-HIGHTEMP-001"
+    version: "v2026.1"
+    jurisdiction: "SZ"
+    category: "overtime_and_rest"
+    min_risk_level: "low"
+    title: "深圳市高温津贴发放标准（月标准与日折算标准）"
+    citation_title: "广东省及深圳市高温津贴发放管理办法（2026年现行有效）"
+    summary: "深圳市每年6月至10月期间，安排从事露天作业或35℃以上高温作业的，应发放高温津贴300元/月；按日折算发放的为13.8元/天，且不得冲抵最低工资标准。"
+    rewrite_guidance: "涉及深圳6-10月高温班次补贴咨询时，明确300元/月或13.8元/天折算口径，并确认未计入最低小时工资基数。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords: []
+      regex: []
+    search_keywords:
+      - "深圳高温津贴"
+      - "300元"
+      - "13.8元"
+      - "35度"
+    synonyms:
+      - "广东高温补贴"
+      - "夏季防暑津贴"
+      - "按天高温补贴"
+    numeric_params:
+      high_temp_threshold_celsius: 35.0
+      high_temp_allowance_monthly_cny: 300.0
+      high_temp_allowance_daily_cny: 13.8

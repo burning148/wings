@@ -1,0 +1,177 @@
+# Wings Shanghai (SH) Municipal Labor Parameters & ComplianceRule Catalog
+# Authoritative local baseline for Shanghai Sites (city_code = "SH").
+catalog_version: "2026.04"
+rules:
+  - rule_code: "CITY-SH-MINWAGE-001"
+    version: "v2026.1"
+    jurisdiction: "SH"
+    category: "minimum_wage"
+    min_risk_level: "high"
+    title: "上海市非全日制小时最低工资与月最低工资标准"
+    citation_title: "上海市人社局《关于调整本市最低工资标准的通知》（2025年7月起施行，2026年现行有效）"
+    summary: "上海市现行非全日制从业人员小时最低工资标准为25元/小时，月最低工资标准为2740元/月。任何上海用工站点短期零工折算时薪均不得低于25元/小时。"
+    rewrite_guidance: "核对岗位标明时薪或计件保底折算时薪，确保上海用工站点实际支付单价不低于25元/小时；低于红线的岗位文本或结算标准须调整后再发布。"
+    effective_from: "2025-07-01"
+    match_patterns:
+      keywords:
+        - "上海最低工资"
+        - "上海时薪低于25"
+        - "低于上海最低小时工资"
+      regex:
+        - "(?:上海|沪).{0,8}(?:时薪|每小时).{0,4}(?:1[0-9]|2[0-4])元"
+    search_keywords:
+      - "上海最低工资"
+      - "上海小时最低工资"
+      - "25元"
+      - "2740元"
+      - "非全日制时薪"
+    synonyms:
+      - "上海时薪底线"
+      - "上海最低时薪"
+      - "上海最低报酬标准"
+      - "上海基本工资底线"
+    numeric_params:
+      min_hourly_wage_cny: 25.0
+      min_monthly_wage_cny: 2740.0
+      effective_year: 2026
+
+  - rule_code: "CITY-SH-OT-001"
+    version: "v2026.1"
+    jurisdiction: "SH"
+    category: "overtime_and_rest"
+    min_risk_level: "medium"
+    title: "上海市工作日、休息日及法定节假日加班工资倍率标准"
+    citation_title: "《上海市企业工资支付办法》第13条"
+    summary: "上海市依法安排延时加班的，工作日加班按不低于1.5倍支付；休息日加班不能安排补休的按不低于2.0倍支付；法定节假日加班按不低于3.0倍支付且不得以补休替代。"
+    rewrite_guidance: "按实际班次日期类型（工作日1.5x、休息日2.0x、法定节假日3.0x）核对加班工时与加班费计算口径；存在差异或法定节假日未按3倍核算的须转人工核定。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "上海加班不给加班费"
+        - "上海法定节假日不给三倍"
+      regex:
+        - "(?:上海|沪).{0,8}(?:法定节假日|节假日).{0,6}(?:无加班费|按平薪|不给三倍)"
+    search_keywords:
+      - "上海加班费"
+      - "加班倍率"
+      - "工作日1.5倍"
+      - "休息日2倍"
+      - "法定节假日3倍"
+    synonyms:
+      - "三倍工资"
+      - "双倍工资"
+      - "超时加班费"
+      - "节假日加班补贴"
+    numeric_params:
+      weekday_overtime_multiplier: 1.5
+      rest_day_overtime_multiplier: 2.0
+      statutory_holiday_overtime_multiplier: 3.0
+
+  - rule_code: "CITY-SH-SHIFT-001"
+    version: "v2026.1"
+    jurisdiction: "SH"
+    category: "overtime_and_rest"
+    min_risk_level: "medium"
+    title: "上海市短期零工班次工时上限、月加班上限与防疲劳休息规则"
+    citation_title: "《劳动法》第41条；人社厅发〔2023〕50号；上海市用工工时管理指引"
+    summary: "上海市短期高频零工单日班次总时长建议不超过11小时（含延时加班），相邻班次间至少保留11小时连续休息间隔，法定月度累计加班不得超过36小时。"
+    rewrite_guidance: "避免连续超长夜班或跨日连班安排，确保排班文本明确班次起止、工间用餐休息时间及防疲劳间隔。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "连上24小时"
+        - "上海连续上班不给休息"
+      regex:
+        - "(?:连续|连上).{0,4}(?:1[6-9]|2[0-4])小时"
+    search_keywords:
+      - "上海班次工时"
+      - "防疲劳休息"
+      - "月加班36小时"
+      - "休息间隔"
+    synonyms:
+      - "连班疲劳"
+      - "超时排班"
+      - "工间休息"
+      - "夜班衔接"
+    numeric_params:
+      max_daily_shift_hours: 11.0
+      min_rest_between_shifts_hours: 11.0
+      max_monthly_overtime_hours: 36.0
+
+  - rule_code: "CITY-SH-DEDUCT-001"
+    version: "v2026.1"
+    jurisdiction: "SH"
+    category: "payout_deduction"
+    min_risk_level: "high"
+    title: "上海市报酬代扣比例上限与严禁押金罚款扣款红线"
+    citation_title: "《上海市企业工资支付办法》第22条"
+    summary: "上海用工站点严禁在结算明细中以工服押金、惩罚性罚款等名义扣款；确因劳动者本人造成经济损失需依法代扣的，每月扣除部分不得超过当月报酬的20%，且剩余部分不得低于上海最低工资标准。"
+    rewrite_guidance: "核查 PayoutItem 扣款原因码，凡涉及工服押金或无依据罚款的扣款必须拦截并提交人工核退；合法损失扣减不得超过当期报酬20%。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords:
+        - "上海扣工服押金"
+        - "上海扣款超过20%"
+      regex:
+        - "(?:上海|沪).{0,8}(?:扣款|代扣).{0,6}(?:押金|罚款|一半|50%)"
+    search_keywords:
+      - "上海工资扣款"
+      - "代扣上限20%"
+      - "禁止工服押金"
+      - "上海市企业工资支付办法"
+    synonyms:
+      - "扣款比例上限"
+      - "报酬克扣红线"
+      - "违规扣钱"
+    numeric_params:
+      max_monthly_deduction_ratio: 0.2
+      deposit_allowed: false
+
+  - rule_code: "CITY-SH-PAYOUT-001"
+    version: "v2026.1"
+    jurisdiction: "SH"
+    category: "wage_dispute"
+    min_risk_level: "medium"
+    title: "上海市短期零工报酬支付周期与结清时限规范"
+    citation_title: "《上海市企业工资支付办法》第6条；《劳动合同法》第72条"
+    summary: "上海市非全日制及短期零工报酬须按约定日期足额以货币形式支付，非全日制结算支付周期最长不得超过15日；遇法定节假日或休息日应提前在最近工作日支付。"
+    rewrite_guidance: "说明既定发薪周期与打款状态，若遇打款失败（如银行卡状态异常）应引导零工核对脱敏账户信息并由平台人工发起重发核查。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords: []
+      regex: []
+    search_keywords:
+      - "上海发薪周期"
+      - "15日结清"
+      - "报酬支付时限"
+    synonyms:
+      - "上海结薪时间"
+      - "发工资日期"
+      - "节假日提前发薪"
+    numeric_params:
+      max_part_time_payout_cycle_days: 15
+
+  - rule_code: "CITY-SH-HIGHTEMP-001"
+    version: "v2026.1"
+    jurisdiction: "SH"
+    category: "overtime_and_rest"
+    min_risk_level: "low"
+    title: "上海市夏季高温作业防暑降温津贴标准"
+    citation_title: "沪人社规〔2019〕高温津贴标准（2026年现行有效）"
+    summary: "上海市每年6月至9月期间，安排从事室外露天作业或工作场所温度达到35℃以上高温作业的，用工方应依法发放高温津贴，标准为300元/月且不得计入最低工资标准。"
+    rewrite_guidance: "涉及上海6-9月室外或高温仓储班次咨询时，核实班次环境条件与高温补贴项目，避免将高温津贴冲抵最低小时工资。"
+    effective_from: "2025-01-01"
+    match_patterns:
+      keywords: []
+      regex: []
+    search_keywords:
+      - "上海高温津贴"
+      - "防暑降温费"
+      - "300元"
+      - "35度"
+    synonyms:
+      - "高温补贴"
+      - "夏季露天补贴"
+    numeric_params:
+      high_temp_threshold_celsius: 35.0
+      high_temp_allowance_monthly_cny: 300.0
