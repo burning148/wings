@@ -14,6 +14,7 @@ from typing import Any
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
@@ -300,3 +301,203 @@ class ClientEmployeeDirectory(DomainLedgerBase):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     client: Mapped[Client] = relationship(back_populates="employee_directory_entries")
+
+
+class IngestedEvent(DomainLedgerBase):
+    """Global idempotency ledger for standard API event ingestion (`event_id` unique)."""
+
+    __tablename__ = "ingested_events"
+    __table_args__ = (
+        CheckConstraint(
+            "execution_mode IN ('sync', 'deferred')",
+            name="ck_ingested_events_execution_mode",
+        ),
+        Index("ix_ingested_events_entity_turn", "entity_type", "entity_id", "turn_no"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    event_id: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    stream_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    entity_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    entity_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    turn_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    thread_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    execution_mode: Mapped[str] = mapped_column(String(16), nullable=False)
+    response_status_code: Mapped[int] = mapped_column(Integer, nullable=False)
+    response_payload: Mapped[dict[str, Any]] = mapped_column(
+        _JSONB_VARIANT, nullable=False, default=dict
+    )
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class Ticket(DomainLedgerBase):
+    """C-side Worker service & dispute triage unit (`Ticket` / 服务工单)."""
+
+    __tablename__ = "tickets"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('processing', 'pending_approval', 'resolved', 'human_takeover')",
+            name="ck_tickets_status",
+        ),
+        CheckConstraint(
+            "risk_level IN ('low', 'medium', 'high')",
+            name="ck_tickets_risk_level",
+        ),
+        CheckConstraint(
+            "prescreen_risk_level IN ('low', 'medium', 'high')",
+            name="ck_tickets_prescreen_risk_level",
+        ),
+        Index("ix_tickets_status_risk", "status", "risk_level"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    worker_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("workers.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    client_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("clients.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    site_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("sites.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="processing")
+    turn_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    run_claimed_turn_no: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    risk_level: Mapped[str] = mapped_column(String(16), nullable=False, default="low")
+    prescreen_risk_level: Mapped[str] = mapped_column(String(16), nullable=False, default="low")
+    city_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    thread_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+
+    latest_prescreen_payload: Mapped[dict[str, Any]] = mapped_column(
+        _JSONB_VARIANT, nullable=False, default=dict
+    )
+    guardrail_reasons: Mapped[list[str]] = mapped_column(
+        _JSONB_VARIANT, nullable=False, default=list
+    )
+    cumulative_cost_cny: Mapped[Decimal] = mapped_column(
+        Numeric(12, 6), nullable=False, default=Decimal("0")
+    )
+    is_high_signal: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    high_signal_reason: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    worker: Mapped[Worker] = relationship()
+    site: Mapped[Site | None] = relationship()
+    messages: Mapped[list[TicketMessage]] = relationship(
+        back_populates="ticket", cascade="all, delete-orphan"
+    )
+
+
+class TicketMessage(DomainLedgerBase):
+    """Redacted per-turn conversation timeline item attached to a Ticket."""
+
+    __tablename__ = "ticket_messages"
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('worker', 'assistant', 'operator')",
+            name="ck_ticket_messages_role",
+        ),
+        Index("ix_ticket_messages_ticket_turn", "ticket_id", "turn_no"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    ticket_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    turn_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    content_redacted: Mapped[str] = mapped_column(Text, nullable=False)
+    event_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    ticket: Mapped[Ticket] = relationship(back_populates="messages")
+
+
+class DispositionPlan(DomainLedgerBase):
+    """Structured Agent disposition conclusion (`DispositionPlan` / 拟议处置方案)."""
+
+    __tablename__ = "disposition_plans"
+    __table_args__ = (
+        CheckConstraint(
+            "risk_level IN ('low', 'medium', 'high')",
+            name="ck_disposition_plans_risk_level",
+        ),
+        Index("ix_disposition_plans_entity_turn", "entity_type", "entity_id", "turn_no"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    entity_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    entity_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    turn_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    risk_level: Mapped[str] = mapped_column(String(16), nullable=False)
+    intent: Mapped[str] = mapped_column(String(64), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    proposed_reply: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_citations: Mapped[list[dict[str, Any]]] = mapped_column(
+        _JSONB_VARIANT, nullable=False, default=list
+    )
+    reconcile_action: Mapped[dict[str, Any] | None] = mapped_column(_JSONB_VARIANT, nullable=True)
+    guardrail_reasons: Mapped[list[str]] = mapped_column(
+        _JSONB_VARIANT, nullable=False, default=list
+    )
+    auto_closable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    idempotency_key: Mapped[str] = mapped_column(
+        String(200), unique=True, nullable=False, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ApprovalRequest(DomainLedgerBase):
+    """HITL pending/decided approval unit (`ApprovalRequest` / 人工审批单)."""
+
+    __tablename__ = "approval_requests"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'edited_approved', 'rejected_takeover')",
+            name="ck_approval_requests_status",
+        ),
+        CheckConstraint(
+            "risk_level IN ('low', 'medium', 'high')",
+            name="ck_approval_requests_risk_level",
+        ),
+        CheckConstraint(
+            "assigned_role IN ('CaseSpecialist', 'ComplianceReviewer')",
+            name="ck_approval_requests_assigned_role",
+        ),
+        Index("ix_approval_requests_status_role_due", "status", "assigned_role", "due_at"),
+        Index("ix_approval_requests_entity_turn", "entity_type", "entity_id", "turn_no"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    entity_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    entity_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    turn_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    disposition_plan_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("disposition_plans.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    risk_level: Mapped[str] = mapped_column(String(16), nullable=False)
+    assigned_role: Mapped[str] = mapped_column(String(32), nullable=False)
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    guardrail_reasons: Mapped[list[str]] = mapped_column(
+        _JSONB_VARIANT, nullable=False, default=list
+    )
+    has_new_pending_message: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    decided_by_role: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    decision_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(
+        String(200), unique=True, nullable=False, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    disposition_plan: Mapped[DispositionPlan] = relationship()

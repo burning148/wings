@@ -27,12 +27,17 @@ from wings.domain_ledger.masking import (
     mask_phone,
 )
 from wings.domain_ledger.models import (
+    ApprovalRequest,
     Client,
     ClientEmployeeDirectory,
+    DispositionPlan,
+    IngestedEvent,
     PayoutItem,
     SettlementBatch,
     ShiftRecord,
     Site,
+    Ticket,
+    TicketMessage,
     Worker,
 )
 
@@ -1254,6 +1259,11 @@ async def reset_sandbox_ledger(session: AsyncSession) -> SandboxResetSummary:
     """
     # Delete strictly in FK-safe child-to-parent order
     for model in (
+        ApprovalRequest,
+        DispositionPlan,
+        TicketMessage,
+        Ticket,
+        IngestedEvent,
         PayoutItem,
         ShiftRecord,
         SettlementBatch,

@@ -1,6 +1,56 @@
 {
   "components": {
     "schemas": {
+      "ActorRole": {
+        "description": "Internal workbench operator role enforcing approval boundaries.",
+        "enum": [
+          "CaseSpecialist",
+          "ComplianceReviewer"
+        ],
+        "title": "ActorRole",
+        "type": "string"
+      },
+      "AgUiRunRequest": {
+        "additionalProperties": false,
+        "description": "Request payload to drive a deferred Ticket turn and stream AG-UI SSE frames.",
+        "properties": {
+          "entity_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "entity_type": {
+            "const": "Ticket",
+            "default": "Ticket",
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "thread_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thread Id"
+          },
+          "turn_no": {
+            "minimum": 1.0,
+            "title": "Turn No",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entity_id",
+          "turn_no"
+        ],
+        "title": "AgUiRunRequest",
+        "type": "object"
+      },
       "CityParametersSummary": {
         "additionalProperties": false,
         "description": "Aggregated active municipal labor parameters for a supported city (SH / SZ).",
@@ -253,6 +303,71 @@
         "title": "ComplianceRulesListResponse",
         "type": "object"
       },
+      "EvidenceCitation": {
+        "additionalProperties": false,
+        "description": "Traceable citation supporting a DispositionPlan conclusion (GLOSSARY.md).",
+        "properties": {
+          "record_id": {
+            "minLength": 1,
+            "title": "Record Id",
+            "type": "string"
+          },
+          "source_type": {
+            "$ref": "#/components/schemas/EvidenceSourceType"
+          },
+          "verification_status": {
+            "$ref": "#/components/schemas/EvidenceVerificationStatus",
+            "default": "verified"
+          },
+          "verified_facts": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "title": "Verified Facts",
+            "type": "object"
+          }
+        },
+        "required": [
+          "source_type",
+          "record_id"
+        ],
+        "title": "EvidenceCitation",
+        "type": "object"
+      },
+      "EvidenceSourceType": {
+        "description": "Authoritative record source backing an EvidenceCitation.",
+        "enum": [
+          "ShiftRecord",
+          "PayoutItem",
+          "SettlementBatch",
+          "ClientEmployeeDirectory",
+          "ComplianceRule"
+        ],
+        "title": "EvidenceSourceType",
+        "type": "string"
+      },
+      "EvidenceVerificationStatus": {
+        "description": "Deterministic post-guard verification outcome for an EvidenceCitation.",
+        "enum": [
+          "verified",
+          "citation_mismatch"
+        ],
+        "title": "EvidenceVerificationStatus",
+        "type": "string"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -296,6 +411,18 @@
         ],
         "title": "HealthzResponse",
         "type": "object"
+      },
+      "OutboundOrigin": {
+        "description": "Origin of an immutable OutboundMessage determining mandatory AI disclosure label.",
+        "enum": [
+          "ai_auto",
+          "ai_approved",
+          "ai_edited_approved",
+          "human_takeover",
+          "human_amend"
+        ],
+        "title": "OutboundOrigin",
+        "type": "string"
       },
       "ReadinessCheckResult": {
         "additionalProperties": false,
@@ -445,6 +572,277 @@
         "title": "SystemInfoResponse",
         "type": "object"
       },
+      "TicketMessageEventRequest": {
+        "additionalProperties": false,
+        "description": "Standard event payload for ingesting a Worker Ticket message.",
+        "properties": {
+          "content": {
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          },
+          "event_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Event Id",
+            "type": "string"
+          },
+          "execution": {
+            "default": "sync",
+            "enum": [
+              "sync",
+              "deferred"
+            ],
+            "title": "Execution",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "site_code": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Code"
+          },
+          "ticket_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticket Id"
+          },
+          "worker_code": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Worker Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id",
+          "worker_code",
+          "content",
+          "occurred_at"
+        ],
+        "title": "TicketMessageEventRequest",
+        "type": "object"
+      },
+      "TicketMessageEventResponse": {
+        "additionalProperties": false,
+        "description": "Unified response returned for both sync (200 OK) and deferred (202 Accepted) intake.",
+        "properties": {
+          "approval_request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Request Id"
+          },
+          "assigned_role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActorRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "disposition_plan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disposition Plan Id"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "entity_type": {
+            "const": "Ticket",
+            "default": "Ticket",
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "evidence_citations": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceCitation"
+            },
+            "title": "Evidence Citations",
+            "type": "array"
+          },
+          "execution": {
+            "enum": [
+              "sync",
+              "deferred"
+            ],
+            "title": "Execution",
+            "type": "string"
+          },
+          "guardrail_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Guardrail Reasons",
+            "type": "array"
+          },
+          "idempotent_replay": {
+            "default": false,
+            "title": "Idempotent Replay",
+            "type": "boolean"
+          },
+          "outbound_content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outbound Content"
+          },
+          "outbound_message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outbound Message Id"
+          },
+          "outbound_origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OutboundOrigin"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prescreen_risk_level": {
+            "$ref": "#/components/schemas/RiskLevel"
+          },
+          "prompt_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Version"
+          },
+          "risk_level": {
+            "$ref": "#/components/schemas/RiskLevel"
+          },
+          "rule_set_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Set Version"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TicketStatus"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "ticket_id": {
+            "title": "Ticket Id",
+            "type": "string"
+          },
+          "trace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trace Id"
+          },
+          "turn_no": {
+            "title": "Turn No",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "event_id",
+          "execution",
+          "entity_id",
+          "ticket_id",
+          "turn_no",
+          "thread_id",
+          "status",
+          "prescreen_risk_level",
+          "risk_level",
+          "guardrail_reasons"
+        ],
+        "title": "TicketMessageEventResponse",
+        "type": "object"
+      },
+      "TicketStatus": {
+        "description": "Lifecycle status of a Worker service Ticket.",
+        "enum": [
+          "processing",
+          "pending_approval",
+          "resolved",
+          "human_takeover"
+        ],
+        "title": "TicketStatus",
+        "type": "string"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -494,6 +892,52 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/ag-ui/runs": {
+      "post": {
+        "operationId": "streamAgUiRun",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgUiRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {}
+            },
+            "description": "AG-UI SSE event stream with 15s keepalive heartbeats."
+          },
+          "404": {
+            "description": "Entity not found."
+          },
+          "409": {
+            "description": "Turn already claimed or executed (DB re-entry guard)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stream Ag Ui Run",
+        "tags": [
+          "ag-ui"
+        ]
+      }
+    },
     "/api/v1/compliance-rules": {
       "get": {
         "operationId": "listComplianceRules",
@@ -572,6 +1016,57 @@
         "summary": "List active Git-versioned ComplianceRules and SH/SZ municipal labor parameters",
         "tags": [
           "compliance-rules"
+        ]
+      }
+    },
+    "/api/v1/events/ticket-messages": {
+      "post": {
+        "operationId": "ingestTicketMessageEvent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TicketMessageEventRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketMessageEventResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketMessageEventResponse"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ingest Ticket Message Event",
+        "tags": [
+          "events"
         ]
       }
     },
