@@ -330,7 +330,12 @@ class HitlApprovalService:
                 approval.has_new_pending_message = False
                 approval.updated_at = now
 
-                entity.mark_resolved(now=now)
+                proposed_verdict: ComplianceVerdict | None = None
+                if entity_type == "ComplianceReview" and isinstance(plan.reconcile_action, dict):
+                    raw_pv = plan.reconcile_action.get("proposed_verdict")
+                    if isinstance(raw_pv, str) and raw_pv in {v.value for v in ComplianceVerdict}:
+                        proposed_verdict = ComplianceVerdict(raw_pv)
+                entity.mark_resolved(now=now, verdict=proposed_verdict)
 
                 audit = await self._audit_repo.append_audit_event(
                     session,
@@ -422,11 +427,18 @@ class HitlApprovalService:
                 original_risk = RiskLevel(plan.risk_level)
                 effective_risk = payload.risk_level or RiskLevel(approval.risk_level)
                 original_verdict_raw = getattr(entity.record, "verdict", None)
+                if original_verdict_raw is None and isinstance(plan.reconcile_action, dict):
+                    original_verdict_raw = plan.reconcile_action.get("proposed_verdict")
                 original_verdict = (
                     ComplianceVerdict(original_verdict_raw)
                     if isinstance(original_verdict_raw, str)
                     and original_verdict_raw in {v.value for v in ComplianceVerdict}
                     else None
+                )
+                effective_verdict = (
+                    payload.verdict
+                    if payload.verdict is not None
+                    else (original_verdict if entity_type == "ComplianceReview" else None)
                 )
                 original_rewrites_raw: Any = getattr(plan, "rewrite_suggestions", None)
                 original_rewrites: list[str] | None = (
@@ -500,7 +512,7 @@ class HitlApprovalService:
                 entity.mark_resolved(
                     now=now,
                     risk_level=effective_risk,
-                    verdict=payload.verdict,
+                    verdict=effective_verdict,
                     is_high_signal=edit_diff.is_substantial_edit,
                     high_signal_reason=(
                         HighSignalCategory.SUBSTANTIAL_EDIT_APPROVE.value

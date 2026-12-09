@@ -225,6 +225,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sandbox/scenarios": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List all 10 preset Demo Sandbox scenarios single-sourced from backend seed */
+        get: operations["listSandboxScenarios"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/info": {
         parameters: {
             query?: never;
@@ -1388,6 +1405,62 @@ export interface components {
             status: "reset_completed";
         };
         /**
+         * SandboxScenarioItem
+         * @description Single preset Demo Sandbox scenario exposed read-only for the Event Simulator.
+         */
+        SandboxScenarioItem: {
+            /**
+             * Api Endpoint
+             * @enum {string}
+             */
+            api_endpoint: "/api/v1/events/ticket-messages" | "/api/v1/events/compliance-reviews";
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "c_attendance_payout" | "c_high_risk_adversarial" | "b_compliance_review";
+            /** Client Code */
+            client_code: string;
+            /** Code */
+            code: string;
+            /**
+             * Expected Tier
+             * @enum {string}
+             */
+            expected_tier: "L1" | "L2";
+            /** Followup Payload */
+            followup_payload?: string | null;
+            /** Review Type */
+            review_type?: ("job_posting" | "management_script" | "settlement_batch") | null;
+            /** Sample Payload */
+            sample_payload: string;
+            /** Settlement Batch Code */
+            settlement_batch_code?: string | null;
+            /** Site Code */
+            site_code?: string | null;
+            /**
+             * Stream
+             * @enum {string}
+             */
+            stream: "ticket" | "compliance_review";
+            /** Title */
+            title: string;
+            /** Worker Code */
+            worker_code?: string | null;
+        };
+        /**
+         * SandboxScenariosResponse
+         * @description Read-only catalog of the 10 preset Demo Sandbox scenarios.
+         */
+        SandboxScenariosResponse: {
+            /** Items */
+            items: components["schemas"]["SandboxScenarioItem"][];
+            /** Seed Version */
+            seed_version: string;
+            /** Total */
+            total: number;
+        };
+        /**
          * SystemInfoResponse
          * @description Authenticated system runtime summary.
          */
@@ -2049,6 +2122,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SandboxResetResponse"];
+                };
+            };
+        };
+    };
+    listSandboxScenarios: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxScenariosResponse"];
                 };
             };
         };

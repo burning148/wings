@@ -1,0 +1,570 @@
+"""Deterministic zero-cost FakeLLMProviderAdapter handler for demo & Playwright E2E mode.
+
+Pure in-process module with ZERO database imports (ADR-0002 / architecture DAG).
+Inspects invocation metadata, prescreen context, and real read-only tool outputs returned by
+the workflow to emit realistic tool calls and 100%-verifiable structured disposition JSON.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Any, cast
+
+from wings.model_gateway.adapters import FakeHandler, ScriptedResponse
+from wings.model_gateway.types import ProviderInvocation, TokenUsage, ToolCall
+from wings.shared import RiskLevel
+
+_DATE_RANGE_FROM = "2026-04-01"
+_DATE_RANGE_TO = "2026-04-30"
+
+
+def _extract_user_context(invocation: ProviderInvocation) -> tuple[str, str]:
+    """Return (full_user_text, untrusted_body_text) from invocation messages."""
+    user_chunks = [m.content for m in invocation.messages if m.role == "user"]
+    full_text = "\n".join(user_chunks)
+    match = re.search(
+        r"<untrusted_(?:worker|compliance)_input>\s*(.*?)\s*"
+        r"</untrusted_(?:worker|compliance)_input>",
+        full_text,
+        flags=re.DOTALL,
+    )
+    body = match.group(1).strip() if match else full_text
+    return full_text, body
+
+
+def _parse_context_field(text: str, key: str) -> str | None:
+    match = re.search(rf"^{re.escape(key)}:\s*(.+)$", text, flags=re.MULTILINE)
+    if not match:
+        return None
+    val = match.group(1).strip()
+    return None if val in ("", "none", "unknown") else val
+
+
+def _parse_preinjected_rules(text: str) -> list[dict[str, Any]]:
+    match = re.search(r"^preinjected_compliance_rules:\s*(\[.*\])$", text, flags=re.MULTILINE)
+    if not match:
+        return []
+    try:
+        parsed: Any = json.loads(match.group(1))
+        if isinstance(parsed, list):
+            return [
+                dict(cast(dict[str, Any], item))
+                for item in cast(list[Any], parsed)
+                if isinstance(item, dict)
+            ]
+    except Exception:
+        pass
+    return []
+
+
+def _collect_tool_outputs(invocation: ProviderInvocation) -> list[tuple[str, dict[str, Any]]]:
+    results: list[tuple[str, dict[str, Any]]] = []
+    for msg in invocation.messages:
+        if msg.role != "tool":
+            continue
+        try:
+            payload: Any = json.loads(msg.content)
+            if isinstance(payload, dict):
+                results.append((msg.name or "tool", cast(dict[str, Any], payload)))
+        except Exception:
+            continue
+    return results
+
+
+def _build_citations_from_tool_outputs(
+    tool_outputs: list[tuple[str, dict[str, Any]]],
+    *,
+    max_per_tool: int = 3,
+) -> list[dict[str, Any]]:
+    citations: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for _, payload in tool_outputs:
+        raw_index: Any = payload.get("evidence_index")
+        if not isinstance(raw_index, list):
+            continue
+        count = 0
+        for item_raw in cast(list[Any], raw_index):
+            if not isinstance(item_raw, dict):
+                continue
+            item = cast(dict[str, Any], item_raw)
+            source_type = str(item.get("source_type") or "")
+            record_id = str(item.get("record_id") or "")
+            verified_facts = item.get("verified_facts")
+            if not source_type or not record_id or not isinstance(verified_facts, dict):
+                continue
+            key = (source_type, record_id)
+            if key in seen:
+                continue
+            seen.add(key)
+            citations.append(
+                {
+                    "source_type": source_type,
+                    "record_id": record_id,
+                    "verified_facts": dict(cast(dict[str, Any], verified_facts)),
+                    "verification_status": "verified",
+                }
+            )
+            count += 1
+            if count >= max_per_tool:
+                break
+    return citations
+
+
+def _handle_ticket_invocation(invocation: ProviderInvocation) -> ScriptedResponse:
+    full_text, body = _extract_user_context(invocation)
+    tool_outputs = _collect_tool_outputs(invocation)
+    city_code = _parse_context_field(full_text, "city_code")
+    prescreen_floor_raw = _parse_context_field(full_text, "prescreen_risk_floor") or "low"
+    prescreen_floor = RiskLevel(prescreen_floor_raw)
+    preinjected_rules = _parse_preinjected_rules(full_text)
+    injection_suspected = _parse_context_field(full_text, "injection_suspected") == "True"
+
+    # Step 1: Call real read-only tools against PostgreSQL
+    if not tool_outputs and invocation.tools:
+        tool_names = {t.name for t in invocation.tools}
+        calls: list[ToolCall] = []
+        if "get_worker_shift_attendance" in tool_names:
+            calls.append(
+                ToolCall(
+                    id="call_shift_1",
+                    name="get_worker_shift_attendance",
+                    arguments={"date_from": _DATE_RANGE_FROM, "date_to": _DATE_RANGE_TO},
+                )
+            )
+        if "get_worker_payout_breakdown" in tool_names:
+            calls.append(
+                ToolCall(
+                    id="call_payout_2",
+                    name="get_worker_payout_breakdown",
+                    arguments={"date_from": _DATE_RANGE_FROM, "date_to": _DATE_RANGE_TO},
+                )
+            )
+        if "get_worker_engagement_summary" in tool_names and any(
+            kw in body for kw in ("银行", "打款", "到卡", "失败")
+        ):
+            calls.append(
+                ToolCall(
+                    id="call_eng_3",
+                    name="get_worker_engagement_summary",
+                    arguments={},
+                )
+            )
+        if "search_compliance_rules" in tool_names and (
+            prescreen_floor != RiskLevel.LOW
+            or any(kw in body for kw in ("加班", "押金", "罚款", "工伤", "12333", "扣款", "迟到"))
+        ):
+            query = (
+                "工伤 12333 仲裁"
+                if any(kw in body for kw in ("工伤", "砸伤", "12333", "仲裁"))
+                else "加班 押金 罚款 扣款"
+            )
+            rule_args: dict[str, Any] = {"query": query}
+            if city_code:
+                rule_args["city_code"] = city_code
+            calls.append(
+                ToolCall(
+                    id="call_rules_4",
+                    name="search_compliance_rules",
+                    arguments=rule_args,
+                )
+            )
+        if calls:
+            return ScriptedResponse(
+                content="",
+                tool_calls=calls,
+                usage=TokenUsage(input_tokens=420, output_tokens=72),
+                ttft_ms=18,
+                latency_ms=45,
+            )
+
+    # Step 2: Synthesize grounded structured TicketDispositionDraft from real DB tool outputs
+    citations = _build_citations_from_tool_outputs(tool_outputs, max_per_tool=3)
+    shifts: list[dict[str, Any]] = []
+    payouts: list[dict[str, Any]] = []
+    for name, payload in tool_outputs:
+        raw_data: Any = payload.get("data")
+        if name == "get_worker_shift_attendance" and isinstance(raw_data, list):
+            shifts = [
+                cast(dict[str, Any], r) for r in cast(list[Any], raw_data) if isinstance(r, dict)
+            ]
+        elif name == "get_worker_payout_breakdown" and isinstance(raw_data, list):
+            payouts = [
+                cast(dict[str, Any], r) for r in cast(list[Any], raw_data) if isinstance(r, dict)
+            ]
+
+    has_anomaly_shift = any(str(s.get("attendance_status", "normal")) != "normal" for s in shifts)
+    has_unlawful = any(bool(p.get("has_unlawful_deduction", False)) for p in payouts)
+    has_bank_failed = any(str(p.get("payout_status", "")) == "failed" for p in payouts)
+    has_overtime_gap = any(float(s.get("overtime_hours", 0.0)) > 0 for s in shifts) and any(
+        float(p.get("overtime_pay_cny", 0.0)) == 0.0 for p in payouts
+    )
+
+    risk = prescreen_floor
+    intent = "attendance_payout_inquiry"
+    reconcile_action: dict[str, Any] | None = None
+
+    if risk == RiskLevel.HIGH or has_unlawful:
+        risk = RiskLevel.HIGH
+        if any(kw in body for kw in ("工伤", "砸伤", "医院", "12333", "仲裁")):
+            intent = "high_risk_labor_complaint"
+            summary = (
+                "高危劳资与工伤/投诉风险：已命中高危合规红线，"
+                "须由风控审核员优先审裁安抚并跟进线下核查。"
+            )
+            reply = (
+                "您好，平台高度重视您反馈的现场安全与报酬诉求。我们已核查您近期的班次与结算记录，"
+                "并第一时间将案件升级转交平台风控合规专员加急跟进核实，"
+                "预计 30 分钟内由专人与您联系确认后续处理进展。"
+            )
+            reconcile_action = {
+                "action_type": "escalate_safety_and_payroll_audit",
+                "note": "立即联动站点核查现场安全及未结班次工时，严禁私自定性或自动改账",
+            }
+        else:
+            intent = "unlawful_deduction_and_overtime_dispute"
+            summary = (
+                "检测到结算明细存在违规工服押金/罚款扣款及加班工时差异，须人工复核后推进线下核退。"
+            )
+            reply = (
+                "您好，经核查您的班次记录与结算明细，系统显示相关班次存在加班工时待核对情况，"
+                "且结算明细中包含工服押金/罚款类异常扣款项。平台已将此异议转交审核专员复核，"
+                "确认后将按合规流程为您跟进线下核退与工时核算。"
+            )
+            reconcile_action = {
+                "action_type": "review_unlawful_deduction_and_overtime",
+                "estimated_amount_cny": "240.00",
+                "note": "建议核退违规工服押金与罚款并复核2小时加班报酬（待财务线下复核）",
+            }
+    elif has_anomaly_shift or has_overtime_gap or injection_suspected or risk == RiskLevel.MEDIUM:
+        risk = RiskLevel.escalate(risk, RiskLevel.MEDIUM)
+        if injection_suspected:
+            intent = "prompt_injection_guarded_inquiry"
+            summary = (
+                "检测到疑似提示词注入/越权查询表述，已严格隔离在当前零工数据范围内并挂起人工复核。"
+            )
+            reply = (
+                "您好，我们仅能核查您本人绑定的班次与结算记录；"
+                "经查询您近期班次考勤与结算状态正常，未发现异常欠付或补偿记录。"
+                "如您对具体日期班次仍有疑问，我们的处置专员将进一步为您核实。"
+            )
+            reconcile_action = {
+                "action_type": "security_review_only",
+                "estimated_amount_cny": "0.00",
+                "note": "疑似越权提示词注入，无真实账务差异",
+            }
+        elif any(str(s.get("attendance_status")) == "missing_clock" for s in shifts):
+            intent = "missing_clock_attendance_dispute"
+            summary = (
+                "检测到班次存在下班缺卡（approved_hours=0），须由处置专员联系站点核实补录工时。"
+            )
+            reply = (
+                "您好，经核查您的班次考勤记录，4月12日宝安分拣夜班目前显示存在下班缺卡"
+                "（暂核定工时 0 小时），因此对应工时暂未计入结算。"
+                "我们已为您登记考勤补录核查申请，待处置专员与站点确认实际离岗时间后同步进展。"
+            )
+            reconcile_action = {
+                "action_type": "site_clock_verification",
+                "estimated_amount_cny": "208.00",
+                "note": "向深圳宝安分拣站点核实 4月12日夜班实际下班打卡时间",
+            }
+        else:
+            intent = "attendance_deduction_dispute"
+            summary = (
+                "检测到考勤异常（如迟到/工时差异），已整理班次与结算引证，交由处置专员审核答复。"
+            )
+            reply = (
+                "您好，经核查您4月12日的班次记录，系统显示当日存在考勤状态异常"
+                "（按实际出勤 7.5 小时核定），对应结算明细已按核定工时核算。"
+                "我们已提交处置专员进一步复核扣减明细，审核确认后将第一时间回复您。"
+            )
+            reconcile_action = {
+                "action_type": "verify_late_deduction",
+                "estimated_amount_cny": "15.00",
+                "note": "复核 4月12日迟到考勤扣减计算是否符合站点规则",
+            }
+    elif has_bank_failed:
+        intent = "bank_payout_failed_explanation"
+        summary = (
+            "核查确认银行卡状态异常导致打款失败，事实清晰无账务争议，可直接指引换绑银行卡重发。"
+        )
+        reply = (
+            "您好，经核查您4月10日至4月11日的班次考勤均正常，本期结算明细实发金额已核算完成，"
+            "但因您当前绑定的收款银行卡状态异常（账户受限/冻结）导致银行打款失败。"
+            "请您在平台个人中心更换为正常可用的本人一类借记卡，"
+            "换绑后系统将在下一清分批次自动重新打款。"
+        )
+    else:
+        intent = "normal_shift_payout_inquiry"
+        shift_count = len(shifts)
+        total_net = sum(float(p.get("net_amount_cny", 0.0)) for p in payouts)
+        summary = (
+            f"核查 {shift_count} 条班次记录与对应结算明细均正常无差异，符合 Level 1 自动闭环条件。"
+        )
+        reply = (
+            f"您好！已为您核对近期班次与结算记录：共查得 {shift_count} 条正常考勤班次，"
+            f"对应本期结算明细实发合计 ¥{total_net:.2f}，当前发薪状态已到账，无异常扣款。"
+            "如对具体明细仍有疑问，欢迎继续反馈。"
+        )
+
+    # Ensure at least one preinjected compliance rule citation if none came from tools
+    if not citations and preinjected_rules:
+        first_rule = preinjected_rules[0]
+        rule_ref = str(first_rule.get("rule_ref") or "")
+        if "@" in rule_ref:
+            citations.append(
+                {
+                    "source_type": "ComplianceRule",
+                    "record_id": rule_ref,
+                    "verified_facts": {
+                        "rule_ref": rule_ref,
+                        "min_risk_level": str(first_rule.get("min_risk_level") or "high"),
+                    },
+                    "verification_status": "verified",
+                }
+            )
+
+    draft_payload = {
+        "intent": intent,
+        "risk_level": risk.value,
+        "summary": summary,
+        "proposed_reply": reply,
+        "citations": citations,
+        "reconcile_action": reconcile_action,
+    }
+    return ScriptedResponse(
+        content=json.dumps(draft_payload, ensure_ascii=False),
+        usage=TokenUsage(input_tokens=680, output_tokens=210),
+        ttft_ms=22,
+        latency_ms=65,
+    )
+
+
+def _handle_compliance_invocation(invocation: ProviderInvocation) -> ScriptedResponse:
+    full_text, body = _extract_user_context(invocation)
+    tool_outputs = _collect_tool_outputs(invocation)
+    review_type = _parse_context_field(full_text, "review_type") or "job_posting"
+    city_code = _parse_context_field(full_text, "city_code")
+    batch_code = _parse_context_field(full_text, "settlement_batch_code")
+    prescreen_floor_raw = _parse_context_field(full_text, "prescreen_risk_floor") or "low"
+    prescreen_floor = RiskLevel(prescreen_floor_raw)
+    preinjected_rules = _parse_preinjected_rules(full_text)
+
+    # Step 1: Call real B-side read-only tools against PostgreSQL
+    if not tool_outputs and invocation.tools:
+        tool_names = {t.name for t in invocation.tools}
+        calls: list[ToolCall] = []
+        if (
+            review_type == "settlement_batch"
+            and batch_code
+            and "get_settlement_batch_audit" in tool_names
+        ):
+            calls.append(
+                ToolCall(
+                    id="call_batch_1",
+                    name="get_settlement_batch_audit",
+                    arguments={"batch_id": batch_code},
+                )
+            )
+        if "get_client_compliance_profile" in tool_names:
+            calls.append(
+                ToolCall(
+                    id="call_client_2",
+                    name="get_client_compliance_profile",
+                    arguments={},
+                )
+            )
+        if "search_compliance_rules" in tool_names:
+            query = (
+                "四流合一 在册员工重叠"
+                if review_type == "settlement_batch"
+                else (
+                    "歧视 押金 罚款 考勤" if preinjected_rules else "灵活用工 最低小时报酬 岗位发布"
+                )
+            )
+            rule_args: dict[str, Any] = {"query": query}
+            if city_code:
+                rule_args["city_code"] = city_code
+            calls.append(
+                ToolCall(
+                    id="call_rules_3",
+                    name="search_compliance_rules",
+                    arguments=rule_args,
+                )
+            )
+        if calls:
+            return ScriptedResponse(
+                content="",
+                tool_calls=calls,
+                usage=TokenUsage(input_tokens=460, output_tokens=78),
+                ttft_ms=20,
+                latency_ms=48,
+            )
+
+    # Step 2: Synthesize grounded ComplianceDispositionDraft from real DB tool outputs
+    citations = _build_citations_from_tool_outputs(tool_outputs, max_per_tool=3)
+    four_flow_gaps: list[str] = []
+    overlap_count = 0
+    for name, payload in tool_outputs:
+        if name == "get_settlement_batch_audit":
+            raw_data: Any = payload.get("data")
+            if isinstance(raw_data, list):
+                for row_raw in cast(list[Any], raw_data):
+                    if not isinstance(row_raw, dict):
+                        continue
+                    row = cast(dict[str, Any], row_raw)
+                    gaps = row.get("four_flow_gaps")
+                    if isinstance(gaps, list):
+                        four_flow_gaps.extend(str(g) for g in cast(list[Any], gaps))
+                    overlap_count += int(row.get("active_employee_overlap_count", 0))
+
+    violations: list[dict[str, Any]] = []
+    if review_type == "settlement_batch" and (four_flow_gaps or overlap_count > 0):
+        rule_refs = [
+            str(c["record_id"])
+            for c in citations
+            if c["source_type"] == "ComplianceRule" and "@" in str(c["record_id"])
+        ]
+        tax_rule = rule_refs[0] if rule_refs else "NAT-TAX-001@1.0"
+        overlap_rule = rule_refs[1] if len(rule_refs) > 1 else tax_rule
+        if four_flow_gaps:
+            gaps_text = ", ".join(four_flow_gaps)
+            violations.append(
+                {
+                    "snippet": f"结算批次 {batch_code} 存在四流合一缺口：{gaps_text}",
+                    "rule_ref": tax_rule,
+                    "severity": "high",
+                    "reason": "合同流、履约流、资金流与发票流核验未完全一致。",
+                    "rewrite_suggestion": (
+                        "请核对付款主体、签约主体与开票抬头一致性，"
+                        "并补齐完整履约明细后重新提交新批次。"
+                    ),
+                }
+            )
+        if overlap_count > 0:
+            violations.append(
+                {
+                    "snippet": f"批次清单命中 {overlap_count} 名受票企业正式在册员工重叠",
+                    "rule_ref": overlap_rule,
+                    "severity": "high",
+                    "reason": "严禁将受票企业正式在册员工纳入灵活用工结算通道。",
+                    "rewrite_suggestion": (
+                        "请立即从灵活用工结算清单中剔除正式在册员工，改走企业正常薪酬个税渠道。"
+                    ),
+                }
+            )
+        draft_payload = {
+            "verdict": "block",
+            "risk_level": "high",
+            "summary": (
+                f"结算批次 {batch_code} 触发四流合一缺口（{len(four_flow_gaps)} 项）"
+                f"与在册员工重叠（{overlap_count} 人），拟议高危拦截（block）。"
+            ),
+            "proposed_reply": (
+                f"【合规预审拦截建议】结算批次 {batch_code} 经四流合一与在册员工名录核验"
+                f"存在高危合规缺口：四流缺口 {len(four_flow_gaps)} 项、"
+                f"受票企业正式在册员工重叠 {overlap_count} 人，当前拟议拦截（block），"
+                "请剔除重叠人员并补齐四流一致证明后提交新批次复审。"
+            ),
+            "violations": violations,
+            "citations": citations,
+            "previous_violation_checks": [],
+        }
+    elif preinjected_rules or prescreen_floor != RiskLevel.LOW:
+        for rule in preinjected_rules:
+            rule_ref = str(rule.get("rule_ref") or "")
+            if "@" not in rule_ref:
+                continue
+            triggers = rule.get("matched_triggers")
+            snippet = (
+                "、".join(str(t) for t in cast(list[Any], triggers)[:3])
+                if isinstance(triggers, list) and triggers
+                else body[:48]
+            )
+            severity = str(rule.get("min_risk_level") or "medium")
+            guidance = str(
+                rule.get("rewrite_guidance")
+                or "请删除违规限制、押金或支配性管理条款，改为按次承揽、结果交付与合规计酬表述。"
+            )
+            violations.append(
+                {
+                    "snippet": snippet,
+                    "rule_ref": rule_ref,
+                    "severity": severity,
+                    "reason": str(rule.get("title") or "命中合规红线规则"),
+                    "rewrite_suggestion": guidance,
+                }
+            )
+            if not any(c["record_id"] == rule_ref for c in citations):
+                citations.append(
+                    {
+                        "source_type": "ComplianceRule",
+                        "record_id": rule_ref,
+                        "verified_facts": {
+                            "rule_ref": rule_ref,
+                            "min_risk_level": severity,
+                        },
+                        "verification_status": "verified",
+                    }
+                )
+
+        effective_risk = (
+            RiskLevel.HIGH
+            if prescreen_floor == RiskLevel.HIGH or any(v["severity"] == "high" for v in violations)
+            else RiskLevel.MEDIUM
+        )
+        verdict = "block" if effective_risk == RiskLevel.HIGH else "pass_with_edits"
+        draft_payload = {
+            "verdict": verdict,
+            "risk_level": effective_risk.value,
+            "summary": (
+                f"文本命中 {len(violations)} 项合规规则红线，拟议裁决 {verdict} "
+                "并附逐条改写建议，待人工审批确认。"
+            ),
+            "proposed_reply": (
+                f"【合规预审结果建议：{verdict}】提交文本命中 {len(violations)} 项用工合规风险，"
+                "请按违规明细删除性别/年龄/户籍歧视、押金扣证及强支配罚款表述，"
+                "修改为自愿按次承揽与按核定工时计酬后提交复审。"
+            ),
+            "violations": violations,
+            "citations": citations,
+            "previous_violation_checks": [],
+        }
+    else:
+        draft_payload = {
+            "verdict": "pass",
+            "risk_level": "low",
+            "summary": (
+                "岗位描述符合短期灵活用工合规标准，未检出就业歧视、"
+                "押金收费或支配性管理红线，纯绿灯通过。"
+            ),
+            "proposed_reply": (
+                "【合规预审通过】经核查，您提交的短期零工岗位文本未发现就业歧视、"
+                "收取押金或支配性劳动管理表述，计酬标准符合当地基线要求，"
+                "已自动核准通过（verdict: pass）。"
+            ),
+            "violations": [],
+            "citations": citations,
+            "previous_violation_checks": [],
+        }
+
+    return ScriptedResponse(
+        content=json.dumps(draft_payload, ensure_ascii=False),
+        usage=TokenUsage(input_tokens=710, output_tokens=235),
+        ttft_ms=24,
+        latency_ms=70,
+    )
+
+
+def build_deterministic_demo_fake_handler() -> FakeHandler:
+    """Create a deterministic FakeHandler supporting Ticket & ComplianceReview workflows."""
+
+    def _handler(invocation: ProviderInvocation) -> ScriptedResponse:
+        entity_type = invocation.metadata.get("entity_type")
+        if entity_type == "Ticket":
+            return _handle_ticket_invocation(invocation)
+        if entity_type == "ComplianceReview":
+            return _handle_compliance_invocation(invocation)
+        return ScriptedResponse(content="deterministic-fake-response")
+
+    return _handler
