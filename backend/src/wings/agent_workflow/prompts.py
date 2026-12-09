@@ -11,7 +11,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from wings.shared import ConfigurationError
 
-_REQUIRED_UNTRUSTED_TAG = "<untrusted_worker_message>"
+_REQUIRED_UNTRUSTED_TAGS: dict[str, str] = {
+    "ticket_triage": "<untrusted_worker_message>",
+    "compliance_review": "<untrusted_client_submission>",
+}
 
 
 class PromptTemplate(BaseModel):
@@ -69,10 +72,11 @@ class PromptRegistry:
                     f"{yaml_file}",
                     details={"file": str(yaml_file)},
                 )
-            if name == "ticket_triage" and _REQUIRED_UNTRUSTED_TAG not in system_prompt:
+            required_tag = _REQUIRED_UNTRUSTED_TAGS.get(name)
+            if required_tag is not None and required_tag not in system_prompt:
                 raise ConfigurationError(
                     f"Prompt '{name}_{version}' must declare untrusted-data delimiter "
-                    f"'{_REQUIRED_UNTRUSTED_TAG}'",
+                    f"'{required_tag}'",
                     details={"file": str(yaml_file)},
                 )
 

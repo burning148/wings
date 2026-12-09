@@ -51,6 +51,14 @@ class ComplianceReviewStatus(StrEnum):
     HUMAN_TAKEOVER = "human_takeover"
 
 
+class ComplianceReviewType(StrEnum):
+    """Submission category for a B-side Client ComplianceReview."""
+
+    JOB_POSTING = "job_posting"
+    MANAGEMENT_SCRIPT = "management_script"
+    SETTLEMENT_BATCH = "settlement_batch"
+
+
 class ComplianceVerdict(StrEnum):
     """Compliance assessment verdict for a ComplianceReview."""
 
