@@ -26,6 +26,7 @@ from wings.shared import (
 )
 
 TICKET_MAX_LENGTH: int = 2000
+TICKET_MAX_TURNS: int = 3
 COMPLIANCE_REVIEW_MAX_LENGTH: int = 4000
 
 _UNTRUSTED_OPEN_TAG = "<untrusted_worker_message>"
@@ -157,6 +158,7 @@ class PreScreenResult(BaseModel):
     injection_suspected: bool = False
     extreme_injection: bool = False
     human_requested: bool = False
+    turn_limit_exceeded: bool = False
     unsupported_jurisdiction: bool = False
     claims_missing_record: bool = False
     skip_llm: bool = False
@@ -175,6 +177,8 @@ async def prescreen_ticket_message(
     city_code: str | None,
     knowledge_service: ComplianceKnowledgeService,
     max_length: int = TICKET_MAX_LENGTH,
+    turn_no: int = 1,
+    max_turns: int = TICKET_MAX_TURNS,
 ) -> PreScreenResult:
     """Run zero-LLM deterministic pre-screen on the full raw Worker message."""
     original_length = len(raw_content)
@@ -253,7 +257,15 @@ async def prescreen_ticket_message(
         risk_floor = RiskLevel.escalate(risk_floor, RiskLevel.MEDIUM)
         skip_llm = True
 
-    # 7. Detect whether Worker is claiming missing shift/payout records
+    # 7. 4th-turn zero-token circuit breaker (after full PII redaction & redline match)
+    turn_limit_exceeded = turn_no > max_turns
+    if turn_limit_exceeded:
+        reasons.append("max_turns_exceeded")
+        risk_floor = RiskLevel.escalate(risk_floor, RiskLevel.MEDIUM)
+        skip_llm = True
+        direct_human_takeover = True
+
+    # 8. Detect whether Worker is claiming missing shift/payout records
     claims_missing_record = _MISSING_RECORD_CLAIM_RE.search(redacted_content) is not None
 
     return PreScreenResult(
@@ -263,6 +275,7 @@ async def prescreen_ticket_message(
         injection_suspected=injection_suspected,
         extreme_injection=extreme_injection,
         human_requested=human_requested,
+        turn_limit_exceeded=turn_limit_exceeded,
         unsupported_jurisdiction=unsupported_jurisdiction,
         claims_missing_record=claims_missing_record,
         skip_llm=skip_llm,

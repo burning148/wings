@@ -85,6 +85,10 @@ class ModelGateway:
         return self._pricing
 
     @property
+    def budget_policy(self) -> BudgetPolicy:
+        return self._budget_guard.policy
+
+    @property
     def degraded_mode(self) -> bool:
         return self._degraded_mode
 

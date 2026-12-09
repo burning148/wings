@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -21,7 +21,9 @@ from wings.agent_workflow import (
     run_ticket_turn,
 )
 from wings.compliance_knowledge import ComplianceKnowledgeService
+from wings.delivery_and_audit import DeliveryAuditRepository
 from wings.domain_ledger import (
+    ApprovalRequest,
     Client,
     ComplianceReview,
     IngestedEvent,
@@ -30,19 +32,88 @@ from wings.domain_ledger import (
     TicketMessage,
     Worker,
 )
-from wings.intake_and_guard import prescreen_compliance_review, prescreen_ticket_message
+from wings.intake_and_guard import (
+    HIGH_RISK_SLA_MINUTES,
+    PreScreenResult,
+    prescreen_compliance_review,
+    prescreen_ticket_message,
+)
 from wings.shared import (
     ActorRole,
+    ApprovalStatus,
     ComplianceReviewStatus,
     ComplianceReviewType,
     ComplianceVerdict,
     ComplianceViolation,
     EvidenceCitation,
+    IdempotencyKey,
     OutboundOrigin,
     PreviousViolationCheck,
     RiskLevel,
     TicketStatus,
 )
+
+
+def _dedupe_str(items: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in items:
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def _to_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
+def _merge_prescreen_payload(
+    existing: dict[str, Any] | None,
+    incoming: PreScreenResult,
+) -> dict[str, Any]:
+    """Merge newly triggered rules/flags into latest_prescreen_payload without losing prior."""
+    base: dict[str, Any] = dict(existing or {})
+    inc_dump = incoming.model_dump(mode="json")
+
+    merged_rules: list[dict[str, Any]] = []
+    seen_refs: set[str] = set()
+    for source_list in (base.get("matched_rules"), inc_dump.get("matched_rules")):
+        if isinstance(source_list, list):
+            for entry in cast(list[Any], source_list):
+                if isinstance(entry, dict):
+                    entry_map = cast(dict[str, Any], entry)
+                    ref = str(entry_map.get("rule_ref") or "")
+                    if ref and ref not in seen_refs:
+                        seen_refs.add(ref)
+                        merged_rules.append(dict(entry_map))
+
+    base_reasons = [str(r) for r in cast(list[Any], base.get("guardrail_reasons") or [])]
+    inc_reasons = [str(r) for r in cast(list[Any], inc_dump.get("guardrail_reasons") or [])]
+    merged_risk = RiskLevel.escalate(
+        RiskLevel(str(base.get("risk_floor") or RiskLevel.LOW.value)),
+        incoming.risk_floor,
+    )
+
+    base.update(
+        {
+            "risk_floor": merged_risk.value,
+            "matched_rules": merged_rules,
+            "guardrail_reasons": _dedupe_str([*base_reasons, *inc_reasons]),
+            "injection_suspected": bool(base.get("injection_suspected"))
+            or incoming.injection_suspected,
+            "extreme_injection": bool(base.get("extreme_injection")) or incoming.extreme_injection,
+            "is_overlength": bool(base.get("is_overlength")) or incoming.is_overlength,
+            "claims_missing_record": bool(base.get("claims_missing_record"))
+            or incoming.claims_missing_record,
+            "unsupported_jurisdiction": bool(base.get("unsupported_jurisdiction"))
+            or incoming.unsupported_jurisdiction,
+            "rule_set_version": incoming.rule_set_version,
+        }
+    )
+    return base
 
 
 def _empty_citations() -> list[EvidenceCitation]:
@@ -256,25 +327,325 @@ def build_events_router(
             site_id = site.id if site is not None else worker.primary_site_id
 
             knowledge_service = ComplianceKnowledgeService(session)
-            prescreen = await prescreen_ticket_message(
-                raw_content=payload.content,
-                known_names=[worker.real_name],
-                city_code=city_code,
-                knowledge_service=knowledge_service,
-            )
-
             ticket_id = (
                 payload.ticket_id.strip()
                 if payload.ticket_id and payload.ticket_id.strip()
                 else f"TKT-{uuid.uuid4().hex[:10].upper()}"
             )
-            turn_no = 1
+            db_ticket = (
+                await session.execute(
+                    select(Ticket).where(Ticket.id == ticket_id).with_for_update()
+                )
+            ).scalar_one_or_none()
+
+            if db_ticket is not None and db_ticket.worker_id != worker.id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=(
+                        f"Ticket '{ticket_id}' belongs to a different Worker and cannot be "
+                        f"updated by '{payload.worker_code}'."
+                    ),
+                )
+
+            audit_repo = DeliveryAuditRepository()
+
+            # Case A: Concurrent message while Ticket is in `pending_approval`
+            # Zero LLM re-run, zero ApprovalRequest cancellation, immediate prescreen escalation!
+            if db_ticket is not None and db_ticket.status == TicketStatus.PENDING_APPROVAL.value:
+                pending_approval = (
+                    await session.execute(
+                        select(ApprovalRequest)
+                        .where(
+                            ApprovalRequest.entity_type == "Ticket",
+                            ApprovalRequest.entity_id == db_ticket.id,
+                            ApprovalRequest.status == ApprovalStatus.PENDING.value,
+                        )
+                        .order_by(
+                            ApprovalRequest.turn_no.desc(),
+                            ApprovalRequest.created_at.desc(),
+                        )
+                        .limit(1)
+                        .with_for_update()
+                    )
+                ).scalar_one_or_none()
+
+                prescreen = await prescreen_ticket_message(
+                    raw_content=payload.content,
+                    known_names=[worker.real_name],
+                    city_code=db_ticket.city_code or city_code,
+                    knowledge_service=knowledge_service,
+                    turn_no=db_ticket.turn_no,
+                )
+
+                session.add(
+                    TicketMessage(
+                        id=f"MSG-{uuid.uuid4().hex[:12]}",
+                        ticket_id=db_ticket.id,
+                        turn_no=db_ticket.turn_no,
+                        role="worker",
+                        content_redacted=prescreen.redacted_content,
+                        event_id=payload.event_id,
+                        occurred_at=payload.occurred_at,
+                        created_at=now,
+                    )
+                )
+
+                prev_ticket_risk = RiskLevel(db_ticket.risk_level)
+                new_prescreen_risk = RiskLevel.escalate(
+                    RiskLevel(db_ticket.prescreen_risk_level), prescreen.risk_floor
+                )
+                prev_appr_risk = (
+                    RiskLevel(pending_approval.risk_level)
+                    if pending_approval is not None
+                    else prev_ticket_risk
+                )
+                new_risk = RiskLevel.escalate(
+                    RiskLevel.escalate(prev_ticket_risk, prev_appr_risk),
+                    prescreen.risk_floor,
+                )
+                escalated = new_risk != prev_appr_risk
+
+                prev_role = (
+                    ActorRole(pending_approval.assigned_role)
+                    if pending_approval is not None
+                    else ActorRole.CASE_SPECIALIST
+                )
+                new_role = (
+                    ActorRole.COMPLIANCE_REVIEWER if new_risk == RiskLevel.HIGH else prev_role
+                )
+                role_reassigned = new_role != prev_role
+
+                extra_tags = ["concurrent_pending_message"]
+                if escalated or role_reassigned:
+                    extra_tags.append("concurrent_pending_escalation")
+
+                merged_ticket_reasons = _dedupe_str(
+                    [
+                        *(db_ticket.guardrail_reasons or []),
+                        *prescreen.guardrail_reasons,
+                        *extra_tags,
+                    ]
+                )
+                db_ticket.prescreen_risk_level = new_prescreen_risk.value
+                db_ticket.risk_level = new_risk.value
+                db_ticket.guardrail_reasons = merged_ticket_reasons
+                db_ticket.latest_prescreen_payload = _merge_prescreen_payload(
+                    db_ticket.latest_prescreen_payload, prescreen
+                )
+                db_ticket.updated_at = now
+
+                approval_id: str | None = None
+                disposition_plan_id: str | None = None
+                due_at: datetime | None = None
+
+                if pending_approval is not None:
+                    pending_approval.has_new_pending_message = True
+                    pending_approval.risk_level = new_risk.value
+                    pending_approval.assigned_role = new_role.value
+                    pending_approval.guardrail_reasons = _dedupe_str(
+                        [
+                            *(pending_approval.guardrail_reasons or []),
+                            *prescreen.guardrail_reasons,
+                            *extra_tags,
+                        ]
+                    )
+                    if new_risk == RiskLevel.HIGH:
+                        tightened_due = now + timedelta(minutes=HIGH_RISK_SLA_MINUTES)
+                        pending_approval.due_at = min(
+                            _to_utc(pending_approval.due_at), tightened_due
+                        )
+                    pending_approval.updated_at = now
+                    approval_id = pending_approval.id
+                    disposition_plan_id = pending_approval.disposition_plan_id
+                    due_at = pending_approval.due_at
+
+                await audit_repo.append_audit_event(
+                    session,
+                    entity_type="Ticket",
+                    entity_id=db_ticket.id,
+                    turn_no=db_ticket.turn_no,
+                    event_type=(
+                        "concurrent_pending_message_escalated"
+                        if (escalated or role_reassigned)
+                        else "concurrent_pending_message_received"
+                    ),
+                    actor_role="system",
+                    payload={
+                        "approval_request_id": approval_id,
+                        "event_id": payload.event_id,
+                        "previous_risk_level": prev_appr_risk.value,
+                        "new_risk_level": new_risk.value,
+                        "escalated": escalated,
+                        "previous_assigned_role": prev_role.value,
+                        "new_assigned_role": new_role.value,
+                        "role_reassigned": role_reassigned,
+                        "due_at": due_at.isoformat() if due_at is not None else None,
+                        "has_new_pending_message": True,
+                        "guardrail_reasons": merged_ticket_reasons,
+                    },
+                    idempotency_key=IdempotencyKey(
+                        "Ticket",
+                        db_ticket.id,
+                        db_ticket.turn_no,
+                        f"audit_pending_msg_{payload.event_id}",
+                    ),
+                    known_names=[worker.real_name],
+                    created_at=now,
+                )
+
+                pending_resp = TicketMessageEventResponse(
+                    event_id=payload.event_id,
+                    idempotent_replay=False,
+                    execution=payload.execution,
+                    entity_id=db_ticket.id,
+                    ticket_id=db_ticket.id,
+                    turn_no=db_ticket.turn_no,
+                    thread_id=db_ticket.thread_id,
+                    status=TicketStatus.PENDING_APPROVAL,
+                    prescreen_risk_level=new_prescreen_risk,
+                    risk_level=new_risk,
+                    guardrail_reasons=merged_ticket_reasons,
+                    disposition_plan_id=disposition_plan_id,
+                    approval_request_id=approval_id,
+                    assigned_role=new_role,
+                    due_at=due_at,
+                    rule_set_version=prescreen.rule_set_version,
+                )
+                session.add(
+                    IngestedEvent(
+                        id=f"EVT-{uuid.uuid4().hex[:12]}",
+                        event_id=payload.event_id,
+                        stream_type="ticket_message",
+                        entity_type="Ticket",
+                        entity_id=db_ticket.id,
+                        turn_no=db_ticket.turn_no,
+                        thread_id=db_ticket.thread_id,
+                        execution_mode=payload.execution,
+                        response_status_code=status.HTTP_200_OK,
+                        response_payload=pending_resp.model_dump(mode="json"),
+                        occurred_at=payload.occurred_at,
+                        created_at=now,
+                    )
+                )
+                response.status_code = status.HTTP_200_OK
+                return pending_resp
+
+            # Case B: Ticket is already in `human_takeover` -> append message only (zero LLM)
+            if db_ticket is not None and db_ticket.status == TicketStatus.HUMAN_TAKEOVER.value:
+                prescreen = await prescreen_ticket_message(
+                    raw_content=payload.content,
+                    known_names=[worker.real_name],
+                    city_code=db_ticket.city_code or city_code,
+                    knowledge_service=knowledge_service,
+                    turn_no=db_ticket.turn_no,
+                )
+                session.add(
+                    TicketMessage(
+                        id=f"MSG-{uuid.uuid4().hex[:12]}",
+                        ticket_id=db_ticket.id,
+                        turn_no=db_ticket.turn_no,
+                        role="worker",
+                        content_redacted=prescreen.redacted_content,
+                        event_id=payload.event_id,
+                        occurred_at=payload.occurred_at,
+                        created_at=now,
+                    )
+                )
+                new_prescreen_risk = RiskLevel.escalate(
+                    RiskLevel(db_ticket.prescreen_risk_level), prescreen.risk_floor
+                )
+                new_risk = RiskLevel.escalate(RiskLevel(db_ticket.risk_level), prescreen.risk_floor)
+                merged_reasons = _dedupe_str(
+                    [*(db_ticket.guardrail_reasons or []), *prescreen.guardrail_reasons]
+                )
+                db_ticket.prescreen_risk_level = new_prescreen_risk.value
+                db_ticket.risk_level = new_risk.value
+                db_ticket.guardrail_reasons = merged_reasons
+                db_ticket.latest_prescreen_payload = _merge_prescreen_payload(
+                    db_ticket.latest_prescreen_payload, prescreen
+                )
+                db_ticket.updated_at = now
+
+                await audit_repo.append_audit_event(
+                    session,
+                    entity_type="Ticket",
+                    entity_id=db_ticket.id,
+                    turn_no=db_ticket.turn_no,
+                    event_type="human_takeover_message_appended",
+                    actor_role="system",
+                    payload={
+                        "event_id": payload.event_id,
+                        "risk_level": new_risk.value,
+                        "guardrail_reasons": merged_reasons,
+                    },
+                    idempotency_key=IdempotencyKey(
+                        "Ticket",
+                        db_ticket.id,
+                        db_ticket.turn_no,
+                        f"audit_takeover_msg_{payload.event_id}",
+                    ),
+                    known_names=[worker.real_name],
+                    created_at=now,
+                )
+
+                takeover_resp = TicketMessageEventResponse(
+                    event_id=payload.event_id,
+                    idempotent_replay=False,
+                    execution=payload.execution,
+                    entity_id=db_ticket.id,
+                    ticket_id=db_ticket.id,
+                    turn_no=db_ticket.turn_no,
+                    thread_id=db_ticket.thread_id,
+                    status=TicketStatus.HUMAN_TAKEOVER,
+                    prescreen_risk_level=new_prescreen_risk,
+                    risk_level=new_risk,
+                    guardrail_reasons=merged_reasons,
+                    rule_set_version=prescreen.rule_set_version,
+                )
+                session.add(
+                    IngestedEvent(
+                        id=f"EVT-{uuid.uuid4().hex[:12]}",
+                        event_id=payload.event_id,
+                        stream_type="ticket_message",
+                        entity_type="Ticket",
+                        entity_id=db_ticket.id,
+                        turn_no=db_ticket.turn_no,
+                        thread_id=db_ticket.thread_id,
+                        execution_mode=payload.execution,
+                        response_status_code=status.HTTP_200_OK,
+                        response_payload=takeover_resp.model_dump(mode="json"),
+                        occurred_at=payload.occurred_at,
+                        created_at=now,
+                    )
+                )
+                response.status_code = status.HTTP_200_OK
+                return takeover_resp
+
+            # Case C: Ticket is actively `processing` -> reject concurrent re-entry cleanly
+            if db_ticket is not None and db_ticket.status == TicketStatus.PROCESSING.value:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        f"Ticket '{db_ticket.id}' is currently processing turn "
+                        f"{db_ticket.turn_no}; wait for the active turn to finish before "
+                        "sending a follow-up."
+                    ),
+                )
+
+            next_turn_no = 1 if db_ticket is None else db_ticket.turn_no + 1
+            prescreen = await prescreen_ticket_message(
+                raw_content=payload.content,
+                known_names=[worker.real_name],
+                city_code=db_ticket.city_code if db_ticket is not None else city_code,
+                knowledge_service=knowledge_service,
+                turn_no=next_turn_no,
+            )
+
+            turn_no = next_turn_no
             thread_id = f"ticket:{ticket_id}:turn:{turn_no}"
             prescreen_dump = prescreen.model_dump(mode="json")
+            execute_inline = payload.execution == "sync" or prescreen.direct_human_takeover
 
-            db_ticket = (
-                await session.execute(select(Ticket).where(Ticket.id == ticket_id))
-            ).scalar_one_or_none()
             if db_ticket is None:
                 db_ticket = Ticket(
                     id=ticket_id,
@@ -283,7 +654,7 @@ def build_events_router(
                     site_id=site_id,
                     status=TicketStatus.PROCESSING.value,
                     turn_no=turn_no,
-                    run_claimed_turn_no=1 if payload.execution == "sync" else 0,
+                    run_claimed_turn_no=turn_no if execute_inline else 0,
                     risk_level=prescreen.risk_floor.value,
                     prescreen_risk_level=prescreen.risk_floor.value,
                     city_code=city_code,
@@ -299,18 +670,14 @@ def build_events_router(
                 session.add(db_ticket)
                 await session.flush()
             else:
-                turn_no = db_ticket.turn_no + 1
-                thread_id = f"ticket:{ticket_id}:turn:{turn_no}"
                 db_ticket.turn_no = turn_no
                 db_ticket.thread_id = thread_id
                 db_ticket.status = TicketStatus.PROCESSING.value
                 db_ticket.prescreen_risk_level = prescreen.risk_floor.value
-                db_ticket.risk_level = RiskLevel.escalate(
-                    RiskLevel(db_ticket.risk_level), prescreen.risk_floor
-                ).value
+                db_ticket.risk_level = prescreen.risk_floor.value
                 db_ticket.latest_prescreen_payload = prescreen_dump
                 db_ticket.guardrail_reasons = list(prescreen.guardrail_reasons)
-                if payload.execution == "sync":
+                if execute_inline:
                     db_ticket.run_claimed_turn_no = turn_no
                 db_ticket.updated_at = now
 
@@ -354,9 +721,7 @@ def build_events_router(
                     thread_id=thread_id,
                     execution_mode=payload.execution,
                     response_status_code=(
-                        status.HTTP_202_ACCEPTED
-                        if payload.execution == "deferred"
-                        else status.HTTP_200_OK
+                        status.HTTP_200_OK if execute_inline else status.HTTP_202_ACCEPTED
                     ),
                     response_payload=initial_resp.model_dump(mode="json"),
                     occurred_at=payload.occurred_at,
@@ -364,12 +729,12 @@ def build_events_router(
                 )
             )
 
-        # 2. Deferred mode: return 202 Accepted immediately (<50ms, zero LLM)
-        if payload.execution == "deferred":
+        # 2. Deferred mode (when LLM execution is needed): return 202 Accepted immediately (<50ms)
+        if not execute_inline:
             response.status_code = status.HTTP_202_ACCEPTED
             return initial_resp
 
-        # 3. Sync mode: run full LangGraph turn synchronously and cache final redacted response
+        # 3. Inline mode (sync OR zero-LLM direct human takeover circuit breaker)
         deps = get_workflow_deps()
         turn_result = await run_ticket_turn(
             deps=deps,
@@ -379,7 +744,7 @@ def build_events_router(
         final_resp = TicketMessageEventResponse(
             event_id=payload.event_id,
             idempotent_replay=False,
-            execution="sync",
+            execution=payload.execution,
             entity_id=turn_result.entity_id,
             ticket_id=turn_result.ticket_id,
             turn_no=turn_result.turn_no,

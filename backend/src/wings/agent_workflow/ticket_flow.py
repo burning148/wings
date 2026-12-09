@@ -40,6 +40,10 @@ from wings.agent_workflow.ag_ui import (
 )
 from wings.agent_workflow.checkpointer import open_postgres_checkpointer
 from wings.agent_workflow.prompts import PromptRegistry
+from wings.agent_workflow.rehydration import (
+    rehydrate_ticket_context,
+    render_rehydrated_context_block,
+)
 from wings.agent_workflow.ticket_tools import (
     TICKET_TOOL_DEFINITIONS,
     TicketReadOnlyToolExecutor,
@@ -195,12 +199,15 @@ class _RequiredTicketGraphState(TypedDict):
 class TicketGraphState(_RequiredTicketGraphState, total=False):
     """Redacted-only LangGraph state persisted in `langgraph` schema checkpoints."""
 
+    rehydrated_context_block: str
+    prior_verified_evidence: list[dict[str, Any]]
     allowed_evidence_index: list[dict[str, Any]]
     tool_empty_reasons: list[str]
     has_ledger_discrepancy: bool
     has_unlawful_deduction: bool
     draft: dict[str, Any] | None
     llm_failure_reason: str | None
+    extra_guardrail_reasons: list[str]
     step_spans: list[dict[str, Any]]
     ttft_ms: int
     input_tokens: int
@@ -259,6 +266,12 @@ def _default_fallback_reply(
     prescreen: PreScreenResult, failure_reason: str | None
 ) -> tuple[str, str, str]:
     if prescreen.direct_human_takeover:
+        if prescreen.turn_limit_exceeded:
+            return (
+                "human_takeover",
+                "服务工单已达最大3轮自动处置上限（第4轮追问），已零Token前置熔断直接转入人工接管。",
+                "您的问题已多次跟进，为确保为您彻底核实处理，已直接转接人工专员，请稍候。",
+            )
         if prescreen.extreme_injection:
             return (
                 "human_takeover",
@@ -351,8 +364,21 @@ async def run_ticket_turn(
                 known_names=known_names,
                 city_code=city_code,
                 knowledge_service=knowledge,
+                turn_no=turn_input.turn_no,
             )
             stored_prescreen_raw = computed.model_dump(mode="json")
+
+        rehydrated_ctx = await rehydrate_ticket_context(
+            session,
+            ticket_id=ticket.id,
+            current_turn_no=turn_input.turn_no,
+            known_names=known_names,
+            redactor=redactor,
+        )
+        rehydrated_context_block = render_rehydrated_context_block(rehydrated_ctx)
+        prior_verified_evidence_raw = [
+            item.model_dump(mode="json") for item in rehydrated_ctx.prior_verified_evidence
+        ]
 
     await _emit(
         build_run_started_event(
@@ -436,14 +462,19 @@ async def run_ticket_turn(
         shift_ot_detected = False
         payout_zero_ot_detected = False
 
+        user_sections: list[str] = [
+            _build_prescreen_context_block(prescreen, state.get("city_code")),
+        ]
+        rehydrated_block = state.get("rehydrated_context_block", "")
+        if rehydrated_block:
+            user_sections.append(rehydrated_block)
+        user_sections.append(wrap_untrusted_user_input(prescreen.redacted_content))
+
         messages: list[GatewayMessage] = [
             GatewayMessage(role="system", content=prompt_tpl.system_prompt),
             GatewayMessage(
                 role="user",
-                content=(
-                    f"{_build_prescreen_context_block(prescreen, state.get('city_code'))}\n\n"
-                    f"{wrap_untrusted_user_input(prescreen.redacted_content)}"
-                ),
+                content="\n\n".join(user_sections),
             ),
         ]
 
@@ -457,6 +488,8 @@ async def run_ticket_turn(
         tool_calls_used = 0
         draft: TicketDispositionDraft | None = None
         failure_reason: str | None = None
+        extra_guardrail_reasons: list[str] = list(state.get("extra_guardrail_reasons", []))
+        per_ticket_cap_cny = deps.model_gateway.budget_policy.per_ticket_cap_cny
 
         try:
             for step_idx in range(1, MAX_REASONING_STEPS + 1):
@@ -501,6 +534,24 @@ async def run_ticket_turn(
                         "estimated_cost_cny": str(gw_resp.estimated_cost_cny),
                     }
                 )
+
+                # Enforce per-Ticket cumulative cost cap (¥0.08) mid-turn immediately
+                if (prior_ticket_cost + turn_cost) >= per_ticket_cap_cny:
+                    failure_reason = "budget_circuit_open"
+                    if "ticket_cost_cap_exceeded" not in extra_guardrail_reasons:
+                        extra_guardrail_reasons.append("ticket_cost_cap_exceeded")
+                    spans.append(
+                        {
+                            "name": "budget_circuit_breaker",
+                            "status": "error",
+                            "start_time_ns": llm_end_ns,
+                            "end_time_ns": time.time_ns(),
+                            "reason": "ticket_cost_cap_exceeded",
+                            "scope": "ticket",
+                            "cumulative_cost_cny": str(prior_ticket_cost + turn_cost),
+                        }
+                    )
+                    break
 
                 if gw_resp.tool_calls:
                     if tool_calls_used + len(gw_resp.tool_calls) > MAX_TOOL_CALLS:
@@ -639,6 +690,21 @@ async def run_ticket_turn(
                         "estimated_cost_cny": str(struct_resp.total_estimated_cost_cny),
                     }
                 )
+                if (prior_ticket_cost + turn_cost) >= per_ticket_cap_cny:
+                    failure_reason = "budget_circuit_open"
+                    if "ticket_cost_cap_exceeded" not in extra_guardrail_reasons:
+                        extra_guardrail_reasons.append("ticket_cost_cap_exceeded")
+                    spans.append(
+                        {
+                            "name": "budget_circuit_breaker",
+                            "status": "error",
+                            "start_time_ns": struct_end_ns,
+                            "end_time_ns": time.time_ns(),
+                            "reason": "ticket_cost_cap_exceeded",
+                            "scope": "ticket",
+                            "cumulative_cost_cny": str(prior_ticket_cost + turn_cost),
+                        }
+                    )
                 break
             else:
                 if draft is None and failure_reason is None:
@@ -646,6 +712,8 @@ async def run_ticket_turn(
 
         except BudgetCircuitOpenError as exc:
             failure_reason = exc.reason
+            if exc.scope == "ticket" and "ticket_cost_cap_exceeded" not in extra_guardrail_reasons:
+                extra_guardrail_reasons.append("ticket_cost_cap_exceeded")
             spans.append(
                 {
                     "name": "budget_circuit_breaker",
@@ -715,6 +783,7 @@ async def run_ticket_turn(
             "has_unlawful_deduction": has_unlawful_deduction,
             "draft": redacted_draft_dict,
             "llm_failure_reason": failure_reason,
+            "extra_guardrail_reasons": extra_guardrail_reasons,
             "ttft_ms": first_ttft_ms,
             "input_tokens": total_input_tokens,
             "output_tokens": total_output_tokens,
@@ -747,6 +816,10 @@ async def run_ticket_turn(
             AllowedEvidenceItem.model_validate(item)
             for item in state.get("allowed_evidence_index", [])
         ]
+        prior_verified_items = [
+            AllowedEvidenceItem.model_validate(item)
+            for item in state.get("prior_verified_evidence", [])
+        ]
 
         guard_result = evaluate_post_guardrail(
             PostGuardInput(
@@ -755,11 +828,13 @@ async def run_ticket_turn(
                 llm_citations=llm_citations,
                 proposed_reply=proposed_reply,
                 allowed_evidence_index=allowed_items,
+                prior_verified_evidence=prior_verified_items,
                 tool_empty_reasons=list(state.get("tool_empty_reasons", [])),
                 has_ledger_discrepancy=bool(state.get("has_ledger_discrepancy", False)),
                 has_unlawful_deduction=bool(state.get("has_unlawful_deduction", False)),
                 known_names=known_names,
                 llm_failure_reason=failure_reason,
+                extra_guardrail_reasons=list(state.get("extra_guardrail_reasons", [])),
             )
         )
 
@@ -851,12 +926,19 @@ async def run_ticket_turn(
             or guard.citation_mismatch_detected
             or guard.outbound_pii_detected
             or prescreen.extreme_injection
+            or prescreen.turn_limit_exceeded
         )
         high_signal_reason = (
-            failure_reason
+            (
+                "ticket_cost_cap_exceeded"
+                if "ticket_cost_cap_exceeded" in guard.guardrail_reasons
+                else None
+            )
+            or failure_reason
             or ("citation_mismatch" if guard.citation_mismatch_detected else None)
             or ("outbound_pii_redacted" if guard.outbound_pii_detected else None)
             or ("extreme_prompt_injection" if prescreen.extreme_injection else None)
+            or ("max_turns_exceeded" if prescreen.turn_limit_exceeded else None)
         )
 
         approval_request_id: str | None = None
@@ -1232,6 +1314,9 @@ async def run_ticket_turn(
         "thread_id": thread_id,
         "city_code": city_code,
         "prescreen": stored_prescreen_raw,
+        "rehydrated_context_block": rehydrated_context_block,
+        "prior_verified_evidence": prior_verified_evidence_raw,
+        "extra_guardrail_reasons": [],
     }
 
     try:

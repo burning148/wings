@@ -140,11 +140,13 @@ class PostGuardInput(BaseModel):
     llm_citations: list[EvidenceCitation] = Field(default_factory=_empty_citations)
     proposed_reply: str = ""
     allowed_evidence_index: list[AllowedEvidenceItem] = Field(default_factory=_empty_allowed_items)
+    prior_verified_evidence: list[AllowedEvidenceItem] = Field(default_factory=_empty_allowed_items)
     tool_empty_reasons: list[str] = Field(default_factory=list)
     has_ledger_discrepancy: bool = False
     has_unlawful_deduction: bool = False
     known_names: list[str] = Field(default_factory=list)
     llm_failure_reason: str | None = None
+    extra_guardrail_reasons: list[str] = Field(default_factory=list)
 
 
 class PostGuardResult(BaseModel):
@@ -167,7 +169,7 @@ class PostGuardResult(BaseModel):
 def evaluate_post_guardrail(data: PostGuardInput) -> PostGuardResult:
     """Pure deterministic post-guardrail evaluation for a Ticket turn."""
     prescreen = data.prescreen
-    reasons: list[str] = list(prescreen.guardrail_reasons)
+    reasons: list[str] = [*prescreen.guardrail_reasons, *data.extra_guardrail_reasons]
     force_hitl = False
 
     # 1. Risk monotonic non-decreasing: LLM may NEVER downgrade below prescreen.risk_floor
@@ -217,9 +219,13 @@ def evaluate_post_guardrail(data: PostGuardInput) -> PostGuardResult:
         force_hitl = True
         effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.MEDIUM)
 
-    # 6. Build authoritative allowed evidence lookup map (prescreen union tools)
+    # 6. Build authoritative allowed evidence map (prescreen ∪ prior verified ∪ current tools)
     allowed_map: dict[tuple[EvidenceSourceType, str], dict[str, CitationFactValue]] = {}
-    for item in [*prescreen.preinjected_evidence, *data.allowed_evidence_index]:
+    for item in [
+        *prescreen.preinjected_evidence,
+        *data.prior_verified_evidence,
+        *data.allowed_evidence_index,
+    ]:
         key = (item.source_type, item.record_id)
         merged = allowed_map.setdefault(key, {})
         merged.update(item.verified_facts)

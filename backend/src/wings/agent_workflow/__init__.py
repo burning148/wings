@@ -28,7 +28,18 @@ from wings.agent_workflow.compliance_tools import (
     ComplianceReadOnlyToolExecutor,
     ComplianceToolExecutionOutcome,
 )
+from wings.agent_workflow.maintenance import (
+    PruneCheckpointsReport,
+    prune_expired_checkpoints,
+)
 from wings.agent_workflow.prompts import PromptRegistry, PromptTemplate
+from wings.agent_workflow.rehydration import (
+    PriorOutboundRecord,
+    PriorTurnContext,
+    RehydratedTicketContext,
+    rehydrate_ticket_context,
+    render_rehydrated_context_block,
+)
 from wings.agent_workflow.ticket_flow import (
     MAX_REASONING_STEPS,
     MAX_TOOL_CALLS,
@@ -64,8 +75,12 @@ __all__ = [
     "ComplianceReviewRunInput",
     "ComplianceReviewRunResult",
     "ComplianceToolExecutionOutcome",
+    "PriorOutboundRecord",
+    "PriorTurnContext",
     "PromptRegistry",
     "PromptTemplate",
+    "PruneCheckpointsReport",
+    "RehydratedTicketContext",
     "SearchComplianceRulesInput",
     "TicketDispositionDraft",
     "TicketReadOnlyToolExecutor",
@@ -83,6 +98,9 @@ __all__ = [
     "build_tool_call_start_event",
     "format_sse_frame",
     "open_postgres_checkpointer",
+    "prune_expired_checkpoints",
+    "rehydrate_ticket_context",
+    "render_rehydrated_context_block",
     "resolve_git_sha",
     "run_compliance_review_turn",
     "run_ticket_turn",
