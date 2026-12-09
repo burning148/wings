@@ -3,12 +3,19 @@
 Zero DB imports and zero LLM imports.
 """
 
-from wings.shared.citations import AllowedEvidenceItem, CitationFactValue, EvidenceCitation
+from wings.shared.citations import (
+    AllowedEvidenceItem,
+    CitationFactValue,
+    ComplianceViolation,
+    EvidenceCitation,
+    PreviousViolationCheck,
+)
 from wings.shared.enums import (
     ActorRole,
     ApprovalAction,
     ApprovalStatus,
     ComplianceReviewStatus,
+    ComplianceReviewType,
     ComplianceVerdict,
     EvidenceSourceType,
     EvidenceVerificationStatus,
@@ -46,7 +53,9 @@ __all__ = [
     "AuthorizationError",
     "CitationFactValue",
     "ComplianceReviewStatus",
+    "ComplianceReviewType",
     "ComplianceVerdict",
+    "ComplianceViolation",
     "ConfigurationError",
     "DomainValidationError",
     "EvidenceCitation",
@@ -56,6 +65,7 @@ __all__ = [
     "IdempotencyKey",
     "OutboundOrigin",
     "PiiRedactor",
+    "PreviousViolationCheck",
     "RiskLevel",
     "TicketStatus",
     "WingsError",

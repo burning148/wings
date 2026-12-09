@@ -502,3 +502,83 @@ class ApprovalRequest(DomainLedgerBase):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     disposition_plan: Mapped[DispositionPlan] = relationship()
+
+
+class ComplianceReview(DomainLedgerBase):
+    """B-side Client compliance pre-review unit (`ComplianceReview` / 合规预审单).
+
+    Immutable submission unit; follow-up revisions create a new row linked via
+    `previous_review_id` without ever mutating historical records.
+    """
+
+    __tablename__ = "compliance_reviews"
+    __table_args__ = (
+        CheckConstraint(
+            "review_type IN ('job_posting', 'management_script', 'settlement_batch')",
+            name="ck_compliance_reviews_review_type",
+        ),
+        CheckConstraint(
+            "status IN ('processing', 'pending_approval', 'completed', 'human_takeover')",
+            name="ck_compliance_reviews_status",
+        ),
+        CheckConstraint(
+            "verdict IS NULL OR verdict IN ('pass', 'pass_with_edits', 'block')",
+            name="ck_compliance_reviews_verdict",
+        ),
+        CheckConstraint(
+            "risk_level IN ('low', 'medium', 'high')",
+            name="ck_compliance_reviews_risk_level",
+        ),
+        CheckConstraint(
+            "prescreen_risk_level IN ('low', 'medium', 'high')",
+            name="ck_compliance_reviews_prescreen_risk_level",
+        ),
+        Index("ix_compliance_reviews_status_risk", "status", "risk_level"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    review_code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    client_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("clients.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    site_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("sites.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    review_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    target_text_redacted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    settlement_batch_code: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    previous_review_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("compliance_reviews.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="processing")
+    verdict: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    risk_level: Mapped[str] = mapped_column(String(16), nullable=False, default="low")
+    prescreen_risk_level: Mapped[str] = mapped_column(String(16), nullable=False, default="low")
+    city_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    thread_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+
+    latest_prescreen_payload: Mapped[dict[str, Any]] = mapped_column(
+        _JSONB_VARIANT, nullable=False, default=dict
+    )
+    guardrail_reasons: Mapped[list[str]] = mapped_column(
+        _JSONB_VARIANT, nullable=False, default=list
+    )
+    violations_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        _JSONB_VARIANT, nullable=False, default=list
+    )
+    run_claimed_turn_no: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    cumulative_cost_cny: Mapped[Decimal] = mapped_column(
+        Numeric(12, 6), nullable=False, default=Decimal("0")
+    )
+    is_high_signal: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    high_signal_reason: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    client: Mapped[Client] = relationship()
+    site: Mapped[Site | None] = relationship()

@@ -30,6 +30,7 @@ from wings.domain_ledger.models import (
     ApprovalRequest,
     Client,
     ClientEmployeeDirectory,
+    ComplianceReview,
     DispositionPlan,
     IngestedEvent,
     PayoutItem,
@@ -1261,6 +1262,7 @@ async def reset_sandbox_ledger(session: AsyncSession) -> SandboxResetSummary:
     for model in (
         ApprovalRequest,
         DispositionPlan,
+        ComplianceReview,
         TicketMessage,
         Ticket,
         IngestedEvent,
