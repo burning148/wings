@@ -116,7 +116,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     create_app(settings)
 
     if sys.platform == "win32":
-        # psycopg3 async requires SelectorEventLoop on Windows (Python 3.12)
+        # psycopg3 async requires SelectorEventLoop on Windows (Python 3.12);
+        # loop="none" prevents uvicorn's asyncio_setup from resetting ProactorEventLoop.
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())  # pyright: ignore[reportDeprecated]
 
     uvicorn.run(
@@ -125,6 +126,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         host=settings.app_host,
         port=settings.app_port,
         workers=settings.app_workers,
+        loop="none" if sys.platform == "win32" else "auto",
     )
     return 0
 
