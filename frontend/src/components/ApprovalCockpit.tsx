@@ -35,10 +35,16 @@ interface ApprovalCockpitProps {
   actionSubmitting: boolean;
   onToggleAgui: () => void;
   onOpenDrawer: (tab: DrawerTab) => void;
+  onOpenPromptProvenance: (promptVersion: string) => void;
+  onOpenRegressionExport: (entityType: CaseDetailResponse["entity_type"], entityId: string) => void;
   onSwitchRole: (role: ActorRole) => void;
   onExecuteApproval: (approvalId: string, payload: ApprovalActionRequest) => Promise<void>;
   onSubmitTakeoverReply: (content: string, decisionNote?: string) => Promise<void>;
-  onReopenAmend: (reason: string, amendedReply: string) => Promise<void>;
+  onReopenAmend: (
+    reason: string,
+    amendedReply: string,
+    finalizeAfterAmend: boolean,
+  ) => Promise<void>;
 }
 
 const DETERMINISTIC_REASON_PREFIXES = [
@@ -80,7 +86,7 @@ function parseViolations(reconcileAction: Record<string, unknown> | null | undef
     if (item && typeof item === "object") {
       const rec = item as Record<string, unknown>;
       out.push({
-        snippet: String(rec.snippet ?? ""),
+        snippet: String(rec.excerpt ?? rec.snippet ?? ""),
         rule_ref: String(rec.rule_ref ?? ""),
         severity: String(rec.severity ?? "medium"),
         reason: String(rec.reason ?? ""),
@@ -101,6 +107,8 @@ export function ApprovalCockpit({
   actionSubmitting,
   onToggleAgui,
   onOpenDrawer,
+  onOpenPromptProvenance,
+  onOpenRegressionExport,
   onSwitchRole,
   onExecuteApproval,
   onSubmitTakeoverReply,
@@ -158,6 +166,7 @@ export function ApprovalCockpit({
   const [amendModalOpen, setAmendModalOpen] = useState(false);
   const [amendReason, setAmendReason] = useState("");
   const [amendReplyText, setAmendReplyText] = useState("");
+  const [amendFinalize, setAmendFinalize] = useState(true);
 
   // Sync form state whenever selected case/plan changes
   useEffect(() => {
@@ -174,6 +183,7 @@ export function ApprovalCockpit({
     setAmendModalOpen(false);
     setAmendReason("");
     setAmendReplyText("");
+    setAmendFinalize(true);
   }, [
     detail?.entity_id,
     detail?.risk_level,
@@ -320,7 +330,7 @@ export function ApprovalCockpit({
     if (!amendReason.trim() || !amendReplyText.trim()) {
       return;
     }
-    await onReopenAmend(amendReason.trim(), amendReplyText.trim());
+    await onReopenAmend(amendReason.trim(), amendReplyText.trim(), amendFinalize);
     setAmendModalOpen(false);
   };
 
@@ -351,7 +361,20 @@ export function ApprovalCockpit({
             <RiskBadge level={detail.risk_level} />
             <StatusBadge status={detail.status} />
             {detail.prompt_version ? (
-              <span className="badge badge-neutral mono">Prompt: {detail.prompt_version}</span>
+              <button
+                type="button"
+                className="badge badge-clickable mono"
+                data-testid="prompt-version-badge"
+                title="点击只读溯源当轮 Git Prompt 文本与 SHA-256 指纹"
+                onClick={() => onOpenPromptProvenance(detail.prompt_version!)}
+              >
+                Prompt: {detail.prompt_version} ↗
+              </button>
+            ) : null}
+            {detail.is_high_signal ? (
+              <span className="badge badge-signal" data-testid="cockpit-high-signal-badge">
+                ★ 高信号待回流
+              </span>
             ) : null}
           </div>
           <div className="muted" style={{ fontSize: 12, marginTop: 3 }}>
@@ -364,6 +387,16 @@ export function ApprovalCockpit({
         </div>
 
         <div className="flex items-center gap-6 wrap">
+          {detail.is_high_signal ? (
+            <button
+              type="button"
+              className="btn-primary btn-sm"
+              data-testid="cockpit-export-jsonl-btn"
+              onClick={() => onOpenRegressionExport(detail.entity_type, detail.entity_id)}
+            >
+              导出回归 JSONL
+            </button>
+          ) : null}
           <button
             type="button"
             className="btn-sm"
@@ -555,12 +588,22 @@ export function ApprovalCockpit({
                         className="flex justify-between items-center"
                         style={{ marginBottom: 4, fontSize: 11 }}
                       >
-                        <strong>
-                          {out.origin === "human_amend"
-                            ? "更正追加 OutboundMessage"
-                            : "正式 OutboundMessage"}{" "}
-                          ({out.origin})
-                        </strong>
+                        <div className="flex items-center gap-6 wrap">
+                          <strong>
+                            {out.origin === "human_amend"
+                              ? "更正追加 OutboundMessage"
+                              : "正式 OutboundMessage"}{" "}
+                            ({out.origin})
+                          </strong>
+                          {out.amended_from_message_id ? (
+                            <span
+                              className="badge badge-medium mono"
+                              data-testid="outbound-amended-link"
+                            >
+                              更正自 {out.amended_from_message_id}
+                            </span>
+                          ) : null}
+                        </div>
                         <span className="muted mono">{formatShortTime(out.created_at)}</span>
                       </div>
                       <div style={{ whiteSpace: "pre-wrap" }}>{out.content}</div>
@@ -1101,6 +1144,20 @@ export function ApprovalCockpit({
                   onChange={(e) => setAmendReplyText(e.target.value)}
                 />
               </div>
+              <label
+                className="flex items-center gap-6"
+                style={{ fontSize: 12, marginBottom: 8, cursor: "pointer" }}
+              >
+                <input
+                  type="checkbox"
+                  data-testid="amend-finalize-checkbox"
+                  checked={amendFinalize}
+                  onChange={(e) => setAmendFinalize(e.target.checked)}
+                />
+                <span>
+                  追加更正答复后立即结案（取消勾选则保持 <code>human_takeover</code> 人工接管状态）
+                </span>
+              </label>
               <div className="flex justify-between items-center" style={{ marginTop: 12 }}>
                 <button type="button" onClick={() => setAmendModalOpen(false)}>
                   取消

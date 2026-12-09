@@ -1300,6 +1300,13 @@
             "title": "Failure Mode Summary",
             "type": "array"
           },
+          "high_signal_category_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "High Signal Category Counts",
+            "type": "object"
+          },
           "high_signal_total": {
             "title": "High Signal Total",
             "type": "integer"
@@ -2277,6 +2284,17 @@
         "title": "HealthzResponse",
         "type": "object"
       },
+      "HighSignalCategory": {
+        "description": "Four canonical high-signal online feedback categories (ADR-0006).",
+        "enum": [
+          "reject_and_takeover",
+          "substantial_edit_approve",
+          "reopen_and_amend",
+          "guardrail_or_circuit_failure"
+        ],
+        "title": "HighSignalCategory",
+        "type": "string"
+      },
       "MaskedSubjectDetail": {
         "additionalProperties": false,
         "description": "Irreversibly masked subject metadata (ZERO raw PII).",
@@ -2572,6 +2590,162 @@
           "checks"
         ],
         "title": "ReadyzResponse",
+        "type": "object"
+      },
+      "RegressionAttributionMetadata": {
+        "additionalProperties": false,
+        "description": "5-tuple version attribution embedded in every exported regression draft (ADR-0006).",
+        "properties": {
+          "git_sha": {
+            "title": "Git Sha",
+            "type": "string"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "model_provider": {
+            "title": "Model Provider",
+            "type": "string"
+          },
+          "prompt_version": {
+            "title": "Prompt Version",
+            "type": "string"
+          },
+          "rule_set_version": {
+            "title": "Rule Set Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "git_sha",
+          "prompt_version",
+          "rule_set_version",
+          "model_provider",
+          "model_id"
+        ],
+        "title": "RegressionAttributionMetadata",
+        "type": "object"
+      },
+      "RegressionExportItemPreview": {
+        "additionalProperties": false,
+        "description": "Structured preview metadata alongside the exact JSONL regression record dict.",
+        "properties": {
+          "attribution": {
+            "$ref": "#/components/schemas/RegressionAttributionMetadata"
+          },
+          "case_id": {
+            "title": "Case Id",
+            "type": "string"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "entity_type": {
+            "enum": [
+              "Ticket",
+              "ComplianceReview"
+            ],
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "exported_from_trace_id": {
+            "title": "Exported From Trace Id",
+            "type": "string"
+          },
+          "failure_mode_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Mode Key"
+          },
+          "record": {
+            "additionalProperties": true,
+            "title": "Record",
+            "type": "object"
+          },
+          "snapshot_count": {
+            "minimum": 0.0,
+            "title": "Snapshot Count",
+            "type": "integer"
+          },
+          "source_high_signal_category": {
+            "enum": [
+              "reject_and_takeover",
+              "substantial_edit_approve",
+              "reopen_and_amend",
+              "guardrail_circuit_breaker"
+            ],
+            "title": "Source High Signal Category",
+            "type": "string"
+          },
+          "stream": {
+            "enum": [
+              "ticket",
+              "compliance_review"
+            ],
+            "title": "Stream",
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_id",
+          "entity_type",
+          "entity_id",
+          "stream",
+          "source_high_signal_category",
+          "exported_from_trace_id",
+          "snapshot_count",
+          "attribution",
+          "record"
+        ],
+        "title": "RegressionExportItemPreview",
+        "type": "object"
+      },
+      "RegressionExportResponse": {
+        "additionalProperties": false,
+        "description": "Redacted frozen-snapshot JSONL export payload for single-case or bulk high-signal review.",
+        "properties": {
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "jsonl": {
+            "title": "Jsonl",
+            "type": "string"
+          },
+          "pii_redacted_verified": {
+            "const": true,
+            "default": true,
+            "title": "Pii Redacted Verified",
+            "type": "boolean"
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/RegressionExportItemPreview"
+            },
+            "title": "Records",
+            "type": "array"
+          },
+          "total_records": {
+            "minimum": 0.0,
+            "title": "Total Records",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_records",
+          "filename",
+          "jsonl",
+          "records"
+        ],
+        "title": "RegressionExportResponse",
         "type": "object"
       },
       "ReopenAmendRequest": {
@@ -3836,6 +4010,24 @@
               "title": "High Signal Only",
               "type": "boolean"
             }
+          },
+          {
+            "description": "Optional high-signal feedback category filter",
+            "in": "query",
+            "name": "high_signal_category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/HighSignalCategory"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional high-signal feedback category filter",
+              "title": "High Signal Category"
+            }
           }
         ],
         "responses": {
@@ -3861,6 +4053,99 @@
           }
         },
         "summary": "List all Tickets and ComplianceReviews with high-signal feedback filters & budget banner",
+        "tags": [
+          "workbench"
+        ]
+      }
+    },
+    "/api/v1/cases/regression-export": {
+      "get": {
+        "operationId": "exportBulkRegressionDrafts",
+        "parameters": [
+          {
+            "description": "When true (default), export only high-signal cases",
+            "in": "query",
+            "name": "high_signal_only",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "When true (default), export only high-signal cases",
+              "title": "High Signal Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Optional entity_type filter (Ticket | ComplianceReview)",
+            "in": "query",
+            "name": "entity_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional entity_type filter (Ticket | ComplianceReview)",
+              "title": "Entity Type"
+            }
+          },
+          {
+            "description": "Optional high-signal category filter",
+            "in": "query",
+            "name": "high_signal_category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/HighSignalCategory"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional high-signal category filter",
+              "title": "High Signal Category"
+            }
+          },
+          {
+            "description": "When true, emit one representative draft per failure_mode_key",
+            "in": "query",
+            "name": "deduplicate_by_failure_mode",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "When true, emit one representative draft per failure_mode_key",
+              "title": "Deduplicate By Failure Mode",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegressionExportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Bulk-export redacted frozen-tool-snapshot regression JSONL drafts (compatible with evals/datasets/regressions)",
         "tags": [
           "workbench"
         ]
@@ -3912,6 +4197,57 @@
           }
         },
         "summary": "Get full 4-piece approval cockpit detail, citations, outbound history, traces, and audits",
+        "tags": [
+          "workbench"
+        ]
+      }
+    },
+    "/api/v1/cases/{entity_type}/{entity_id}/regression-export": {
+      "get": {
+        "operationId": "exportCaseRegressionDraft",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity_type",
+            "required": true,
+            "schema": {
+              "title": "Entity Type",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entity_id",
+            "required": true,
+            "schema": {
+              "title": "Entity Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegressionExportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export a single case as a redacted frozen-tool-snapshot regression JSONL draft with 5-tuple attribution",
         "tags": [
           "workbench"
         ]

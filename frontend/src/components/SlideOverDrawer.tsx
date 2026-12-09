@@ -8,6 +8,7 @@ interface SlideOverDrawerProps {
   tab: DrawerTab;
   detail: CaseDetailResponse | null;
   onTabChange: (tab: DrawerTab) => void;
+  onOpenPromptProvenance: (promptVersion: string) => void;
   onClose: () => void;
 }
 
@@ -16,6 +17,7 @@ export function SlideOverDrawer({
   tab,
   detail,
   onTabChange,
+  onOpenPromptProvenance,
   onClose,
 }: SlideOverDrawerProps) {
   if (!open || !detail) {
@@ -149,7 +151,15 @@ export function SlideOverDrawer({
                         </div>
                         <div className="ev-kv" style={{ borderTop: "none", marginTop: 4 }}>
                           <span className="muted">Prompt 版本：</span>
-                          <span className="mono">{tr.prompt_version}</span>
+                          <span>
+                            <button
+                              type="button"
+                              className="badge badge-clickable mono"
+                              onClick={() => onOpenPromptProvenance(tr.prompt_version)}
+                            >
+                              {tr.prompt_version} ↗
+                            </button>
+                          </span>
                           <span className="muted">规则集 / Git：</span>
                           <span className="mono">
                             {tr.rule_set_version} · {tr.git_sha}

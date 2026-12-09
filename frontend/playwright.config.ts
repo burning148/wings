@@ -14,7 +14,7 @@ const E2E_TOKEN = process.env.WINGS_E2E_TOKEN ?? "playwright-demo-token";
 const E2E_DATABASE_URL =
   process.env.WINGS_EVAL_DATABASE_URL ??
   process.env.DATABASE_URL ??
-  "postgresql+psycopg://wings:wings_dev_password_change_me@127.0.0.1:5432/wings_eval_t9";
+  "postgresql+psycopg://wings:wings_dev_password_change_me@127.0.0.1:5432/wings_eval";
 
 export default defineConfig({
   testDir: "./e2e",
@@ -25,7 +25,7 @@ export default defineConfig({
   expect: {
     timeout: 15_000,
   },
-  reporter: [["list"]],
+  reporter: [["list"], ["html", { open: "never", outputFolder: "playwright-report" }]],
   use: {
     baseURL: E2E_BASE_URL,
     trace: "retain-on-failure",

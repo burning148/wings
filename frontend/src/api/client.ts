@@ -15,15 +15,25 @@ export type BudgetStatusSummary = components["schemas"]["BudgetStatusSummary"];
 export type CaseDetailResponse = components["schemas"]["CaseDetailResponse"];
 export type CaseListItem = components["schemas"]["CaseListItem"];
 export type CaseListResponse = components["schemas"]["CaseListResponse"];
+export type CityParametersSummary = components["schemas"]["CityParametersSummary"];
 export type ComplianceReviewEventRequest = components["schemas"]["ComplianceReviewEventRequest"];
 export type ComplianceReviewEventResponse = components["schemas"]["ComplianceReviewEventResponse"];
 export type ComplianceReviewType = components["schemas"]["ComplianceReviewType"];
+export type ComplianceRulesListResponse = components["schemas"]["ComplianceRulesListResponse"];
+export type ComplianceRuleView = components["schemas"]["ComplianceRuleView"];
 export type ComplianceVerdict = components["schemas"]["ComplianceVerdict"];
 export type DispositionPlanDetail = components["schemas"]["DispositionPlanDetail"];
 export type EvidenceCitation = components["schemas"]["EvidenceCitation"];
+export type FailureModeSummaryItem = components["schemas"]["FailureModeSummaryItem"];
 export type HealthzResponse = components["schemas"]["HealthzResponse"];
+export type HighSignalCategory = components["schemas"]["HighSignalCategory"];
 export type OutboundMessageDetail = components["schemas"]["OutboundMessageDetail"];
+export type PromptListResponse = components["schemas"]["PromptListResponse"];
+export type PromptProvenanceDetail = components["schemas"]["PromptProvenanceDetail"];
 export type ReadyzResponse = components["schemas"]["ReadyzResponse"];
+export type RegressionAttributionMetadata = components["schemas"]["RegressionAttributionMetadata"];
+export type RegressionExportItemPreview = components["schemas"]["RegressionExportItemPreview"];
+export type RegressionExportResponse = components["schemas"]["RegressionExportResponse"];
 export type ReopenAmendRequest = components["schemas"]["ReopenAmendRequest"];
 export type ReopenAmendResponse = components["schemas"]["ReopenAmendResponse"];
 export type RiskLevel = components["schemas"]["RiskLevel"];
@@ -161,7 +171,11 @@ export async function fetchCases(
   actorRole: ActorRole,
   options?: {
     entityType?: EntityType;
+    status?: string;
+    riskLevel?: RiskLevel;
+    assignedRole?: ActorRole;
     highSignalOnly?: boolean;
+    highSignalCategory?: HighSignalCategory;
     accessToken?: string;
   },
 ): Promise<ApiResult<CaseListResponse>> {
@@ -170,7 +184,129 @@ export async function fetchCases(
     params: {
       query: {
         entity_type: options?.entityType,
+        status: options?.status,
+        risk_level: options?.riskLevel,
+        assigned_role: options?.assignedRole,
         high_signal_only: options?.highSignalOnly,
+        high_signal_category: options?.highSignalCategory,
+      },
+    },
+  });
+  return {
+    ok: response.ok && Boolean(data),
+    status: response.status,
+    data: data ?? null,
+    errorDetail: response.ok ? null : extractErrorDetail(error, response.status),
+  };
+}
+
+export async function exportCaseRegressionDraft(
+  actorRole: ActorRole,
+  entityType: EntityType,
+  entityId: string,
+  accessToken?: string,
+): Promise<ApiResult<RegressionExportResponse>> {
+  const { data, error, response } = await apiClient.GET(
+    "/api/v1/cases/{entity_type}/{entity_id}/regression-export",
+    {
+      headers: buildAuthHeaders(actorRole, accessToken),
+      params: {
+        path: {
+          entity_type: entityType,
+          entity_id: entityId,
+        },
+      },
+    },
+  );
+  return {
+    ok: response.ok && Boolean(data),
+    status: response.status,
+    data: data ?? null,
+    errorDetail: response.ok ? null : extractErrorDetail(error, response.status),
+  };
+}
+
+export async function exportBulkRegressionDrafts(
+  actorRole: ActorRole,
+  options?: {
+    highSignalOnly?: boolean;
+    entityType?: EntityType;
+    highSignalCategory?: HighSignalCategory;
+    deduplicateByFailureMode?: boolean;
+    accessToken?: string;
+  },
+): Promise<ApiResult<RegressionExportResponse>> {
+  const { data, error, response } = await apiClient.GET("/api/v1/cases/regression-export", {
+    headers: buildAuthHeaders(actorRole, options?.accessToken),
+    params: {
+      query: {
+        high_signal_only: options?.highSignalOnly ?? true,
+        entity_type: options?.entityType,
+        high_signal_category: options?.highSignalCategory,
+        deduplicate_by_failure_mode: options?.deduplicateByFailureMode,
+      },
+    },
+  });
+  return {
+    ok: response.ok && Boolean(data),
+    status: response.status,
+    data: data ?? null,
+    errorDetail: response.ok ? null : extractErrorDetail(error, response.status),
+  };
+}
+
+export async function fetchPrompts(
+  actorRole: ActorRole,
+  accessToken?: string,
+): Promise<ApiResult<PromptListResponse>> {
+  const { data, error, response } = await apiClient.GET("/api/v1/prompts", {
+    headers: buildAuthHeaders(actorRole, accessToken),
+  });
+  return {
+    ok: response.ok && Boolean(data),
+    status: response.status,
+    data: data ?? null,
+    errorDetail: response.ok ? null : extractErrorDetail(error, response.status),
+  };
+}
+
+export async function fetchPromptProvenance(
+  actorRole: ActorRole,
+  promptVersion: string,
+  accessToken?: string,
+): Promise<ApiResult<PromptProvenanceDetail>> {
+  const { data, error, response } = await apiClient.GET("/api/v1/prompts/{prompt_version}", {
+    headers: buildAuthHeaders(actorRole, accessToken),
+    params: {
+      path: {
+        prompt_version: promptVersion,
+      },
+    },
+  });
+  return {
+    ok: response.ok && Boolean(data),
+    status: response.status,
+    data: data ?? null,
+    errorDetail: response.ok ? null : extractErrorDetail(error, response.status),
+  };
+}
+
+export async function fetchComplianceRules(
+  actorRole: ActorRole,
+  options?: {
+    cityCode?: string;
+    category?: string;
+    includeNational?: boolean;
+    accessToken?: string;
+  },
+): Promise<ApiResult<ComplianceRulesListResponse>> {
+  const { data, error, response } = await apiClient.GET("/api/v1/compliance-rules", {
+    headers: buildAuthHeaders(actorRole, options?.accessToken),
+    params: {
+      query: {
+        city_code: options?.cityCode,
+        category: options?.category,
+        include_national: options?.includeNational,
       },
     },
   });
