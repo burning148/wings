@@ -12,7 +12,7 @@
       },
       "AgUiRunRequest": {
         "additionalProperties": false,
-        "description": "Request payload to drive a deferred Ticket turn and stream AG-UI SSE frames.",
+        "description": "Request payload to drive a deferred Ticket or ComplianceReview run via AG-UI SSE.",
         "properties": {
           "entity_id": {
             "maxLength": 64,
@@ -21,8 +21,11 @@
             "type": "string"
           },
           "entity_type": {
-            "const": "Ticket",
             "default": "Ticket",
+            "enum": [
+              "Ticket",
+              "ComplianceReview"
+            ],
             "title": "Entity Type",
             "type": "string"
           },
@@ -1390,6 +1393,368 @@
         "title": "CityParametersSummary",
         "type": "object"
       },
+      "ComplianceReviewEventRequest": {
+        "additionalProperties": false,
+        "description": "Standard event payload for ingesting a B-side Client ComplianceReview request.",
+        "properties": {
+          "client_code": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Client Code",
+            "type": "string"
+          },
+          "event_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Event Id",
+            "type": "string"
+          },
+          "execution": {
+            "default": "sync",
+            "enum": [
+              "sync",
+              "deferred"
+            ],
+            "title": "Execution",
+            "type": "string"
+          },
+          "occurred_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurred At"
+          },
+          "previous_review_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Review Id"
+          },
+          "review_type": {
+            "$ref": "#/components/schemas/ComplianceReviewType"
+          },
+          "settlement_batch_code": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settlement Batch Code"
+          },
+          "site_code": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Code"
+          },
+          "target_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Text"
+          }
+        },
+        "required": [
+          "event_id",
+          "client_code",
+          "review_type"
+        ],
+        "title": "ComplianceReviewEventRequest",
+        "type": "object"
+      },
+      "ComplianceReviewEventResponse": {
+        "additionalProperties": false,
+        "description": "Unified response for sync (200 OK) and deferred (202 Accepted) review intake.",
+        "properties": {
+          "approval_request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Request Id"
+          },
+          "assigned_role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActorRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "disposition_plan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disposition Plan Id"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "entity_type": {
+            "const": "ComplianceReview",
+            "default": "ComplianceReview",
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "evidence_citations": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceCitation"
+            },
+            "title": "Evidence Citations",
+            "type": "array"
+          },
+          "execution": {
+            "enum": [
+              "sync",
+              "deferred"
+            ],
+            "title": "Execution",
+            "type": "string"
+          },
+          "guardrail_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Guardrail Reasons",
+            "type": "array"
+          },
+          "idempotent_replay": {
+            "default": false,
+            "title": "Idempotent Replay",
+            "type": "boolean"
+          },
+          "outbound_content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outbound Content"
+          },
+          "outbound_message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outbound Message Id"
+          },
+          "outbound_origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OutboundOrigin"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prescreen_risk_level": {
+            "$ref": "#/components/schemas/RiskLevel"
+          },
+          "previous_review_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Review Id"
+          },
+          "previous_violation_checks": {
+            "items": {
+              "$ref": "#/components/schemas/PreviousViolationCheck"
+            },
+            "title": "Previous Violation Checks",
+            "type": "array"
+          },
+          "prompt_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Version"
+          },
+          "proposed_verdict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComplianceVerdict"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "review_code": {
+            "title": "Review Code",
+            "type": "string"
+          },
+          "review_id": {
+            "title": "Review Id",
+            "type": "string"
+          },
+          "review_type": {
+            "$ref": "#/components/schemas/ComplianceReviewType"
+          },
+          "risk_level": {
+            "$ref": "#/components/schemas/RiskLevel"
+          },
+          "rule_set_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Set Version"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ComplianceReviewStatus"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "trace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trace Id"
+          },
+          "turn_no": {
+            "default": 1,
+            "title": "Turn No",
+            "type": "integer"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComplianceVerdict"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "violations": {
+            "items": {
+              "$ref": "#/components/schemas/ComplianceViolation"
+            },
+            "title": "Violations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "event_id",
+          "execution",
+          "entity_id",
+          "review_id",
+          "review_code",
+          "review_type",
+          "thread_id",
+          "status",
+          "prescreen_risk_level",
+          "risk_level",
+          "guardrail_reasons"
+        ],
+        "title": "ComplianceReviewEventResponse",
+        "type": "object"
+      },
+      "ComplianceReviewStatus": {
+        "description": "Lifecycle status of a Client ComplianceReview.",
+        "enum": [
+          "processing",
+          "pending_approval",
+          "completed",
+          "human_takeover"
+        ],
+        "title": "ComplianceReviewStatus",
+        "type": "string"
+      },
+      "ComplianceReviewType": {
+        "description": "Submission category for a B-side Client ComplianceReview.",
+        "enum": [
+          "job_posting",
+          "management_script",
+          "settlement_batch"
+        ],
+        "title": "ComplianceReviewType",
+        "type": "string"
+      },
       "ComplianceRuleView": {
         "additionalProperties": false,
         "description": "Read-only authoritative view of a persisted ComplianceRule.",
@@ -1585,6 +1950,44 @@
         ],
         "title": "ComplianceVerdict",
         "type": "string"
+      },
+      "ComplianceViolation": {
+        "additionalProperties": false,
+        "description": "Structured compliance violation item & remediation suggestion for ComplianceReview.",
+        "properties": {
+          "excerpt": {
+            "minLength": 1,
+            "title": "Excerpt",
+            "type": "string"
+          },
+          "reason": {
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "rewrite_suggestion": {
+            "minLength": 1,
+            "title": "Rewrite Suggestion",
+            "type": "string"
+          },
+          "rule_ref": {
+            "minLength": 1,
+            "title": "Rule Ref",
+            "type": "string"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/RiskLevel"
+          }
+        },
+        "required": [
+          "excerpt",
+          "rule_ref",
+          "severity",
+          "reason",
+          "rewrite_suggestion"
+        ],
+        "title": "ComplianceViolation",
+        "type": "object"
       },
       "DispositionPlanDetail": {
         "additionalProperties": false,
@@ -2000,6 +2403,44 @@
         ],
         "title": "OutboundOrigin",
         "type": "string"
+      },
+      "PreviousViolationCheck": {
+        "additionalProperties": false,
+        "description": "Item-by-item remediation verification against a chained prior ComplianceReview.",
+        "properties": {
+          "note": {
+            "minLength": 1,
+            "title": "Note",
+            "type": "string"
+          },
+          "previous_excerpt": {
+            "minLength": 1,
+            "title": "Previous Excerpt",
+            "type": "string"
+          },
+          "previous_rule_ref": {
+            "minLength": 1,
+            "title": "Previous Rule Ref",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "resolved",
+              "unresolved",
+              "partially_resolved"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "previous_rule_ref",
+          "previous_excerpt",
+          "status",
+          "note"
+        ],
+        "title": "PreviousViolationCheck",
+        "type": "object"
       },
       "PromptListResponse": {
         "additionalProperties": false,
@@ -3541,6 +3982,57 @@
         "summary": "Submit human-authored OutboundMessage for a human_takeover entity and resolve it",
         "tags": [
           "hitl-approvals"
+        ]
+      }
+    },
+    "/api/v1/events/compliance-reviews": {
+      "post": {
+        "operationId": "ingestComplianceReviewEvent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplianceReviewEventRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceReviewEventResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceReviewEventResponse"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ingest Compliance Review Event",
+        "tags": [
+          "events"
         ]
       }
     },

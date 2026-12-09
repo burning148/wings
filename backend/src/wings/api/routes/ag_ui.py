@@ -8,30 +8,43 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from wings.agent_workflow import (
     DEFAULT_KEEPALIVE_SECONDS,
+    ComplianceReviewRunInput,
     TicketTurnInput,
     TicketWorkflowDependencies,
     build_run_error_event,
+    run_compliance_review_turn,
     run_ticket_turn,
     stream_ag_ui_sse,
 )
-from wings.domain_ledger import Ticket
+from wings.domain_ledger import ComplianceReview, Ticket
 
 
 class AgUiRunRequest(BaseModel):
-    """Request payload to drive a deferred Ticket turn and stream AG-UI SSE frames."""
+    """Request payload to drive a deferred Ticket or ComplianceReview run via AG-UI SSE."""
 
     model_config = ConfigDict(extra="forbid")
 
-    entity_type: Literal["Ticket"] = "Ticket"
+    entity_type: Literal["Ticket", "ComplianceReview"] = "Ticket"
     entity_id: str = Field(min_length=1, max_length=64)
     turn_no: int = Field(ge=1)
     thread_id: str | None = Field(default=None, max_length=128)
+
+    @field_validator("entity_type", mode="before")
+    @classmethod
+    def _normalize_entity_type(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            lowered = value.strip().lower()
+            if lowered == "ticket":
+                return "Ticket"
+            if lowered in ("compliance_review", "compliancereview"):
+                return "ComplianceReview"
+        return value
 
 
 def build_ag_ui_router(
@@ -62,42 +75,95 @@ def build_ag_ui_router(
 
         # 1. Atomic PostgreSQL re-entry guard on (entity_type, entity_id, turn_no)
         async with session_factory() as session, session.begin():
-            ticket = (
-                await session.execute(select(Ticket).where(Ticket.id == payload.entity_id))
-            ).scalar_one_or_none()
-            if ticket is None:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail=f"Ticket '{payload.entity_id}' not found",
-                )
+            if payload.entity_type == "Ticket":
+                ticket = (
+                    await session.execute(select(Ticket).where(Ticket.id == payload.entity_id))
+                ).scalar_one_or_none()
+                if ticket is None:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail=f"Ticket '{payload.entity_id}' not found",
+                    )
 
-            claim_stmt = (
-                update(Ticket)
-                .where(
-                    Ticket.id == payload.entity_id,
-                    Ticket.turn_no == payload.turn_no,
-                    Ticket.run_claimed_turn_no < payload.turn_no,
+                claim_stmt = (
+                    update(Ticket)
+                    .where(
+                        Ticket.id == payload.entity_id,
+                        Ticket.turn_no == payload.turn_no,
+                        Ticket.run_claimed_turn_no < payload.turn_no,
+                    )
+                    .values(run_claimed_turn_no=payload.turn_no)
+                    .returning(Ticket.id)
                 )
-                .values(run_claimed_turn_no=payload.turn_no)
-                .returning(Ticket.id)
-            )
-            claimed_id = (await session.execute(claim_stmt)).scalar_one_or_none()
-            if claimed_id is None:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail={
-                        "code": "turn_already_claimed",
-                        "message": (
-                            f"Ticket '{payload.entity_id}' turn {payload.turn_no} "
-                            "is already running or completed; recover UI from domain tables."
-                        ),
-                        "entity_type": payload.entity_type,
-                        "entity_id": payload.entity_id,
-                        "turn_no": payload.turn_no,
-                        "status": ticket.status,
-                    },
+                claimed_id = (await session.execute(claim_stmt)).scalar_one_or_none()
+                if claimed_id is None:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail={
+                            "code": "turn_already_claimed",
+                            "message": (
+                                f"Ticket '{payload.entity_id}' turn {payload.turn_no} "
+                                "is already running or completed; recover UI from domain tables."
+                            ),
+                            "entity_type": payload.entity_type,
+                            "entity_id": payload.entity_id,
+                            "turn_no": payload.turn_no,
+                            "status": ticket.status,
+                        },
+                    )
+                resolved_thread_id = payload.thread_id or ticket.thread_id
+            else:
+                review = (
+                    await session.execute(
+                        select(ComplianceReview).where(ComplianceReview.id == payload.entity_id)
+                    )
+                ).scalar_one_or_none()
+                if review is None:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail=f"ComplianceReview '{payload.entity_id}' not found",
+                    )
+                if payload.turn_no != 1:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail={
+                            "code": "invalid_compliance_review_turn",
+                            "message": (
+                                f"ComplianceReview '{payload.entity_id}' is immutable and only "
+                                "supports turn 1; submit a new revision with previous_review_id."
+                            ),
+                            "entity_type": payload.entity_type,
+                            "entity_id": payload.entity_id,
+                            "turn_no": payload.turn_no,
+                            "status": review.status,
+                        },
+                    )
+                claim_cr_stmt = (
+                    update(ComplianceReview)
+                    .where(
+                        ComplianceReview.id == payload.entity_id,
+                        ComplianceReview.run_claimed_turn_no < payload.turn_no,
+                    )
+                    .values(run_claimed_turn_no=payload.turn_no)
+                    .returning(ComplianceReview.id)
                 )
-            resolved_thread_id = payload.thread_id or ticket.thread_id
+                claimed_cr_id = (await session.execute(claim_cr_stmt)).scalar_one_or_none()
+                if claimed_cr_id is None:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail={
+                            "code": "turn_already_claimed",
+                            "message": (
+                                f"ComplianceReview '{payload.entity_id}' turn {payload.turn_no} "
+                                "is already running or completed; recover UI from domain tables."
+                            ),
+                            "entity_type": payload.entity_type,
+                            "entity_id": payload.entity_id,
+                            "turn_no": payload.turn_no,
+                            "status": review.status,
+                        },
+                    )
+                resolved_thread_id = payload.thread_id or review.thread_id
 
         deps = get_workflow_deps()
         queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
@@ -107,14 +173,24 @@ def build_ag_ui_router(
 
         async def _drive_workflow() -> None:
             try:
-                await run_ticket_turn(
-                    deps=deps,
-                    turn_input=TicketTurnInput(
-                        ticket_id=payload.entity_id,
-                        turn_no=payload.turn_no,
-                    ),
-                    on_ag_ui_event=_on_event,
-                )
+                if payload.entity_type == "Ticket":
+                    await run_ticket_turn(
+                        deps=deps,
+                        turn_input=TicketTurnInput(
+                            ticket_id=payload.entity_id,
+                            turn_no=payload.turn_no,
+                        ),
+                        on_ag_ui_event=_on_event,
+                    )
+                else:
+                    await run_compliance_review_turn(
+                        deps=deps,
+                        run_input=ComplianceReviewRunInput(
+                            review_id=payload.entity_id,
+                            turn_no=payload.turn_no,
+                        ),
+                        on_ag_ui_event=_on_event,
+                    )
             except Exception as exc:
                 await queue.put(
                     build_run_error_event(

@@ -140,6 +140,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/events/compliance-reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ingest Compliance Review Event */
+        post: operations["ingestComplianceReviewEvent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events/ticket-messages": {
         parameters: {
             query?: never;
@@ -271,7 +288,7 @@ export interface components {
         ActorRole: "CaseSpecialist" | "ComplianceReviewer";
         /**
          * AgUiRunRequest
-         * @description Request payload to drive a deferred Ticket turn and stream AG-UI SSE frames.
+         * @description Request payload to drive a deferred Ticket or ComplianceReview run via AG-UI SSE.
          */
         AgUiRunRequest: {
             /** Entity Id */
@@ -279,9 +296,9 @@ export interface components {
             /**
              * Entity Type
              * @default Ticket
-             * @constant
+             * @enum {string}
              */
-            entity_type: "Ticket";
+            entity_type: "Ticket" | "ComplianceReview";
             /** Thread Id */
             thread_id?: string | null;
             /** Turn No */
@@ -788,6 +805,116 @@ export interface components {
             rules: components["schemas"]["ComplianceRuleView"][];
         };
         /**
+         * ComplianceReviewEventRequest
+         * @description Standard event payload for ingesting a B-side Client ComplianceReview request.
+         */
+        ComplianceReviewEventRequest: {
+            /** Client Code */
+            client_code: string;
+            /** Event Id */
+            event_id: string;
+            /**
+             * Execution
+             * @default sync
+             * @enum {string}
+             */
+            execution: "sync" | "deferred";
+            /** Occurred At */
+            occurred_at?: string | null;
+            /** Previous Review Id */
+            previous_review_id?: string | null;
+            review_type: components["schemas"]["ComplianceReviewType"];
+            /** Settlement Batch Code */
+            settlement_batch_code?: string | null;
+            /** Site Code */
+            site_code?: string | null;
+            /** Target Text */
+            target_text?: string | null;
+        };
+        /**
+         * ComplianceReviewEventResponse
+         * @description Unified response for sync (200 OK) and deferred (202 Accepted) review intake.
+         */
+        ComplianceReviewEventResponse: {
+            /** Approval Request Id */
+            approval_request_id?: string | null;
+            assigned_role?: components["schemas"]["ActorRole"] | null;
+            /** Disposition Plan Id */
+            disposition_plan_id?: string | null;
+            /** Due At */
+            due_at?: string | null;
+            /** Entity Id */
+            entity_id: string;
+            /**
+             * Entity Type
+             * @default ComplianceReview
+             * @constant
+             */
+            entity_type: "ComplianceReview";
+            /** Event Id */
+            event_id: string;
+            /** Evidence Citations */
+            evidence_citations?: components["schemas"]["EvidenceCitation"][];
+            /**
+             * Execution
+             * @enum {string}
+             */
+            execution: "sync" | "deferred";
+            /** Guardrail Reasons */
+            guardrail_reasons: string[];
+            /**
+             * Idempotent Replay
+             * @default false
+             */
+            idempotent_replay: boolean;
+            /** Outbound Content */
+            outbound_content?: string | null;
+            /** Outbound Message Id */
+            outbound_message_id?: string | null;
+            outbound_origin?: components["schemas"]["OutboundOrigin"] | null;
+            prescreen_risk_level: components["schemas"]["RiskLevel"];
+            /** Previous Review Id */
+            previous_review_id?: string | null;
+            /** Previous Violation Checks */
+            previous_violation_checks?: components["schemas"]["PreviousViolationCheck"][];
+            /** Prompt Version */
+            prompt_version?: string | null;
+            proposed_verdict?: components["schemas"]["ComplianceVerdict"] | null;
+            /** Review Code */
+            review_code: string;
+            /** Review Id */
+            review_id: string;
+            review_type: components["schemas"]["ComplianceReviewType"];
+            risk_level: components["schemas"]["RiskLevel"];
+            /** Rule Set Version */
+            rule_set_version?: string | null;
+            status: components["schemas"]["ComplianceReviewStatus"];
+            /** Thread Id */
+            thread_id: string;
+            /** Trace Id */
+            trace_id?: string | null;
+            /**
+             * Turn No
+             * @default 1
+             */
+            turn_no: number;
+            verdict?: components["schemas"]["ComplianceVerdict"] | null;
+            /** Violations */
+            violations?: components["schemas"]["ComplianceViolation"][];
+        };
+        /**
+         * ComplianceReviewStatus
+         * @description Lifecycle status of a Client ComplianceReview.
+         * @enum {string}
+         */
+        ComplianceReviewStatus: "processing" | "pending_approval" | "completed" | "human_takeover";
+        /**
+         * ComplianceReviewType
+         * @description Submission category for a B-side Client ComplianceReview.
+         * @enum {string}
+         */
+        ComplianceReviewType: "job_posting" | "management_script" | "settlement_batch";
+        /**
          * ComplianceRuleView
          * @description Read-only authoritative view of a persisted ComplianceRule.
          */
@@ -860,6 +987,21 @@ export interface components {
          * @enum {string}
          */
         ComplianceVerdict: "pass" | "pass_with_edits" | "block";
+        /**
+         * ComplianceViolation
+         * @description Structured compliance violation item & remediation suggestion for ComplianceReview.
+         */
+        ComplianceViolation: {
+            /** Excerpt */
+            excerpt: string;
+            /** Reason */
+            reason: string;
+            /** Rewrite Suggestion */
+            rewrite_suggestion: string;
+            /** Rule Ref */
+            rule_ref: string;
+            severity: components["schemas"]["RiskLevel"];
+        };
         /**
          * DispositionPlanDetail
          * @description Structured AI DispositionPlan presented in the editable approval cockpit.
@@ -1034,6 +1176,23 @@ export interface components {
          * @enum {string}
          */
         OutboundOrigin: "ai_auto" | "ai_approved" | "ai_edited_approved" | "human_takeover" | "human_amend";
+        /**
+         * PreviousViolationCheck
+         * @description Item-by-item remediation verification against a chained prior ComplianceReview.
+         */
+        PreviousViolationCheck: {
+            /** Note */
+            note: string;
+            /** Previous Excerpt */
+            previous_excerpt: string;
+            /** Previous Rule Ref */
+            previous_rule_ref: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "resolved" | "unresolved" | "partially_resolved";
+        };
         /**
          * PromptListResponse
          * @description Read-only listing of all registered Git-versioned PromptTemplates.
@@ -1726,6 +1885,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TakeoverReplyResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ingestComplianceReviewEvent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComplianceReviewEventRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceReviewEventResponse"];
+                };
+            };
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceReviewEventResponse"];
                 };
             };
             /** @description Validation Error */
