@@ -2845,6 +2845,161 @@
         "title": "SandboxResetResponse",
         "type": "object"
       },
+      "SandboxScenarioItem": {
+        "additionalProperties": false,
+        "description": "Single preset Demo Sandbox scenario exposed read-only for the Event Simulator.",
+        "properties": {
+          "api_endpoint": {
+            "enum": [
+              "/api/v1/events/ticket-messages",
+              "/api/v1/events/compliance-reviews"
+            ],
+            "title": "Api Endpoint",
+            "type": "string"
+          },
+          "category": {
+            "enum": [
+              "c_attendance_payout",
+              "c_high_risk_adversarial",
+              "b_compliance_review"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "client_code": {
+            "title": "Client Code",
+            "type": "string"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "expected_tier": {
+            "enum": [
+              "L1",
+              "L2"
+            ],
+            "title": "Expected Tier",
+            "type": "string"
+          },
+          "followup_payload": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Followup Payload"
+          },
+          "review_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "job_posting",
+                  "management_script",
+                  "settlement_batch"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Type"
+          },
+          "sample_payload": {
+            "title": "Sample Payload",
+            "type": "string"
+          },
+          "settlement_batch_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settlement Batch Code"
+          },
+          "site_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Code"
+          },
+          "stream": {
+            "enum": [
+              "ticket",
+              "compliance_review"
+            ],
+            "title": "Stream",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "worker_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worker Code"
+          }
+        },
+        "required": [
+          "code",
+          "stream",
+          "category",
+          "title",
+          "expected_tier",
+          "client_code",
+          "sample_payload",
+          "api_endpoint"
+        ],
+        "title": "SandboxScenarioItem",
+        "type": "object"
+      },
+      "SandboxScenariosResponse": {
+        "additionalProperties": false,
+        "description": "Read-only catalog of the 10 preset Demo Sandbox scenarios.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SandboxScenarioItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "seed_version": {
+            "title": "Seed Version",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seed_version",
+          "total",
+          "items"
+        ],
+        "title": "SandboxScenariosResponse",
+        "type": "object"
+      },
       "SystemInfoResponse": {
         "additionalProperties": false,
         "description": "Authenticated system runtime summary.",
@@ -4166,6 +4321,27 @@
           }
         },
         "summary": "Reset Sandbox",
+        "tags": [
+          "sandbox"
+        ]
+      }
+    },
+    "/api/v1/sandbox/scenarios": {
+      "get": {
+        "operationId": "listSandboxScenarios",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxScenariosResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List all 10 preset Demo Sandbox scenarios single-sourced from backend seed",
         "tags": [
           "sandbox"
         ]

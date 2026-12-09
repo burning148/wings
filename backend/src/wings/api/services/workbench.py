@@ -467,6 +467,29 @@ class WorkbenchQueryService:
                     label = f"{mname} ({wcode})" + (f" · {scode}" if scode else "")
                     ticket_meta[tid] = (tstatus, label)
 
+            cr_ids = [appr.entity_id for appr, _ in rows if appr.entity_type == "ComplianceReview"]
+            cr_meta: dict[str, tuple[str, str]] = {}
+            cr_model = get_compliance_review_model()
+            if cr_ids and cr_model is not None:
+                c_rows = (
+                    await session.execute(
+                        select(
+                            cr_model.id,
+                            cr_model.status,
+                            cr_model.review_type,
+                            Client.client_code,
+                            Client.name,
+                            Site.site_code,
+                        )
+                        .join(Client, cr_model.client_id == Client.id)
+                        .outerjoin(Site, cr_model.site_id == Site.id)
+                        .where(cr_model.id.in_(cr_ids))
+                    )
+                ).all()
+                for cid, cstatus, rtype, ccode, cname, scode in c_rows:
+                    label = f"{cname} ({ccode}) · {rtype}" + (f" · {scode}" if scode else "")
+                    cr_meta[str(cid)] = (str(cstatus), label)
+
             items: list[ApprovalQueueItem] = []
             for appr, plan in rows:
                 overdue, overdue_minutes, sla_remaining = _compute_sla_metrics(
@@ -478,9 +501,14 @@ class WorkbenchQueryService:
                     continue
 
                 ent_type = normalize_entity_type(appr.entity_type)
-                ent_status, subject_label = ticket_meta.get(
-                    appr.entity_id, ("pending_approval", appr.entity_id)
-                )
+                if ent_type == "Ticket":
+                    ent_status, subject_label = ticket_meta.get(
+                        appr.entity_id, ("pending_approval", appr.entity_id)
+                    )
+                else:
+                    ent_status, subject_label = cr_meta.get(
+                        appr.entity_id, ("pending_approval", appr.entity_id)
+                    )
                 items.append(
                     ApprovalQueueItem(
                         approval_id=appr.id,
@@ -716,24 +744,132 @@ class WorkbenchQueryService:
                         )
                     )
 
-            # 2. ComplianceReview plug-in point (populated seamlessly once T6 merges)
+            # 2. ComplianceReview seamless integration
             cr_model = get_compliance_review_model()
             if cr_model is not None and norm_entity_type in (None, "ComplianceReview"):
-                cr_stmt = select(cr_model).order_by(cr_model.updated_at.desc())
+                cr_stmt = (
+                    select(cr_model, Client, Site)
+                    .join(Client, cr_model.client_id == Client.id)
+                    .outerjoin(Site, cr_model.site_id == Site.id)
+                    .order_by(cr_model.updated_at.desc(), cr_model.created_at.desc())
+                )
                 if entity_status:
                     cr_stmt = cr_stmt.where(cr_model.status == entity_status.strip())
                 if risk_level is not None:
                     cr_stmt = cr_stmt.where(cr_model.risk_level == risk_level.value)
-                cr_rows = (await session.execute(cr_stmt)).scalars().all()
-                for cr in cr_rows:
-                    cr_id = str(cr.id)
-                    cr_is_hs = bool(getattr(cr, "is_high_signal", False))
-                    cr_reason = getattr(cr, "high_signal_reason", None)
-                    cr_cats = (
-                        [HighSignalCategory.GUARDRAIL_OR_CIRCUIT_FAILURE.value] if cr_is_hs else []
+                cr_rows = (await session.execute(cr_stmt)).all()
+                cr_ids_list = [str(cr.id) for cr, _, _ in cr_rows]
+
+                cr_latest_approvals: dict[str, ApprovalRequest] = {}
+                cr_latest_plans: dict[str, DispositionPlan] = {}
+                cr_latest_prompts: dict[str, str] = {}
+                cr_hs_tags: dict[str, list[str]] = {}
+
+                if cr_ids_list:
+                    cr_apprs = (
+                        (
+                            await session.execute(
+                                select(ApprovalRequest)
+                                .where(
+                                    ApprovalRequest.entity_type == "ComplianceReview",
+                                    ApprovalRequest.entity_id.in_(cr_ids_list),
+                                )
+                                .order_by(
+                                    ApprovalRequest.turn_no.desc(),
+                                    ApprovalRequest.created_at.desc(),
+                                )
+                            )
+                        )
+                        .scalars()
+                        .all()
                     )
+                    for appr in cr_apprs:
+                        cr_latest_approvals.setdefault(appr.entity_id, appr)
+
+                    cr_plans = (
+                        (
+                            await session.execute(
+                                select(DispositionPlan)
+                                .where(
+                                    DispositionPlan.entity_type == "ComplianceReview",
+                                    DispositionPlan.entity_id.in_(cr_ids_list),
+                                )
+                                .order_by(
+                                    DispositionPlan.turn_no.desc(),
+                                    DispositionPlan.created_at.desc(),
+                                )
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    for plan in cr_plans:
+                        cr_latest_plans.setdefault(plan.entity_id, plan)
+
+                    cr_traces = (
+                        (
+                            await session.execute(
+                                select(AgentRunTraceRecord)
+                                .where(
+                                    AgentRunTraceRecord.entity_type == "ComplianceReview",
+                                    AgentRunTraceRecord.entity_id.in_(cr_ids_list),
+                                )
+                                .order_by(
+                                    AgentRunTraceRecord.turn_no.desc(),
+                                    AgentRunTraceRecord.created_at.desc(),
+                                )
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    for tr in cr_traces:
+                        cr_latest_prompts.setdefault(tr.entity_id, tr.prompt_version)
+
+                    cr_hs_events = (
+                        await session.execute(
+                            select(AuditEventRecord.entity_id, AuditEventRecord.high_signal_tag)
+                            .where(
+                                AuditEventRecord.entity_type == "ComplianceReview",
+                                AuditEventRecord.entity_id.in_(cr_ids_list),
+                                AuditEventRecord.high_signal_tag.is_not(None),
+                            )
+                            .order_by(AuditEventRecord.created_at.asc())
+                        )
+                    ).all()
+                    for eid, tag in cr_hs_events:
+                        if tag:
+                            bucket = cr_hs_tags.setdefault(eid, [])
+                            if tag not in bucket:
+                                bucket.append(tag)
+
+                for cr, client_obj, site_raw in cr_rows:
+                    site_obj = cast(Site | None, site_raw)
+                    cr_id = str(cr.id)
+                    appr = cr_latest_approvals.get(cr_id)
+                    if assigned_role is not None and (
+                        appr is None or appr.assigned_role != assigned_role.value
+                    ):
+                        continue
+
+                    cr_cats = list(cr_hs_tags.get(cr_id, []))
+                    cr_flag = bool(getattr(cr, "is_high_signal", False))
+                    if cr_flag and not cr_cats:
+                        cr_cats.append(HighSignalCategory.GUARDRAIL_OR_CIRCUIT_FAILURE.value)
+                    cr_is_hs = bool(cr_flag or cr_cats)
                     if high_signal_only and not cr_is_hs:
                         continue
+
+                    primary_cat = cr_cats[0] if cr_cats else None
+                    cr_reason = getattr(cr, "high_signal_reason", None) or primary_cat
+                    cr_overdue = False
+                    if appr is not None:
+                        cr_overdue, _, _ = _compute_sla_metrics(
+                            approval_status=appr.status,
+                            due_at=appr.due_at,
+                            now=now,
+                        )
+                    cr_plan = cr_latest_plans.get(cr_id)
                     items.append(
                         CaseListItem(
                             entity_type="ComplianceReview",
@@ -742,20 +878,34 @@ class WorkbenchQueryService:
                             risk_level=RiskLevel(str(cr.risk_level)),
                             turn_no=int(getattr(cr, "turn_no", 1)),
                             city_code=getattr(cr, "city_code", None),
-                            subject_code=str(getattr(cr, "client_id", cr_id)),
-                            subject_masked_name=str(getattr(cr, "review_type", "ComplianceReview")),
-                            site_code=None,
+                            subject_code=client_obj.client_code,
+                            subject_masked_name=client_obj.name,
+                            site_code=site_obj.site_code if site_obj is not None else None,
+                            latest_approval_id=appr.id if appr is not None else None,
+                            latest_approval_status=(
+                                ApprovalStatus(appr.status) if appr is not None else None
+                            ),
+                            assigned_role=(
+                                ActorRole(appr.assigned_role) if appr is not None else None
+                            ),
+                            due_at=appr.due_at if appr is not None else None,
+                            overdue=cr_overdue,
+                            has_new_pending_message=(
+                                bool(appr.has_new_pending_message) if appr is not None else False
+                            ),
+                            latest_prompt_version=cr_latest_prompts.get(cr_id),
+                            latest_summary=cr_plan.summary if cr_plan is not None else None,
                             guardrail_reasons=list(getattr(cr, "guardrail_reasons", []) or []),
                             is_high_signal=cr_is_hs,
                             high_signal_categories=cr_cats,
-                            high_signal_reason=cr_reason,
+                            high_signal_reason=cr_reason if cr_is_hs else None,
                             failure_mode_key=(
                                 compute_failure_mode_key(
-                                    category=cr_cats[0],
+                                    category=primary_cat,
                                     reason=cr_reason,
                                     entity_type="ComplianceReview",
                                 )
-                                if cr_cats
+                                if primary_cat is not None
                                 else None
                             ),
                             cumulative_cost_cny=Decimal(
@@ -1120,14 +1270,21 @@ class WorkbenchQueryService:
         review_id: str,
         now: datetime,
     ) -> CaseDetailResponse:
-        cr = (
-            await session.execute(select(cr_model).where(cr_model.id == review_id))
-        ).scalar_one_or_none()
-        if cr is None:
+        row = (
+            await session.execute(
+                select(cr_model, Client, Site)
+                .join(Client, cr_model.client_id == Client.id)
+                .outerjoin(Site, cr_model.site_id == Site.id)
+                .where(cr_model.id == review_id)
+            )
+        ).first()
+        if row is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"ComplianceReview '{review_id}' not found",
             )
+        cr, client_obj, site_raw = row
+        site_obj = cast(Site | None, site_raw)
 
         outbounds = await self._audit_repo.list_outbound_messages(
             session, entity_type="ComplianceReview", entity_id=review_id
@@ -1207,7 +1364,51 @@ class WorkbenchQueryService:
             else []
         )
         latest_trace = traces[-1] if traces else None
-        hs_categories = [ev.high_signal_tag for ev in audits if ev.high_signal_tag is not None]
+        hs_categories: list[str] = []
+        for ev in audits:
+            if ev.high_signal_tag and ev.high_signal_tag not in hs_categories:
+                hs_categories.append(ev.high_signal_tag)
+        if bool(getattr(cr, "is_high_signal", False)) and not hs_categories:
+            hs_categories.append(HighSignalCategory.GUARDRAIL_OR_CIRCUIT_FAILURE.value)
+        is_hs = bool(getattr(cr, "is_high_signal", False) or hs_categories)
+        hs_reason = getattr(cr, "high_signal_reason", None) or (
+            hs_categories[0] if hs_categories else None
+        )
+
+        prescreen_payload = dict(getattr(cr, "latest_prescreen_payload", None) or {})
+        matched_rules_raw: Any = prescreen_payload.get("matched_rules")
+        matched_rules_list: list[dict[str, Any]] = (
+            [
+                dict(cast(dict[str, Any], item))
+                for item in cast(list[Any], matched_rules_raw)
+                if isinstance(item, dict)
+            ]
+            if isinstance(matched_rules_raw, list)
+            else []
+        )
+
+        submission_parts: list[str] = []
+        review_type_val = str(getattr(cr, "review_type", "job_posting"))
+        batch_code_val = getattr(cr, "settlement_batch_code", None)
+        target_text_val = getattr(cr, "target_text_redacted", None)
+        if batch_code_val:
+            submission_parts.append(f"【结算批次预审 · {batch_code_val}】")
+        else:
+            submission_parts.append(f"【用工企业合规预审 · {review_type_val}】")
+        if target_text_val:
+            submission_parts.append(str(target_text_val))
+        timeline_items: list[TimelineMessageItem] = [
+            TimelineMessageItem(
+                id=f"CR-SUB-{review_id}",
+                turn_no=1,
+                role="client",
+                content_redacted="\n".join(submission_parts),
+                event_id=None,
+                occurred_at=cr.created_at,
+                created_at=cr.created_at,
+            )
+        ]
+
         return CaseDetailResponse(
             entity_type="ComplianceReview",
             entity_id=review_id,
@@ -1218,31 +1419,46 @@ class WorkbenchQueryService:
             prescreen_risk_level=RiskLevel(str(getattr(cr, "prescreen_risk_level", cr.risk_level))),
             city_code=getattr(cr, "city_code", None),
             subject=MaskedSubjectDetail(
-                subject_code=str(getattr(cr, "client_id", review_id)),
-                masked_name=str(getattr(cr, "review_type", "ComplianceReview")),
+                subject_code=client_obj.client_code,
+                masked_name=client_obj.name,
+                masked_phone=None,
+                site_code=site_obj.site_code if site_obj is not None else None,
+                site_name=site_obj.name if site_obj is not None else None,
+                client_code=client_obj.client_code,
             ),
             prompt_version=latest_trace.prompt_version if latest_trace is not None else None,
-            rule_set_version=latest_trace.rule_set_version if latest_trace is not None else None,
+            rule_set_version=(
+                latest_trace.rule_set_version
+                if latest_trace is not None
+                else prescreen_payload.get("rule_set_version")
+            ),
             cumulative_cost_cny=Decimal(getattr(cr, "cumulative_cost_cny", Decimal("0"))),
-            is_high_signal=bool(getattr(cr, "is_high_signal", False) or hs_categories),
+            is_high_signal=is_hs,
             high_signal_categories=hs_categories,
-            high_signal_reason=getattr(cr, "high_signal_reason", None),
+            high_signal_reason=hs_reason if is_hs else None,
             failure_mode_key=(
                 compute_failure_mode_key(
                     category=hs_categories[0],
-                    reason=getattr(cr, "high_signal_reason", None),
+                    reason=hs_reason,
                     entity_type="ComplianceReview",
                 )
                 if hs_categories
                 else None
             ),
-            timeline=[],
+            has_new_pending_message=(
+                current_approval.has_new_pending_message if current_approval is not None else False
+            ),
+            timeline=timeline_items,
             risk_breakdown=RiskBreakdownDetail(
                 prescreen_risk_level=RiskLevel(
                     str(getattr(cr, "prescreen_risk_level", cr.risk_level))
                 ),
                 effective_risk_level=RiskLevel(str(cr.risk_level)),
                 guardrail_reasons=list(getattr(cr, "guardrail_reasons", []) or []),
+                prescreen_matched_rules=matched_rules_list,
+                injection_suspected=bool(prescreen_payload.get("injection_suspected", False)),
+                is_overlength=bool(prescreen_payload.get("is_overlength", False)),
+                claims_missing_record=bool(prescreen_payload.get("claims_missing_record", False)),
             ),
             latest_disposition_plan=(
                 DispositionPlanDetail(

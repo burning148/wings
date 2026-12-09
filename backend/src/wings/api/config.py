@@ -6,7 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from wings.model_gateway import ModelGatewaySettings
@@ -64,7 +64,14 @@ class AppSettings(BaseSettings):
     deepseek_proxy_url: str | None = None
 
     allow_single_provider_degraded: bool = False
-    use_fake_provider: bool = False
+    use_fake_provider: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "use_fake_provider",
+            "USE_FAKE_PROVIDER",
+            "WINGS_USE_FAKE_PROVIDER",
+        ),
+    )
 
     # Global LLM budget fuses (CNY)
     daily_llm_budget_cny: Decimal = Field(default=Decimal("20.00"), gt=Decimal("0"))

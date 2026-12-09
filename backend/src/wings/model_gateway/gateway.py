@@ -14,7 +14,6 @@ from wings.model_gateway.adapters import (
     FakeLLMProviderAdapter,
     GeminiNativeAdapter,
     LLMProviderAdapter,
-    ScriptedResponse,
 )
 from wings.model_gateway.budget import BudgetGuard, BudgetPolicy, SpendReader
 from wings.model_gateway.config import (
@@ -23,6 +22,7 @@ from wings.model_gateway.config import (
     RoutingConfig,
     validate_gateway_configuration,
 )
+from wings.model_gateway.demo_fake import build_deterministic_demo_fake_handler
 from wings.model_gateway.errors import ProviderCallError, StructuredOutputDegradationError
 from wings.model_gateway.pricing import PricingCatalog
 from wings.model_gateway.sanitization import strip_provider_thought_signatures
@@ -116,11 +116,11 @@ class ModelGateway:
         if adapters is not None:
             resolved_adapters.update(adapters)
         elif settings.use_fake_provider:
-            default_fake_resp = ScriptedResponse(content="deterministic-fake-response")
+            demo_handler = build_deterministic_demo_fake_handler()
             for provider in report.active_providers:
                 resolved_adapters[provider] = FakeLLMProviderAdapter(
                     provider_name=provider,
-                    default_response=default_fake_resp,
+                    handler=demo_handler,
                 )
         else:
             missing_set = set(report.missing_providers)
@@ -135,7 +135,7 @@ class ModelGateway:
                 elif provider == ProviderName.FAKE:
                     resolved_adapters[provider] = FakeLLMProviderAdapter(
                         provider_name=ProviderName.FAKE,
-                        default_response=ScriptedResponse(content="deterministic-fake-response"),
+                        handler=build_deterministic_demo_fake_handler(),
                     )
                 elif provider in RESERVED_PROVIDERS:
                     raise ConfigurationError(

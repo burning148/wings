@@ -10,6 +10,7 @@ from typing import Any
 
 import yaml
 from pydantic import (
+    AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
@@ -146,7 +147,14 @@ class ModelGatewaySettings(BaseSettings):
 
     # Startup & test seam switches
     allow_single_provider_degraded: bool = False
-    use_fake_provider: bool = False
+    use_fake_provider: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "use_fake_provider",
+            "USE_FAKE_PROVIDER",
+            "WINGS_USE_FAKE_PROVIDER",
+        ),
+    )
 
     # 3-layer cost & budget circuit breaker limits (CNY)
     per_turn_budget_cny: Decimal = Field(default=Decimal("0.04"), gt=Decimal("0"))
