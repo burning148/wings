@@ -27,3 +27,6 @@ frontend/test-results/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Generated offline eval reports
+evals/reports/

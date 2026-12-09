@@ -26,9 +26,9 @@ jobs:
       - name: Sync backend dependencies
         run: uv sync --frozen
       - name: Ruff lint
-        run: uv run ruff check .
+        run: uv run ruff check . ../evals
       - name: Ruff format check
-        run: uv run ruff format --check .
+        run: uv run ruff format --check . ../evals
       - name: Pyright strict
         run: uv run pyright
       - name: Module DAG import guard
@@ -135,6 +135,56 @@ jobs:
       - name: Run full backend pytest suite against real PostgreSQL wings_eval
         working-directory: backend
         run: uv run pytest -v
+
+  l1-deterministic-eval:
+    name: L1 Deterministic Eval PR Hard Gate
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: wings
+          POSTGRES_PASSWORD: wings_ci_password
+          POSTGRES_DB: wings_demo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U wings -d wings_demo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://wings:wings_ci_password@127.0.0.1:5432/wings_eval
+      EVAL_DATABASE_URL: postgresql+psycopg://wings:wings_ci_password@127.0.0.1:5432/wings_eval
+      WINGS_EVAL_DATABASE_URL: postgresql+psycopg://wings:wings_ci_password@127.0.0.1:5432/wings_eval
+      WINGS_GIT_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Initialize wings_demo and wings_eval schemas
+        run: |
+          PGPASSWORD=wings_ci_password psql -h 127.0.0.1 -U wings -d wings_demo -v ON_ERROR_STOP=1 -f infra/postgres/init/01_init_databases.sql
+      - name: Sync backend dependencies
+        working-directory: backend
+        run: uv sync --frozen
+      - name: Run serialized Alembic upgrade on wings_eval
+        working-directory: backend
+        run: uv run python -m wings.api.bootstrap --migrate-only
+      - name: Run L1 + L3 + Frozen-Snapshot Deterministic Eval Suite (zero LLM cost)
+        working-directory: backend
+        run: uv run eval --suite deterministic --output-dir ../evals/reports/ci
+      - name: Upload L1 Deterministic Eval Report Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: l1-deterministic-eval-report
+          path: |
+            evals/reports/ci/report.json
+            evals/reports/ci/report.md
+          retention-days: 14
 
   docker-build:
     name: Multi-Stage Docker Image Build
