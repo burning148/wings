@@ -26,13 +26,19 @@ import {
   type SystemInfoResponse,
   type TicketMessageEventRequest,
 } from "./api/client";
+import { AllCasesView } from "./components/AllCasesView";
 import { ApprovalCockpit } from "./components/ApprovalCockpit";
 import { ApprovalQueueSidebar } from "./components/ApprovalQueueSidebar";
-import { makeEntityKey } from "./utils/format";
-import { EntityTypeBadge, RiskBadge, StatusBadge } from "./components/badges";
 import { EventSimulatorModal } from "./components/EventSimulatorModal";
+import { PromptProvenanceModal } from "./components/PromptProvenanceModal";
+import {
+  RegressionExportModal,
+  type RegressionExportTarget,
+} from "./components/RegressionExportModal";
 import { SlideOverDrawer, type DrawerTab } from "./components/SlideOverDrawer";
 import { TopBar, type WorkbenchTab } from "./components/TopBar";
+import { VersionLibraryView } from "./components/VersionLibraryView";
+import { makeEntityKey } from "./utils/format";
 import "./App.css";
 
 interface SelectedEntity {
@@ -108,10 +114,13 @@ export function App() {
   const [aguiLiveSteps, setAguiLiveSteps] = useState<AgUiDisplayStep[]>([]);
   const streamAbortRef = useRef<AbortController | null>(null);
 
-  // Slide-over drawer & simulator modal
+  // Slide-over drawer, simulator modal, provenance & regression export modals
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("evidence");
   const [simulatorOpen, setSimulatorOpen] = useState(false);
+  const [promptModalVersion, setPromptModalVersion] = useState<string | null>(null);
+  const [exportModalTarget, setExportModalTarget] = useState<RegressionExportTarget | null>(null);
+  const [casesRefreshNonce, setCasesRefreshNonce] = useState(0);
   const [dispatchingEvent, setDispatchingEvent] = useState(false);
   const [actionSubmitting, setActionSubmitting] = useState(false);
   const [resettingSandbox, setResettingSandbox] = useState(false);
@@ -222,6 +231,7 @@ export function App() {
 
         const nextCases = casesRes.ok && casesRes.data ? casesRes.data.items : [];
         setCases(nextCases);
+        setCasesRefreshNonce((n) => n + 1);
         if (casesRes.ok && casesRes.data) {
           setBudgetStatus(casesRes.data.budget_status);
         }
@@ -540,7 +550,7 @@ export function App() {
   );
 
   const handleReopenAmend = useCallback(
-    async (reason: string, amendedReply: string) => {
+    async (reason: string, amendedReply: string, finalizeAfterAmend = true) => {
       if (!selected) {
         return;
       }
@@ -553,7 +563,7 @@ export function App() {
           {
             reason,
             amended_reply: amendedReply,
-            finalize_after_amend: true,
+            finalize_after_amend: finalizeAfterAmend,
           },
           accessToken,
         );
@@ -562,7 +572,10 @@ export function App() {
           return;
         }
         await refreshWorkbenchData({ preferredSelection: selected });
-        showToast(`${res.data.entity_id} 已追加更正对外答复（Append-Only 存证）`, "warn");
+        showToast(
+          `${res.data.entity_id} 已追加更正对外答复（Append-Only 存证，已自动标记高信号回流）`,
+          "warn",
+        );
       } finally {
         setActionSubmitting(false);
       }
@@ -666,6 +679,10 @@ export function App() {
               setDrawerTab(tab);
               setDrawerOpen(true);
             }}
+            onOpenPromptProvenance={setPromptModalVersion}
+            onOpenRegressionExport={(entityType, entityId) =>
+              setExportModalTarget({ mode: "single", entityType, entityId })
+            }
             onSwitchRole={handleRoleChange}
             onExecuteApproval={handleExecuteApproval}
             onSubmitTakeoverReply={handleSubmitTakeoverReply}
@@ -673,87 +690,32 @@ export function App() {
           />
         </main>
       ) : activeTab === "all" ? (
-        <main className="flex-1 scroll-y" data-testid="all-cases-placeholder">
-          <div className="shell-placeholder">
-            <div className="alert-banner alert-info">
-              <strong>全部单据视图（T10 扩展壳已就位）</strong>
-              <span>
-                此处汇总全部服务工单（Ticket）与合规预审单（ComplianceReview），点击任一行可在审裁驾驶舱检视完整存证与执行
-                Reopen &amp; Amend；完整高信号回流筛选与 JSONL 导出将于 T10 接入。
-              </span>
-            </div>
-
-            <div className="card">
-              <div className="card-header">
-                <span>全部业务单据 ({cases.length})</span>
-                <button
-                  type="button"
-                  className="btn-xs"
-                  onClick={() => void refreshWorkbenchData()}
-                >
-                  刷新列表
-                </button>
-              </div>
-              <div className="card-body" style={{ padding: 0 }}>
-                {cases.length === 0 ? (
-                  <div style={{ padding: 20, textAlign: "center" }} className="muted">
-                    暂无历史单据，可通过「事件仿真投递器」投递剧本。
-                  </div>
-                ) : (
-                  cases.map((c) => (
-                    <div
-                      key={`${c.entity_type}-${c.entity_id}`}
-                      style={{
-                        padding: "10px 14px",
-                        borderBottom: "1px solid var(--border)",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 10,
-                        flexWrap: "wrap",
-                      }}
-                    >
-                      <div className="flex items-center gap-6 wrap">
-                        <EntityTypeBadge entityType={c.entity_type} />
-                        <strong className="mono">{c.entity_id}</strong>
-                        <RiskBadge level={c.risk_level} />
-                        <StatusBadge status={c.status} />
-                        <span className="muted">
-                          {c.subject_masked_name} ({c.subject_code})
-                        </span>
-                        {c.is_high_signal ? (
-                          <span className="badge badge-signal">高信号回流</span>
-                        ) : null}
-                      </div>
-                      <button
-                        type="button"
-                        className="btn-xs"
-                        onClick={() => {
-                          setActiveTab("approvals");
-                          void handleSelectEntity(c.entity_type, c.entity_id);
-                        }}
-                      >
-                        在驾驶舱打开
-                      </button>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          </div>
-        </main>
+        <AllCasesView
+          actorRole={actorRole}
+          accessToken={accessToken}
+          refreshNonce={casesRefreshNonce}
+          selectedKey={selectedKey}
+          selectedDetail={selectedDetail}
+          loadingDetail={loadingDetail}
+          aguiExpanded={aguiExpanded}
+          aguiLiveSteps={aguiLiveSteps}
+          aguiStreaming={aguiStreaming}
+          actionSubmitting={actionSubmitting}
+          onSelect={(entityType, entityId) => void handleSelectEntity(entityType, entityId)}
+          onToggleAgui={() => setAguiExpanded((prev) => !prev)}
+          onOpenDrawer={(tab) => {
+            setDrawerTab(tab);
+            setDrawerOpen(true);
+          }}
+          onOpenPromptProvenance={setPromptModalVersion}
+          onOpenRegressionExport={setExportModalTarget}
+          onSwitchRole={handleRoleChange}
+          onExecuteApproval={handleExecuteApproval}
+          onSubmitTakeoverReply={handleSubmitTakeoverReply}
+          onReopenAmend={handleReopenAmend}
+        />
       ) : (
-        <main className="flex-1 scroll-y" data-testid="versions-placeholder">
-          <div className="shell-placeholder">
-            <div className="alert-banner alert-info">
-              <strong>只读版本库（T10 扩展壳已就位）</strong>
-              <span>
-                Git 唯一真相源只读检视区：用于展示版本化 Prompt 模板（Code-as-Config）与结构化
-                ComplianceRule 合规规则库（上海 / 深圳 + 全国红线），完整视图将于 T10 交付。
-              </span>
-            </div>
-          </div>
-        </main>
+        <VersionLibraryView actorRole={actorRole} accessToken={accessToken} />
       )}
 
       <SlideOverDrawer
@@ -761,7 +723,23 @@ export function App() {
         tab={drawerTab}
         detail={selectedDetail}
         onTabChange={setDrawerTab}
+        onOpenPromptProvenance={setPromptModalVersion}
         onClose={() => setDrawerOpen(false)}
+      />
+
+      <PromptProvenanceModal
+        promptVersion={promptModalVersion}
+        actorRole={actorRole}
+        accessToken={accessToken}
+        onClose={() => setPromptModalVersion(null)}
+      />
+
+      <RegressionExportModal
+        target={exportModalTarget}
+        actorRole={actorRole}
+        accessToken={accessToken}
+        onClose={() => setExportModalTarget(null)}
+        onNotify={showToast}
       />
 
       <EventSimulatorModal

@@ -235,7 +235,9 @@ class RegressionEvalCase(BaseModel):
         "reopen_and_amend",
         "guardrail_circuit_breaker",
     ]
+    failure_mode_key: str | None = None
     exported_from_trace_id: str = Field(min_length=1)
+    attribution: EvalAttributionTuple | None = None
     stream: Literal["ticket", "compliance_review"]
     city_code: str = Field(default="SH")
     review_type: Literal["job_posting", "management_script", "settlement_batch"] | None = None

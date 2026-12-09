@@ -72,6 +72,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cases/regression-export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Bulk-export redacted frozen-tool-snapshot regression JSONL drafts (compatible with evals/datasets/regressions) */
+        get: operations["exportBulkRegressionDrafts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cases/{entity_type}/{entity_id}": {
         parameters: {
             query?: never;
@@ -81,6 +98,23 @@ export interface paths {
         };
         /** Get full 4-piece approval cockpit detail, citations, outbound history, traces, and audits */
         get: operations["getCaseDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cases/{entity_type}/{entity_id}/regression-export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export a single case as a redacted frozen-tool-snapshot regression JSONL draft with 5-tuple attribution */
+        get: operations["exportCaseRegressionDraft"];
         put?: never;
         post?: never;
         delete?: never;
@@ -791,6 +825,10 @@ export interface components {
             budget_status: components["schemas"]["BudgetStatusSummary"];
             /** Failure Mode Summary */
             failure_mode_summary: components["schemas"]["FailureModeSummaryItem"][];
+            /** High Signal Category Counts */
+            high_signal_category_counts?: {
+                [key: string]: number;
+            };
             /** High Signal Total */
             high_signal_total: number;
             /** Items */
@@ -1148,6 +1186,12 @@ export interface components {
             version: string;
         };
         /**
+         * HighSignalCategory
+         * @description Four canonical high-signal online feedback categories (ADR-0006).
+         * @enum {string}
+         */
+        HighSignalCategory: "reject_and_takeover" | "substantial_edit_approve" | "reopen_and_amend" | "guardrail_or_circuit_failure";
+        /**
          * MaskedSubjectDetail
          * @description Irreversibly masked subject metadata (ZERO raw PII).
          */
@@ -1278,6 +1322,78 @@ export interface components {
              * @enum {string}
              */
             status: "ready" | "not_ready";
+        };
+        /**
+         * RegressionAttributionMetadata
+         * @description 5-tuple version attribution embedded in every exported regression draft (ADR-0006).
+         */
+        RegressionAttributionMetadata: {
+            /** Git Sha */
+            git_sha: string;
+            /** Model Id */
+            model_id: string;
+            /** Model Provider */
+            model_provider: string;
+            /** Prompt Version */
+            prompt_version: string;
+            /** Rule Set Version */
+            rule_set_version: string;
+        };
+        /**
+         * RegressionExportItemPreview
+         * @description Structured preview metadata alongside the exact JSONL regression record dict.
+         */
+        RegressionExportItemPreview: {
+            attribution: components["schemas"]["RegressionAttributionMetadata"];
+            /** Case Id */
+            case_id: string;
+            /** Entity Id */
+            entity_id: string;
+            /**
+             * Entity Type
+             * @enum {string}
+             */
+            entity_type: "Ticket" | "ComplianceReview";
+            /** Exported From Trace Id */
+            exported_from_trace_id: string;
+            /** Failure Mode Key */
+            failure_mode_key?: string | null;
+            /** Record */
+            record: {
+                [key: string]: unknown;
+            };
+            /** Snapshot Count */
+            snapshot_count: number;
+            /**
+             * Source High Signal Category
+             * @enum {string}
+             */
+            source_high_signal_category: "reject_and_takeover" | "substantial_edit_approve" | "reopen_and_amend" | "guardrail_circuit_breaker";
+            /**
+             * Stream
+             * @enum {string}
+             */
+            stream: "ticket" | "compliance_review";
+        };
+        /**
+         * RegressionExportResponse
+         * @description Redacted frozen-snapshot JSONL export payload for single-case or bulk high-signal review.
+         */
+        RegressionExportResponse: {
+            /** Filename */
+            filename: string;
+            /** Jsonl */
+            jsonl: string;
+            /**
+             * Pii Redacted Verified
+             * @default true
+             * @constant
+             */
+            pii_redacted_verified: true;
+            /** Records */
+            records: components["schemas"]["RegressionExportItemPreview"][];
+            /** Total Records */
+            total_records: number;
         };
         /**
          * ReopenAmendRequest
@@ -1798,6 +1914,8 @@ export interface operations {
                 assigned_role?: components["schemas"]["ActorRole"] | null;
                 /** @description When true, return only the 4 high-signal feedback categories */
                 high_signal_only?: boolean;
+                /** @description Optional high-signal feedback category filter */
+                high_signal_category?: components["schemas"]["HighSignalCategory"] | null;
             };
             header?: never;
             path?: never;
@@ -1812,6 +1930,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CaseListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    exportBulkRegressionDrafts: {
+        parameters: {
+            query?: {
+                /** @description When true (default), export only high-signal cases */
+                high_signal_only?: boolean;
+                /** @description Optional entity_type filter (Ticket | ComplianceReview) */
+                entity_type?: string | null;
+                /** @description Optional high-signal category filter */
+                high_signal_category?: components["schemas"]["HighSignalCategory"] | null;
+                /** @description When true, emit one representative draft per failure_mode_key */
+                deduplicate_by_failure_mode?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegressionExportResponse"];
                 };
             };
             /** @description Validation Error */
@@ -1844,6 +2000,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CaseDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    exportCaseRegressionDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entity_type: string;
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegressionExportResponse"];
                 };
             };
             /** @description Validation Error */

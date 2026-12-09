@@ -431,7 +431,7 @@ def _handle_compliance_invocation(invocation: ProviderInvocation) -> ScriptedRes
             gaps_text = ", ".join(four_flow_gaps)
             violations.append(
                 {
-                    "snippet": f"结算批次 {batch_code} 存在四流合一缺口：{gaps_text}",
+                    "excerpt": f"结算批次 {batch_code} 存在四流合一缺口：{gaps_text}",
                     "rule_ref": tax_rule,
                     "severity": "high",
                     "reason": "合同流、履约流、资金流与发票流核验未完全一致。",
@@ -444,7 +444,7 @@ def _handle_compliance_invocation(invocation: ProviderInvocation) -> ScriptedRes
         if overlap_count > 0:
             violations.append(
                 {
-                    "snippet": f"批次清单命中 {overlap_count} 名受票企业正式在册员工重叠",
+                    "excerpt": f"批次清单命中 {overlap_count} 名受票企业正式在册员工重叠",
                     "rule_ref": overlap_rule,
                     "severity": "high",
                     "reason": "严禁将受票企业正式在册员工纳入灵活用工结算通道。",
@@ -488,7 +488,7 @@ def _handle_compliance_invocation(invocation: ProviderInvocation) -> ScriptedRes
             )
             violations.append(
                 {
-                    "snippet": snippet,
+                    "excerpt": snippet,
                     "rule_ref": rule_ref,
                     "severity": severity,
                     "reason": str(rule.get("title") or "命中合规红线规则"),

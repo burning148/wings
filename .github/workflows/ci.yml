@@ -186,6 +186,69 @@ jobs:
             evals/reports/ci/report.md
           retention-days: 14
 
+  playwright-e2e-smoke:
+    name: Playwright Zero-Cost E2E Smoke PR Hard Gate
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: wings
+          POSTGRES_PASSWORD: wings_ci_password
+          POSTGRES_DB: wings_demo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U wings -d wings_demo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://wings:wings_ci_password@127.0.0.1:5432/wings_eval
+      WINGS_EVAL_DATABASE_URL: postgresql+psycopg://wings:wings_ci_password@127.0.0.1:5432/wings_eval
+      WINGS_E2E_TOKEN: playwright-ci-demo-token
+      WINGS_GIT_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Initialize wings_demo and wings_eval schemas
+        run: |
+          PGPASSWORD=wings_ci_password psql -h 127.0.0.1 -U wings -d wings_demo -v ON_ERROR_STOP=1 -f infra/postgres/init/01_init_databases.sql
+      - name: Sync backend dependencies
+        working-directory: backend
+        run: uv sync --frozen
+      - name: Run serialized Alembic upgrade on wings_eval
+        working-directory: backend
+        run: uv run python -m wings.api.bootstrap --migrate-only
+      - name: Install frontend dependencies & build Vite bundle
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+      - name: Install Playwright Chromium browser
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Run full Playwright zero-cost E2E smoke suite against real FastAPI + PostgreSQL wings_eval
+        working-directory: frontend
+        run: npm run test:e2e
+      - name: Upload Playwright E2E report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-e2e-report
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+          retention-days: 14
+
   docker-build:
     name: Multi-Stage Docker Image Build
     runs-on: ubuntu-latest
