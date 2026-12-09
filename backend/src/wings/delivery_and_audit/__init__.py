@@ -22,6 +22,11 @@ from wings.delivery_and_audit.models import (
     DeliveryAuditBase,
     OutboundMessageRecord,
 )
+from wings.delivery_and_audit.ops_metrics import (
+    HumanOpsTelemetrySummary,
+    RoleOpsTelemetry,
+    compute_human_ops_telemetry,
+)
 from wings.delivery_and_audit.repository import (
     DeliveryAuditRepository,
     TraceStatus,
@@ -47,11 +52,13 @@ __all__ = [
     "DeliveryAuditRepository",
     "EditDiffResult",
     "HighSignalCategory",
+    "HumanOpsTelemetrySummary",
     "InMemoryTelemetryExporter",
     "NoOpTelemetryExporter",
     "OtlpTelemetryExporter",
     "OutboundMessageRecord",
     "PostgresSpendReader",
+    "RoleOpsTelemetry",
     "SpanAttributeValue",
     "TelemetryExporter",
     "TelemetrySpan",
@@ -59,6 +66,7 @@ __all__ = [
     "VersionAttribution",
     "compute_edit_diff",
     "compute_failure_mode_key",
+    "compute_human_ops_telemetry",
     "format_outbound_content",
     "resolve_ai_label",
 ]

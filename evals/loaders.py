@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from evals.schemas import (
     DeterministicEvalCase,
+    GoldenEvalCase,
     MultiTurnEvalCase,
     RegressionEvalCase,
 )
@@ -53,3 +54,15 @@ def load_regression_cases(
 ) -> list[RegressionEvalCase]:
     """Load all frozen-tool-snapshot regression cases promoted into datasets/regressions/."""
     return _load_jsonl_dir(datasets_root / "regressions", RegressionEvalCase)
+
+
+def load_golden_cases(
+    datasets_root: Path = DATASETS_ROOT,
+    *,
+    smoke_only: bool = False,
+) -> list[GoldenEvalCase]:
+    """Load physically isolated 60-80 golden cases (or the 15-20 `smoke: true` subset)."""
+    cases = _load_jsonl_dir(datasets_root / "golden", GoldenEvalCase)
+    if smoke_only:
+        return [c for c in cases if c.smoke]
+    return cases

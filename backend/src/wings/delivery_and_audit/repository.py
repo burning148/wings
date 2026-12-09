@@ -19,6 +19,10 @@ from wings.delivery_and_audit.models import (
     AuditEventRecord,
     OutboundMessageRecord,
 )
+from wings.delivery_and_audit.ops_metrics import (
+    HumanOpsTelemetrySummary,
+    compute_human_ops_telemetry,
+)
 from wings.shared import IdempotencyKey, OutboundOrigin, PiiRedactor
 
 TraceStatus = Literal["completed", "interrupted", "human_takeover", "failed"]
@@ -342,3 +346,24 @@ class DeliveryAuditRepository:
             )
         ).scalars()
         return list(rows)
+
+    async def compute_human_ops_telemetry(
+        self,
+        session: AsyncSession,
+        *,
+        entity_type: str | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
+    ) -> HumanOpsTelemetrySummary:
+        """Aggregate adoption/edit rate, edit diff, and AHT from persisted AuditEvents."""
+        stmt = select(AuditEventRecord).order_by(
+            AuditEventRecord.created_at.asc(), AuditEventRecord.id.asc()
+        )
+        if entity_type is not None:
+            stmt = stmt.where(AuditEventRecord.entity_type == entity_type)
+        if since is not None:
+            stmt = stmt.where(AuditEventRecord.created_at >= since)
+        if until is not None:
+            stmt = stmt.where(AuditEventRecord.created_at <= until)
+        events = list((await session.execute(stmt)).scalars())
+        return compute_human_ops_telemetry(events)
