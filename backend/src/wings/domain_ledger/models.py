@@ -491,6 +491,7 @@ class ApprovalRequest(DomainLedgerBase):
         _JSONB_VARIANT, nullable=False, default=list
     )
     has_new_pending_message: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    edited_disposition: Mapped[dict[str, Any] | None] = mapped_column(_JSONB_VARIANT, nullable=True)
     decided_by_role: Mapped[str | None] = mapped_column(String(32), nullable=True)
     decision_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

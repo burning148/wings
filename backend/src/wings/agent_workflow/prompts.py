@@ -115,3 +115,15 @@ class PromptRegistry:
     def list_prompts(self) -> list[PromptTemplate]:
         """Return all registered PromptTemplates sorted by key (read-only view)."""
         return [self._prompts[k] for k in sorted(self._prompts.keys())]
+
+    def get_by_version(self, prompt_version: str) -> PromptTemplate | None:
+        """Lookup a PromptTemplate by exact `name_vN@sha256[:8]` fingerprint or canonical key."""
+        normalized = prompt_version.strip()
+        if not normalized:
+            return None
+        if normalized in self._prompts:
+            return self._prompts[normalized]
+        for tpl in self._prompts.values():
+            if tpl.prompt_version == normalized:
+                return tpl
+        return None

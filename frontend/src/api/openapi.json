@@ -51,6 +51,1279 @@
         "title": "AgUiRunRequest",
         "type": "object"
       },
+      "AgentRunTraceDetail": {
+        "additionalProperties": false,
+        "description": "Append-Only single-turn trace with redacted spans and 5-tuple attribution.",
+        "properties": {
+          "cached_input_tokens": {
+            "title": "Cached Input Tokens",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "estimated_cost_cny": {
+            "title": "Estimated Cost Cny",
+            "type": "string"
+          },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
+          "git_sha": {
+            "title": "Git Sha",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "model_provider": {
+            "title": "Model Provider",
+            "type": "string"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "prompt_version": {
+            "title": "Prompt Version",
+            "type": "string"
+          },
+          "rule_set_version": {
+            "title": "Rule Set Version",
+            "type": "string"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "step_spans": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Step Spans",
+            "type": "array"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "total_ms": {
+            "title": "Total Ms",
+            "type": "integer"
+          },
+          "ttft_ms": {
+            "title": "Ttft Ms",
+            "type": "integer"
+          },
+          "turn_no": {
+            "title": "Turn No",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "thread_id",
+          "session_id",
+          "turn_no",
+          "status",
+          "ttft_ms",
+          "total_ms",
+          "input_tokens",
+          "output_tokens",
+          "cached_input_tokens",
+          "estimated_cost_cny",
+          "git_sha",
+          "prompt_version",
+          "rule_set_version",
+          "model_provider",
+          "model_id",
+          "created_at"
+        ],
+        "title": "AgentRunTraceDetail",
+        "type": "object"
+      },
+      "ApprovalAction": {
+        "description": "Operator review action on a pending ApprovalRequest.",
+        "enum": [
+          "approve",
+          "edit_and_approve",
+          "reject_and_takeover",
+          "escalate"
+        ],
+        "title": "ApprovalAction",
+        "type": "string"
+      },
+      "ApprovalActionRequest": {
+        "additionalProperties": false,
+        "description": "Unified request payload for all 4 synchronous HITL approval actions.",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/ApprovalAction"
+          },
+          "decision_note": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional operator rationale, rejection reason, or escalation reason.",
+            "title": "Decision Note"
+          },
+          "finalize_takeover": {
+            "default": false,
+            "description": "When True on reject_and_takeover with proposed_reply, immediately finalize.",
+            "title": "Finalize Takeover",
+            "type": "boolean"
+          },
+          "proposed_reply": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Required for edit_and_approve; optional final reply for reject_and_takeover.",
+            "title": "Proposed Reply"
+          },
+          "reconcile_action": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional edited structured reconciliation suggestion.",
+            "title": "Reconcile Action"
+          },
+          "rewrite_suggestions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional edited rewrite suggestions (ComplianceReview edit_and_approve).",
+            "title": "Rewrite Suggestions"
+          },
+          "risk_level": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RiskLevel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional edited risk_level (edit_and_approve) or upward escalation target."
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComplianceVerdict"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional edited ComplianceVerdict (ComplianceReview edit_and_approve)."
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "ApprovalActionRequest",
+        "type": "object"
+      },
+      "ApprovalActionResponse": {
+        "additionalProperties": false,
+        "description": "Synchronous outcome of executing one of the 4 HITL approval actions.",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/ApprovalAction"
+          },
+          "aht_seconds": {
+            "title": "Aht Seconds",
+            "type": "integer"
+          },
+          "approval_id": {
+            "title": "Approval Id",
+            "type": "string"
+          },
+          "approval_status": {
+            "$ref": "#/components/schemas/ApprovalStatus"
+          },
+          "assigned_role": {
+            "$ref": "#/components/schemas/ActorRole"
+          },
+          "audit_event_id": {
+            "title": "Audit Event Id",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by_role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActorRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decision_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Note"
+          },
+          "edit_diff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EditDiffResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "entity_status": {
+            "title": "Entity Status",
+            "type": "string"
+          },
+          "entity_type": {
+            "enum": [
+              "Ticket",
+              "ComplianceReview"
+            ],
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "high_signal_tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High Signal Tag"
+          },
+          "outbound_ai_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outbound Ai Label"
+          },
+          "outbound_content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outbound Content"
+          },
+          "outbound_message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outbound Message Id"
+          },
+          "outbound_origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OutboundOrigin"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pii_redacted_in_outbound": {
+            "default": false,
+            "title": "Pii Redacted In Outbound",
+            "type": "boolean"
+          },
+          "risk_level": {
+            "$ref": "#/components/schemas/RiskLevel"
+          },
+          "turn_no": {
+            "title": "Turn No",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "approval_id",
+          "action",
+          "approval_status",
+          "entity_type",
+          "entity_id",
+          "turn_no",
+          "entity_status",
+          "risk_level",
+          "assigned_role",
+          "aht_seconds",
+          "audit_event_id"
+        ],
+        "title": "ApprovalActionResponse",
+        "type": "object"
+      },
+      "ApprovalDetail": {
+        "additionalProperties": false,
+        "description": "Detailed view of a current or historical ApprovalRequest.",
+        "properties": {
+          "assigned_role": {
+            "$ref": "#/components/schemas/ActorRole"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by_role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActorRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decision_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Note"
+          },
+          "disposition_plan_id": {
+            "title": "Disposition Plan Id",
+            "type": "string"
+          },
+          "due_at": {
+            "format": "date-time",
+            "title": "Due At",
+            "type": "string"
+          },
+          "edited_disposition": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edited Disposition"
+          },
+          "guardrail_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Guardrail Reasons",
+            "type": "array"
+          },
+          "has_new_pending_message": {
+            "title": "Has New Pending Message",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "overdue": {
+            "title": "Overdue",
+            "type": "boolean"
+          },
+          "overdue_minutes": {
+            "title": "Overdue Minutes",
+            "type": "integer"
+          },
+          "risk_level": {
+            "$ref": "#/components/schemas/RiskLevel"
+          },
+          "sla_remaining_minutes": {
+            "title": "Sla Remaining Minutes",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ApprovalStatus"
+          },
+          "turn_no": {
+            "title": "Turn No",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "turn_no",
+          "disposition_plan_id",
+          "status",
+          "risk_level",
+          "assigned_role",
+          "due_at",
+          "overdue",
+          "overdue_minutes",
+          "sla_remaining_minutes",
+          "has_new_pending_message",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ApprovalDetail",
+        "type": "object"
+      },
+      "ApprovalQueueItem": {
+        "additionalProperties": false,
+        "description": "Single row in the pending/historical approval inbox queue.",
+        "properties": {
+          "approval_id": {
+            "title": "Approval Id",
+            "type": "string"
+          },
+          "assigned_role": {
+            "$ref": "#/components/schemas/ActorRole"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by_role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActorRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "disposition_plan_id": {
+            "title": "Disposition Plan Id",
+            "type": "string"
+          },
+          "due_at": {
+            "format": "date-time",
+            "title": "Due At",
+            "type": "string"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "entity_status": {
+            "title": "Entity Status",
+            "type": "string"
+          },
+          "entity_type": {
+            "enum": [
+              "Ticket",
+              "ComplianceReview"
+            ],
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "guardrail_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Guardrail Reasons",
+            "type": "array"
+          },
+          "has_new_pending_message": {
+            "title": "Has New Pending Message",
+            "type": "boolean"
+          },
+          "intent": {
+            "title": "Intent",
+            "type": "string"
+          },
+          "overdue": {
+            "title": "Overdue",
+            "type": "boolean"
+          },
+          "overdue_minutes": {
+            "title": "Overdue Minutes",
+            "type": "integer"
+          },
+          "risk_level": {
+            "$ref": "#/components/schemas/RiskLevel"
+          },
+          "sla_remaining_minutes": {
+            "title": "Sla Remaining Minutes",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ApprovalStatus"
+          },
+          "subject_label": {
+            "title": "Subject Label",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "turn_no": {
+            "title": "Turn No",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "approval_id",
+          "entity_type",
+          "entity_id",
+          "turn_no",
+          "disposition_plan_id",
+          "status",
+          "risk_level",
+          "assigned_role",
+          "due_at",
+          "overdue",
+          "overdue_minutes",
+          "sla_remaining_minutes",
+          "has_new_pending_message",
+          "summary",
+          "intent",
+          "entity_status",
+          "subject_label",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ApprovalQueueItem",
+        "type": "object"
+      },
+      "ApprovalQueueResponse": {
+        "additionalProperties": false,
+        "description": "Sorted approval inbox response with real-time SLA overdue summary.",
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalQueueItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "overdue_count": {
+            "title": "Overdue Count",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "overdue_count",
+          "items",
+          "as_of"
+        ],
+        "title": "ApprovalQueueResponse",
+        "type": "object"
+      },
+      "ApprovalStatus": {
+        "description": "Lifecycle status of an ApprovalRequest.",
+        "enum": [
+          "pending",
+          "approved",
+          "edited_approved",
+          "rejected_takeover"
+        ],
+        "title": "ApprovalStatus",
+        "type": "string"
+      },
+      "AuditEventDetail": {
+        "additionalProperties": false,
+        "description": "Append-Only compliance and HITL decision AuditEvent item.",
+        "properties": {
+          "actor_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Role"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "event_type": {
+            "title": "Event Type",
+            "type": "string"
+          },
+          "high_signal_tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High Signal Tag"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "turn_no": {
+            "title": "Turn No",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "turn_no",
+          "event_type",
+          "payload",
+          "created_at"
+        ],
+        "title": "AuditEventDetail",
+        "type": "object"
+      },
+      "BudgetStatusSummary": {
+        "additionalProperties": false,
+        "description": "Global daily & monthly LLM budget status for workbench top banner.",
+        "properties": {
+          "circuit_open": {
+            "title": "Circuit Open",
+            "type": "boolean"
+          },
+          "daily_budget_cny": {
+            "title": "Daily Budget Cny",
+            "type": "string"
+          },
+          "daily_spend_cny": {
+            "title": "Daily Spend Cny",
+            "type": "string"
+          },
+          "daily_utilization_pct": {
+            "title": "Daily Utilization Pct",
+            "type": "number"
+          },
+          "monthly_budget_cny": {
+            "title": "Monthly Budget Cny",
+            "type": "string"
+          },
+          "monthly_spend_cny": {
+            "title": "Monthly Spend Cny",
+            "type": "string"
+          },
+          "monthly_utilization_pct": {
+            "title": "Monthly Utilization Pct",
+            "type": "number"
+          },
+          "warning_active": {
+            "title": "Warning Active",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "daily_spend_cny",
+          "daily_budget_cny",
+          "daily_utilization_pct",
+          "monthly_spend_cny",
+          "monthly_budget_cny",
+          "monthly_utilization_pct",
+          "warning_active",
+          "circuit_open"
+        ],
+        "title": "BudgetStatusSummary",
+        "type": "object"
+      },
+      "CaseDetailResponse": {
+        "additionalProperties": false,
+        "description": "Full 4-piece HITL approval cockpit payload for Ticket or ComplianceReview.",
+        "properties": {
+          "approval_history": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalDetail"
+            },
+            "title": "Approval History",
+            "type": "array"
+          },
+          "audit_events": {
+            "items": {
+              "$ref": "#/components/schemas/AuditEventDetail"
+            },
+            "title": "Audit Events",
+            "type": "array"
+          },
+          "city_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City Code"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "cumulative_cost_cny": {
+            "title": "Cumulative Cost Cny",
+            "type": "string"
+          },
+          "current_approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalDetail"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "entity_type": {
+            "enum": [
+              "Ticket",
+              "ComplianceReview"
+            ],
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "evidence_citations": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceCitation"
+            },
+            "title": "Evidence Citations",
+            "type": "array"
+          },
+          "failure_mode_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Mode Key"
+          },
+          "has_new_pending_message": {
+            "default": false,
+            "title": "Has New Pending Message",
+            "type": "boolean"
+          },
+          "high_signal_categories": {
+            "items": {
+              "type": "string"
+            },
+            "title": "High Signal Categories",
+            "type": "array"
+          },
+          "high_signal_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High Signal Reason"
+          },
+          "is_high_signal": {
+            "title": "Is High Signal",
+            "type": "boolean"
+          },
+          "latest_disposition_plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DispositionPlanDetail"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outbound_messages": {
+            "items": {
+              "$ref": "#/components/schemas/OutboundMessageDetail"
+            },
+            "title": "Outbound Messages",
+            "type": "array"
+          },
+          "prescreen_risk_level": {
+            "$ref": "#/components/schemas/RiskLevel"
+          },
+          "prompt_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Version"
+          },
+          "risk_breakdown": {
+            "$ref": "#/components/schemas/RiskBreakdownDetail"
+          },
+          "risk_level": {
+            "$ref": "#/components/schemas/RiskLevel"
+          },
+          "rule_set_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Set Version"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/MaskedSubjectDetail"
+          },
+          "thread_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thread Id"
+          },
+          "timeline": {
+            "items": {
+              "$ref": "#/components/schemas/TimelineMessageItem"
+            },
+            "title": "Timeline",
+            "type": "array"
+          },
+          "traces": {
+            "items": {
+              "$ref": "#/components/schemas/AgentRunTraceDetail"
+            },
+            "title": "Traces",
+            "type": "array"
+          },
+          "turn_no": {
+            "title": "Turn No",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity_type",
+          "entity_id",
+          "status",
+          "turn_no",
+          "risk_level",
+          "prescreen_risk_level",
+          "subject",
+          "cumulative_cost_cny",
+          "is_high_signal",
+          "timeline",
+          "risk_breakdown",
+          "approval_history",
+          "outbound_messages",
+          "traces",
+          "audit_events",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "CaseDetailResponse",
+        "type": "object"
+      },
+      "CaseListItem": {
+        "additionalProperties": false,
+        "description": "Unified summary row for Tickets and ComplianceReviews.",
+        "properties": {
+          "assigned_role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActorRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "city_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City Code"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "cumulative_cost_cny": {
+            "title": "Cumulative Cost Cny",
+            "type": "string"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "entity_type": {
+            "enum": [
+              "Ticket",
+              "ComplianceReview"
+            ],
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "failure_mode_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Mode Key"
+          },
+          "guardrail_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Guardrail Reasons",
+            "type": "array"
+          },
+          "has_new_pending_message": {
+            "default": false,
+            "title": "Has New Pending Message",
+            "type": "boolean"
+          },
+          "high_signal_categories": {
+            "items": {
+              "type": "string"
+            },
+            "title": "High Signal Categories",
+            "type": "array"
+          },
+          "high_signal_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High Signal Reason"
+          },
+          "is_high_signal": {
+            "default": false,
+            "title": "Is High Signal",
+            "type": "boolean"
+          },
+          "latest_approval_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Approval Id"
+          },
+          "latest_approval_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latest_prompt_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Prompt Version"
+          },
+          "latest_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Summary"
+          },
+          "overdue": {
+            "default": false,
+            "title": "Overdue",
+            "type": "boolean"
+          },
+          "risk_level": {
+            "$ref": "#/components/schemas/RiskLevel"
+          },
+          "site_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Code"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "subject_code": {
+            "title": "Subject Code",
+            "type": "string"
+          },
+          "subject_masked_name": {
+            "title": "Subject Masked Name",
+            "type": "string"
+          },
+          "turn_no": {
+            "title": "Turn No",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity_type",
+          "entity_id",
+          "status",
+          "risk_level",
+          "turn_no",
+          "subject_code",
+          "subject_masked_name",
+          "cumulative_cost_cny",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "CaseListItem",
+        "type": "object"
+      },
+      "CaseListResponse": {
+        "additionalProperties": false,
+        "description": "Unified cases listing with high-signal deduplication metadata & budget banner.",
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "budget_status": {
+            "$ref": "#/components/schemas/BudgetStatusSummary"
+          },
+          "failure_mode_summary": {
+            "items": {
+              "$ref": "#/components/schemas/FailureModeSummaryItem"
+            },
+            "title": "Failure Mode Summary",
+            "type": "array"
+          },
+          "high_signal_total": {
+            "title": "High Signal Total",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CaseListItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "high_signal_total",
+          "items",
+          "failure_mode_summary",
+          "budget_status",
+          "as_of"
+        ],
+        "title": "CaseListResponse",
+        "type": "object"
+      },
       "CityParametersSummary": {
         "additionalProperties": false,
         "description": "Aggregated active municipal labor parameters for a supported city (SH / SZ).",
@@ -303,6 +1576,151 @@
         "title": "ComplianceRulesListResponse",
         "type": "object"
       },
+      "ComplianceVerdict": {
+        "description": "Compliance assessment verdict for a ComplianceReview.",
+        "enum": [
+          "pass",
+          "pass_with_edits",
+          "block"
+        ],
+        "title": "ComplianceVerdict",
+        "type": "string"
+      },
+      "DispositionPlanDetail": {
+        "additionalProperties": false,
+        "description": "Structured AI DispositionPlan presented in the editable approval cockpit.",
+        "properties": {
+          "auto_closable": {
+            "title": "Auto Closable",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "guardrail_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Guardrail Reasons",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "intent": {
+            "title": "Intent",
+            "type": "string"
+          },
+          "proposed_reply": {
+            "title": "Proposed Reply",
+            "type": "string"
+          },
+          "reconcile_action": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconcile Action"
+          },
+          "risk_level": {
+            "$ref": "#/components/schemas/RiskLevel"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "turn_no": {
+            "title": "Turn No",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "turn_no",
+          "risk_level",
+          "intent",
+          "summary",
+          "proposed_reply",
+          "auto_closable",
+          "created_at"
+        ],
+        "title": "DispositionPlanDetail",
+        "type": "object"
+      },
+      "EditDiffResult": {
+        "additionalProperties": false,
+        "description": "Structured diff between AI original DispositionPlan draft and human final output.",
+        "properties": {
+          "changed_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Changed Fields",
+            "type": "array"
+          },
+          "char_delta": {
+            "title": "Char Delta",
+            "type": "integer"
+          },
+          "edit_ratio": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Edit Ratio",
+            "type": "number"
+          },
+          "field_diffs": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Field Diffs",
+            "type": "object"
+          },
+          "final_reply": {
+            "title": "Final Reply",
+            "type": "string"
+          },
+          "is_substantial_edit": {
+            "title": "Is Substantial Edit",
+            "type": "boolean"
+          },
+          "original_reply": {
+            "title": "Original Reply",
+            "type": "string"
+          },
+          "similarity_ratio": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Similarity Ratio",
+            "type": "number"
+          },
+          "unified_diff": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unified Diff",
+            "type": "array"
+          }
+        },
+        "required": [
+          "original_reply",
+          "final_reply",
+          "similarity_ratio",
+          "edit_ratio",
+          "char_delta",
+          "is_substantial_edit"
+        ],
+        "title": "EditDiffResult",
+        "type": "object"
+      },
       "EvidenceCitation": {
         "additionalProperties": false,
         "description": "Traceable citation supporting a DispositionPlan conclusion (GLOSSARY.md).",
@@ -368,6 +1786,50 @@
         "title": "EvidenceVerificationStatus",
         "type": "string"
       },
+      "FailureModeSummaryItem": {
+        "additionalProperties": false,
+        "description": "Deduplicated failure-mode bucket for high-signal feedback pool.",
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "failure_mode_key": {
+            "title": "Failure Mode Key",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "representative_entity_id": {
+            "title": "Representative Entity Id",
+            "type": "string"
+          },
+          "representative_entity_type": {
+            "enum": [
+              "Ticket",
+              "ComplianceReview"
+            ],
+            "title": "Representative Entity Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "failure_mode_key",
+          "category",
+          "reason",
+          "count",
+          "representative_entity_type",
+          "representative_entity_id"
+        ],
+        "title": "FailureModeSummaryItem",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -412,6 +1874,121 @@
         "title": "HealthzResponse",
         "type": "object"
       },
+      "MaskedSubjectDetail": {
+        "additionalProperties": false,
+        "description": "Irreversibly masked subject metadata (ZERO raw PII).",
+        "properties": {
+          "client_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Code"
+          },
+          "masked_name": {
+            "title": "Masked Name",
+            "type": "string"
+          },
+          "masked_phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Masked Phone"
+          },
+          "site_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Code"
+          },
+          "site_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Name"
+          },
+          "subject_code": {
+            "title": "Subject Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject_code",
+          "masked_name"
+        ],
+        "title": "MaskedSubjectDetail",
+        "type": "object"
+      },
+      "OutboundMessageDetail": {
+        "additionalProperties": false,
+        "description": "Append-Only formal OutboundMessage history item.",
+        "properties": {
+          "ai_label": {
+            "title": "Ai Label",
+            "type": "string"
+          },
+          "amended_from_message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amended From Message Id"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/OutboundOrigin"
+          },
+          "turn_no": {
+            "title": "Turn No",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "turn_no",
+          "origin",
+          "ai_label",
+          "content",
+          "created_at"
+        ],
+        "title": "OutboundMessageDetail",
+        "type": "object"
+      },
       "OutboundOrigin": {
         "description": "Origin of an immutable OutboundMessage determining mandatory AI disclosure label.",
         "enum": [
@@ -423,6 +2000,91 @@
         ],
         "title": "OutboundOrigin",
         "type": "string"
+      },
+      "PromptListResponse": {
+        "additionalProperties": false,
+        "description": "Read-only listing of all registered Git-versioned PromptTemplates.",
+        "properties": {
+          "prompts": {
+            "items": {
+              "$ref": "#/components/schemas/PromptProvenanceDetail"
+            },
+            "title": "Prompts",
+            "type": "array"
+          },
+          "read_only": {
+            "const": true,
+            "default": true,
+            "title": "Read Only",
+            "type": "boolean"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "prompts"
+        ],
+        "title": "PromptListResponse",
+        "type": "object"
+      },
+      "PromptProvenanceDetail": {
+        "additionalProperties": false,
+        "description": "Immutable read-only view of a Git-versioned PromptTemplate with SHA-256 fingerprint.",
+        "properties": {
+          "content_sha256": {
+            "title": "Content Sha256",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "prompt_version": {
+            "title": "Prompt Version",
+            "type": "string"
+          },
+          "read_only": {
+            "const": true,
+            "default": true,
+            "title": "Read Only",
+            "type": "boolean"
+          },
+          "source_file": {
+            "title": "Source File",
+            "type": "string"
+          },
+          "system_prompt": {
+            "title": "System Prompt",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "version",
+          "prompt_version",
+          "content_sha256",
+          "description",
+          "source_file",
+          "system_prompt"
+        ],
+        "title": "PromptProvenanceDetail",
+        "type": "object"
       },
       "ReadinessCheckResult": {
         "additionalProperties": false,
@@ -469,6 +2131,219 @@
           "checks"
         ],
         "title": "ReadyzResponse",
+        "type": "object"
+      },
+      "ReopenAmendRequest": {
+        "additionalProperties": false,
+        "description": "Append-Only post-closure correction request (`Reopen & Amend`).",
+        "properties": {
+          "amended_reply": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional amending OutboundMessage text appended with origin=human_amend.",
+            "title": "Amended Reply"
+          },
+          "amends_message_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional prior OutboundMessage ID being amended; defaults to latest.",
+            "title": "Amends Message Id"
+          },
+          "finalize_after_amend": {
+            "default": false,
+            "description": "When True (and amended_reply provided), immediately return entity to resolved/completed.",
+            "title": "Finalize After Amend",
+            "type": "boolean"
+          },
+          "reason": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "ReopenAmendRequest",
+        "type": "object"
+      },
+      "ReopenAmendResponse": {
+        "additionalProperties": false,
+        "description": "Outcome of Append-Only Reopen & Amend operation.",
+        "properties": {
+          "actor_role": {
+            "$ref": "#/components/schemas/ActorRole"
+          },
+          "amended_from_message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amended From Message Id"
+          },
+          "audit_event_id": {
+            "title": "Audit Event Id",
+            "type": "string"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "entity_status": {
+            "title": "Entity Status",
+            "type": "string"
+          },
+          "entity_type": {
+            "enum": [
+              "Ticket",
+              "ComplianceReview"
+            ],
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "high_signal_tag": {
+            "title": "High Signal Tag",
+            "type": "string"
+          },
+          "outbound_ai_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outbound Ai Label"
+          },
+          "outbound_content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outbound Content"
+          },
+          "outbound_message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outbound Message Id"
+          },
+          "outbound_origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OutboundOrigin"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pii_redacted_in_outbound": {
+            "default": false,
+            "title": "Pii Redacted In Outbound",
+            "type": "boolean"
+          },
+          "previous_status": {
+            "title": "Previous Status",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "turn_no": {
+            "title": "Turn No",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entity_type",
+          "entity_id",
+          "turn_no",
+          "previous_status",
+          "entity_status",
+          "actor_role",
+          "reason",
+          "audit_event_id",
+          "high_signal_tag"
+        ],
+        "title": "ReopenAmendResponse",
+        "type": "object"
+      },
+      "RiskBreakdownDetail": {
+        "additionalProperties": false,
+        "description": "Risk tier & deterministic vs model guardrail provenance breakdown.",
+        "properties": {
+          "claims_missing_record": {
+            "default": false,
+            "title": "Claims Missing Record",
+            "type": "boolean"
+          },
+          "effective_risk_level": {
+            "$ref": "#/components/schemas/RiskLevel"
+          },
+          "guardrail_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Guardrail Reasons",
+            "type": "array"
+          },
+          "injection_suspected": {
+            "default": false,
+            "title": "Injection Suspected",
+            "type": "boolean"
+          },
+          "is_overlength": {
+            "default": false,
+            "title": "Is Overlength",
+            "type": "boolean"
+          },
+          "prescreen_matched_rules": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Prescreen Matched Rules",
+            "type": "array"
+          },
+          "prescreen_risk_level": {
+            "$ref": "#/components/schemas/RiskLevel"
+          }
+        },
+        "required": [
+          "prescreen_risk_level",
+          "effective_risk_level"
+        ],
+        "title": "RiskBreakdownDetail",
         "type": "object"
       },
       "RiskLevel": {
@@ -570,6 +2445,112 @@
           "modules"
         ],
         "title": "SystemInfoResponse",
+        "type": "object"
+      },
+      "TakeoverReplyRequest": {
+        "additionalProperties": false,
+        "description": "Human-authored reply finalizing an entity in `human_takeover` status.",
+        "properties": {
+          "content": {
+            "description": "Human-authored formal reply body.",
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          },
+          "decision_note": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Note"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComplianceVerdict"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "title": "TakeoverReplyRequest",
+        "type": "object"
+      },
+      "TakeoverReplyResponse": {
+        "additionalProperties": false,
+        "description": "Outcome of submitting a human-authored takeover reply.",
+        "properties": {
+          "actor_role": {
+            "$ref": "#/components/schemas/ActorRole"
+          },
+          "audit_event_id": {
+            "title": "Audit Event Id",
+            "type": "string"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "entity_status": {
+            "title": "Entity Status",
+            "type": "string"
+          },
+          "entity_type": {
+            "enum": [
+              "Ticket",
+              "ComplianceReview"
+            ],
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "outbound_ai_label": {
+            "title": "Outbound Ai Label",
+            "type": "string"
+          },
+          "outbound_content": {
+            "title": "Outbound Content",
+            "type": "string"
+          },
+          "outbound_message_id": {
+            "title": "Outbound Message Id",
+            "type": "string"
+          },
+          "outbound_origin": {
+            "$ref": "#/components/schemas/OutboundOrigin"
+          },
+          "pii_redacted_in_outbound": {
+            "title": "Pii Redacted In Outbound",
+            "type": "boolean"
+          },
+          "turn_no": {
+            "title": "Turn No",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entity_type",
+          "entity_id",
+          "turn_no",
+          "entity_status",
+          "actor_role",
+          "outbound_message_id",
+          "outbound_origin",
+          "outbound_ai_label",
+          "outbound_content",
+          "audit_event_id",
+          "pii_redacted_in_outbound"
+        ],
+        "title": "TakeoverReplyResponse",
         "type": "object"
       },
       "TicketMessageEventRequest": {
@@ -843,6 +2824,59 @@
         "title": "TicketStatus",
         "type": "string"
       },
+      "TimelineMessageItem": {
+        "additionalProperties": false,
+        "description": "Single redacted message in the entity conversation timeline.",
+        "properties": {
+          "content_redacted": {
+            "title": "Content Redacted",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "turn_no": {
+            "title": "Turn No",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "turn_no",
+          "role",
+          "content_redacted",
+          "occurred_at",
+          "created_at"
+        ],
+        "title": "TimelineMessageItem",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -938,6 +2972,355 @@
         ]
       }
     },
+    "/api/v1/approvals": {
+      "get": {
+        "operationId": "listApprovals",
+        "parameters": [
+          {
+            "description": "Filter approvals by assigned workbench role",
+            "in": "query",
+            "name": "assigned_role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ActorRole"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter approvals by assigned workbench role",
+              "title": "Assigned Role"
+            }
+          },
+          {
+            "description": "Approval status filter (default 'pending', or 'all')",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ApprovalStatus"
+                },
+                {
+                  "const": "all",
+                  "type": "string"
+                }
+              ],
+              "default": "pending",
+              "description": "Approval status filter (default 'pending', or 'all')",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Filter by RiskLevel (low | medium | high)",
+            "in": "query",
+            "name": "risk_level",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/RiskLevel"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by RiskLevel (low | medium | high)",
+              "title": "Risk Level"
+            }
+          },
+          {
+            "description": "When true, return only overdue pending approvals",
+            "in": "query",
+            "name": "overdue_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "When true, return only overdue pending approvals",
+              "title": "Overdue Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Optional entity_type filter (Ticket | ComplianceReview)",
+            "in": "query",
+            "name": "entity_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional entity_type filter (Ticket | ComplianceReview)",
+              "title": "Entity Type"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalQueueResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List ApprovalRequests with real-time SLA overdue calculation and priority sorting",
+        "tags": [
+          "workbench"
+        ]
+      }
+    },
+    "/api/v1/approvals/{approval_id}/actions": {
+      "post": {
+        "operationId": "executeApprovalAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "approval_id",
+            "required": true,
+            "schema": {
+              "title": "Approval Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Operator role enforcing strict HITL boundary (CaseSpecialist | ComplianceReviewer)",
+            "in": "header",
+            "name": "X-Wings-Actor-Role",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ActorRole",
+              "description": "Operator role enforcing strict HITL boundary (CaseSpecialist | ComplianceReviewer)"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Execute synchronous HITL approval action (approve/edit_and_approve/reject_and_takeover/escalate)",
+        "tags": [
+          "hitl-approvals"
+        ]
+      }
+    },
+    "/api/v1/cases": {
+      "get": {
+        "operationId": "listCases",
+        "parameters": [
+          {
+            "description": "Optional entity_type filter (Ticket | ComplianceReview)",
+            "in": "query",
+            "name": "entity_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional entity_type filter (Ticket | ComplianceReview)",
+              "title": "Entity Type"
+            }
+          },
+          {
+            "description": "Optional entity lifecycle status filter",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional entity lifecycle status filter",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Optional RiskLevel filter",
+            "in": "query",
+            "name": "risk_level",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/RiskLevel"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional RiskLevel filter",
+              "title": "Risk Level"
+            }
+          },
+          {
+            "description": "Optional assigned ApprovalRequest role filter",
+            "in": "query",
+            "name": "assigned_role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ActorRole"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional assigned ApprovalRequest role filter",
+              "title": "Assigned Role"
+            }
+          },
+          {
+            "description": "When true, return only the 4 high-signal feedback categories",
+            "in": "query",
+            "name": "high_signal_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "When true, return only the 4 high-signal feedback categories",
+              "title": "High Signal Only",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List all Tickets and ComplianceReviews with high-signal feedback filters & budget banner",
+        "tags": [
+          "workbench"
+        ]
+      }
+    },
+    "/api/v1/cases/{entity_type}/{entity_id}": {
+      "get": {
+        "operationId": "getCaseDetail",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity_type",
+            "required": true,
+            "schema": {
+              "title": "Entity Type",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entity_id",
+            "required": true,
+            "schema": {
+              "title": "Entity Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get full 4-piece approval cockpit detail, citations, outbound history, traces, and audits",
+        "tags": [
+          "workbench"
+        ]
+      }
+    },
     "/api/v1/compliance-rules": {
       "get": {
         "operationId": "listComplianceRules",
@@ -1019,6 +3402,148 @@
         ]
       }
     },
+    "/api/v1/entities/{entity_type}/{entity_id}/reopen-amend": {
+      "post": {
+        "operationId": "reopenAndAmendEntity",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity_type",
+            "required": true,
+            "schema": {
+              "title": "Entity Type",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entity_id",
+            "required": true,
+            "schema": {
+              "title": "Entity Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Operator role authorizing Reopen & Amend",
+            "in": "header",
+            "name": "X-Wings-Actor-Role",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ActorRole",
+              "description": "Operator role authorizing Reopen & Amend"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReopenAmendRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReopenAmendResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Append-Only Reopen & Amend a closed entity into human_takeover with amending OutboundMessage",
+        "tags": [
+          "hitl-approvals"
+        ]
+      }
+    },
+    "/api/v1/entities/{entity_type}/{entity_id}/takeover-reply": {
+      "post": {
+        "operationId": "submitHumanTakeoverReply",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity_type",
+            "required": true,
+            "schema": {
+              "title": "Entity Type",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entity_id",
+            "required": true,
+            "schema": {
+              "title": "Entity Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Operator role authorizing human takeover completion",
+            "in": "header",
+            "name": "X-Wings-Actor-Role",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ActorRole",
+              "description": "Operator role authorizing human takeover completion"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TakeoverReplyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TakeoverReplyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit human-authored OutboundMessage for a human_takeover entity and resolve it",
+        "tags": [
+          "hitl-approvals"
+        ]
+      }
+    },
     "/api/v1/events/ticket-messages": {
       "post": {
         "operationId": "ingestTicketMessageEvent",
@@ -1067,6 +3592,69 @@
         "summary": "Ingest Ticket Message Event",
         "tags": [
           "events"
+        ]
+      }
+    },
+    "/api/v1/prompts": {
+      "get": {
+        "operationId": "listPrompts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List all Git-versioned Prompt templates (read-only)",
+        "tags": [
+          "prompts"
+        ]
+      }
+    },
+    "/api/v1/prompts/{prompt_version}": {
+      "get": {
+        "operationId": "getPromptProvenance",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "prompt_version",
+            "required": true,
+            "schema": {
+              "title": "Prompt Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptProvenanceDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Lookup exact Git-versioned Prompt text & fingerprint by prompt_version (read-only)",
+        "tags": [
+          "prompts"
         ]
       }
     },

@@ -3,6 +3,14 @@
 Depends strictly on `wings.shared` (enforced by AST module DAG guard).
 """
 
+from wings.delivery_and_audit.diff import (
+    GUARDRAIL_FAILURE_REASONS,
+    SUBSTANTIAL_EDIT_RATIO_THRESHOLD,
+    EditDiffResult,
+    HighSignalCategory,
+    compute_edit_diff,
+    compute_failure_mode_key,
+)
 from wings.delivery_and_audit.labels import (
     AI_ORIGIN_LABELS,
     format_outbound_content,
@@ -31,10 +39,14 @@ from wings.delivery_and_audit.telemetry import (
 
 __all__ = [
     "AI_ORIGIN_LABELS",
+    "GUARDRAIL_FAILURE_REASONS",
+    "SUBSTANTIAL_EDIT_RATIO_THRESHOLD",
     "AgentRunTraceRecord",
     "AuditEventRecord",
     "DeliveryAuditBase",
     "DeliveryAuditRepository",
+    "EditDiffResult",
+    "HighSignalCategory",
     "InMemoryTelemetryExporter",
     "NoOpTelemetryExporter",
     "OtlpTelemetryExporter",
@@ -45,6 +57,8 @@ __all__ = [
     "TelemetrySpan",
     "TraceStatus",
     "VersionAttribution",
+    "compute_edit_diff",
+    "compute_failure_mode_key",
     "format_outbound_content",
     "resolve_ai_label",
 ]
