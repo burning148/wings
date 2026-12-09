@@ -510,11 +510,12 @@ class WorkbenchQueryService:
                     )
                 )
 
-        # Deterministic queue sort: overdue first, then risk high>medium>low, then oldest created_at
+        # Deterministic queue sort: overdue -> risk high>medium>low -> new pending msg -> oldest
         items.sort(
             key=lambda item: (
                 0 if item.overdue else 1,
                 _RISK_SORT_RANK.get(item.risk_level.value, 9),
+                0 if item.has_new_pending_message else 1,
                 _to_utc(item.created_at),
                 item.approval_id,
             )

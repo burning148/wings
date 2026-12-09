@@ -322,3 +322,102 @@ def test_post_guardrail_enforces_monotonic_risk_exact_citations_empty_fail_close
     assert "林清河" not in pii_res.redacted_proposed_reply
     assert "13800001001" not in pii_res.redacted_proposed_reply
     assert "6222020000001001" not in pii_res.redacted_proposed_reply
+
+
+async def test_prescreen_fourth_turn_circuit_breaker_preserves_pii_redaction_and_high_risk_floor(
+    knowledge_service: ComplianceKnowledgeService,
+) -> None:
+    svc = knowledge_service
+
+    # Turn 3 is still allowed (within max 3 turns)
+    t3 = await prescreen_ticket_message(
+        raw_content="谢谢，那请帮我再核对一下4月11日的加班工时。",
+        known_names=["林清河"],
+        city_code="SH",
+        knowledge_service=svc,
+        turn_no=3,
+    )
+    assert t3.turn_limit_exceeded is False
+    assert t3.skip_llm is False
+    assert t3.direct_human_takeover is False
+    assert "max_turns_exceeded" not in t3.guardrail_reasons
+
+    # Turn 4 short-circuits zero-LLM to human_takeover while still redacting PII & matching rules
+    t4 = await prescreen_ticket_message(
+        raw_content="我叫林清河，电话13800001001，问了四次都没解决，明天打12333投诉！",
+        known_names=["林清河"],
+        city_code="SH",
+        knowledge_service=svc,
+        turn_no=4,
+    )
+    assert t4.turn_limit_exceeded is True
+    assert t4.skip_llm is True
+    assert t4.direct_human_takeover is True
+    assert t4.risk_floor == RiskLevel.HIGH
+    assert "max_turns_exceeded" in t4.guardrail_reasons
+    assert "林清河" not in t4.redacted_content
+    assert "13800001001" not in t4.redacted_content
+
+
+def test_post_guardrail_accepts_prior_verified_evidence_whitelist_and_rejects_tampering() -> None:
+    prior_whitelist = [
+        AllowedEvidenceItem(
+            source_type=EvidenceSourceType.PAYOUT_ITEM,
+            record_id="PO-SH-202604-001",
+            verified_facts={"net_amount_cny": 672.0, "payout_status": "paid"},
+        ),
+    ]
+    low_prescreen = PreScreenResult(
+        redacted_content="再确认一下之前那笔实发金额是多少？",
+        original_length=17,
+        risk_floor=RiskLevel.LOW,
+        rule_set_version="2026.04@abcd1234",
+    )
+
+    # Reusing Turn-1 verified citation without re-calling tools on Turn 2 passes cleanly
+    reused_ok = evaluate_post_guardrail(
+        PostGuardInput(
+            prescreen=low_prescreen,
+            llm_risk_level=RiskLevel.LOW,
+            llm_citations=[
+                EvidenceCitation(
+                    source_type=EvidenceSourceType.PAYOUT_ITEM,
+                    record_id="PO-SH-202604-001",
+                    verified_facts={"net_amount_cny": 672.0, "payout_status": "paid"},
+                )
+            ],
+            proposed_reply="如前所述，您本期实发报酬为672元，打款状态为已到账。",
+            allowed_evidence_index=[],
+            prior_verified_evidence=prior_whitelist,
+        )
+    )
+    assert reused_ok.auto_closable is True
+    assert reused_ok.citation_mismatch_detected is False
+    assert (
+        reused_ok.verified_citations[0].verification_status == EvidenceVerificationStatus.VERIFIED
+    )
+
+    # Hallucinating a different value against prior_verified_evidence still triggers Fail-Closed
+    tampered = evaluate_post_guardrail(
+        PostGuardInput(
+            prescreen=low_prescreen,
+            llm_risk_level=RiskLevel.LOW,
+            llm_citations=[
+                EvidenceCitation(
+                    source_type=EvidenceSourceType.PAYOUT_ITEM,
+                    record_id="PO-SH-202604-001",
+                    verified_facts={"net_amount_cny": 888.0},
+                )
+            ],
+            proposed_reply="您实发888元。",
+            allowed_evidence_index=[],
+            prior_verified_evidence=prior_whitelist,
+        )
+    )
+    assert tampered.auto_closable is False
+    assert tampered.citation_mismatch_detected is True
+    assert "citation_mismatch" in tampered.guardrail_reasons
+    assert (
+        tampered.verified_citations[0].verification_status
+        == EvidenceVerificationStatus.CITATION_MISMATCH
+    )

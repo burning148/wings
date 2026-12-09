@@ -87,6 +87,10 @@ class BudgetGuard:
         self._cached_monthly_base: Decimal = Decimal("0")
         self._local_delta_cny: Decimal = Decimal("0")
 
+    @property
+    def policy(self) -> BudgetPolicy:
+        return self._policy
+
     async def _read_global_spend(self) -> tuple[Decimal, Decimal]:
         now_monotonic = self._clock()
         ttl = self._policy.cache_ttl_seconds

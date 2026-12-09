@@ -12,6 +12,7 @@ from wings.intake_and_guard.post_guard import (
 )
 from wings.intake_and_guard.prescreen import (
     TICKET_MAX_LENGTH,
+    TICKET_MAX_TURNS,
     PreScreenResult,
     prescreen_ticket_message,
     wrap_untrusted_user_input,
@@ -21,6 +22,7 @@ __all__ = [
     "HIGH_RISK_SLA_MINUTES",
     "MEDIUM_RISK_SLA_MINUTES",
     "TICKET_MAX_LENGTH",
+    "TICKET_MAX_TURNS",
     "PostGuardInput",
     "PostGuardResult",
     "PreScreenResult",
