@@ -70,6 +70,7 @@ class AuditEventRecord(DeliveryAuditBase):
     turn_no: Mapped[int] = mapped_column(Integer, nullable=False)
     event_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     actor_role: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    high_signal_tag: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     payload: Mapped[dict[str, Any]] = mapped_column(_JSONB_VARIANT, nullable=False, default=dict)
     idempotency_key: Mapped[str] = mapped_column(
         String(200), unique=True, nullable=False, index=True

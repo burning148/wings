@@ -27,9 +27,12 @@ from wings.agent_workflow import (
 from wings.api.config import AppSettings
 from wings.api.probes import DatabaseReadinessProbe, ReadinessProbe
 from wings.api.routes.ag_ui import build_ag_ui_router
+from wings.api.routes.approvals import build_hitl_router
 from wings.api.routes.compliance_rules import build_compliance_rules_router
 from wings.api.routes.events import build_events_router
+from wings.api.routes.prompts import build_prompts_router
 from wings.api.routes.sandbox import build_sandbox_router
+from wings.api.routes.workbench import build_workbench_router
 from wings.api.schemas import HealthzResponse, ReadyzResponse, SystemInfoResponse
 from wings.delivery_and_audit import (
     NoOpTelemetryExporter,
@@ -300,12 +303,33 @@ def create_app(
             verify_token=verify_token,
         )
     )
+    app.include_router(
+        build_prompts_router(
+            prompt_registry=prompt_registry,
+            verify_token=verify_token,
+        )
+    )
     app.include_router(build_sandbox_router(settings=effective_settings, verify_token=verify_token))
     app.include_router(
         build_events_router(
             get_session_factory=get_session_factory,
             get_workflow_deps=get_workflow_deps,
             verify_token=verify_token,
+        )
+    )
+    app.include_router(
+        build_hitl_router(
+            get_session_factory=get_session_factory,
+            verify_token=verify_token,
+        )
+    )
+    app.include_router(
+        build_workbench_router(
+            get_session_factory=get_session_factory,
+            daily_budget_cny=effective_settings.daily_llm_budget_cny,
+            monthly_budget_cny=effective_settings.monthly_llm_budget_cny,
+            verify_token=verify_token,
+            spend_reader=spend_reader,
         )
     )
     app.include_router(

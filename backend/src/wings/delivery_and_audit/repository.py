@@ -114,6 +114,7 @@ class DeliveryAuditRepository:
         actor_role: str | None,
         payload: Mapping[str, Any],
         idempotency_key: IdempotencyKey,
+        high_signal_tag: str | None = None,
         known_names: Sequence[str] = (),
         created_at: datetime | None = None,
     ) -> AuditEventRecord:
@@ -143,6 +144,7 @@ class DeliveryAuditRepository:
                 turn_no=turn_no,
                 event_type=event_type,
                 actor_role=actor_role,
+                high_signal_tag=high_signal_tag,
                 payload=redacted_payload,
                 idempotency_key=storage_key,
                 created_at=now,
@@ -248,3 +250,95 @@ class DeliveryAuditRepository:
             )
         ).scalar_one()
         return record
+
+    async def list_outbound_messages(
+        self,
+        session: AsyncSession,
+        *,
+        entity_type: str,
+        entity_id: str,
+    ) -> list[OutboundMessageRecord]:
+        """List immutable OutboundMessages for an entity in chronological order."""
+        rows = (
+            await session.execute(
+                select(OutboundMessageRecord)
+                .where(
+                    OutboundMessageRecord.entity_type == entity_type,
+                    OutboundMessageRecord.entity_id == entity_id,
+                )
+                .order_by(OutboundMessageRecord.created_at.asc(), OutboundMessageRecord.id.asc())
+            )
+        ).scalars()
+        return list(rows)
+
+    async def get_latest_outbound_message(
+        self,
+        session: AsyncSession,
+        *,
+        entity_type: str,
+        entity_id: str,
+    ) -> OutboundMessageRecord | None:
+        """Return the most recent OutboundMessage for an entity, if any."""
+        return (
+            await session.execute(
+                select(OutboundMessageRecord)
+                .where(
+                    OutboundMessageRecord.entity_type == entity_type,
+                    OutboundMessageRecord.entity_id == entity_id,
+                )
+                .order_by(OutboundMessageRecord.created_at.desc(), OutboundMessageRecord.id.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+
+    async def get_outbound_message_by_id(
+        self,
+        session: AsyncSession,
+        message_id: str,
+    ) -> OutboundMessageRecord | None:
+        """Lookup a single OutboundMessage by ID."""
+        return (
+            await session.execute(
+                select(OutboundMessageRecord).where(OutboundMessageRecord.id == message_id)
+            )
+        ).scalar_one_or_none()
+
+    async def list_audit_events(
+        self,
+        session: AsyncSession,
+        *,
+        entity_type: str,
+        entity_id: str,
+    ) -> list[AuditEventRecord]:
+        """List immutable AuditEvents for an entity in chronological order."""
+        rows = (
+            await session.execute(
+                select(AuditEventRecord)
+                .where(
+                    AuditEventRecord.entity_type == entity_type,
+                    AuditEventRecord.entity_id == entity_id,
+                )
+                .order_by(AuditEventRecord.created_at.asc(), AuditEventRecord.id.asc())
+            )
+        ).scalars()
+        return list(rows)
+
+    async def list_traces(
+        self,
+        session: AsyncSession,
+        *,
+        entity_type: str,
+        entity_id: str,
+    ) -> list[AgentRunTraceRecord]:
+        """List immutable AgentRunTraces for an entity in chronological order."""
+        rows = (
+            await session.execute(
+                select(AgentRunTraceRecord)
+                .where(
+                    AgentRunTraceRecord.entity_type == entity_type,
+                    AgentRunTraceRecord.entity_id == entity_id,
+                )
+                .order_by(AgentRunTraceRecord.turn_no.asc(), AgentRunTraceRecord.created_at.asc())
+            )
+        ).scalars()
+        return list(rows)

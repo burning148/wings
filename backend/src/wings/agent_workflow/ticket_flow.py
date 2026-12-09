@@ -47,6 +47,7 @@ from wings.agent_workflow.ticket_tools import (
 from wings.compliance_knowledge import ComplianceKnowledgeService
 from wings.delivery_and_audit import (
     DeliveryAuditRepository,
+    HighSignalCategory,
     TelemetryExporter,
     TelemetrySpan,
     TraceStatus,
@@ -1048,6 +1049,11 @@ async def run_ticket_turn(
                         "guardrail_reasons": list(guard.guardrail_reasons),
                     },
                     idempotency_key=audit_key,
+                    high_signal_tag=(
+                        HighSignalCategory.GUARDRAIL_OR_CIRCUIT_FAILURE.value
+                        if is_high_signal
+                        else None
+                    ),
                     known_names=known_names,
                     created_at=now,
                 )
@@ -1066,6 +1072,11 @@ async def run_ticket_turn(
                         "guardrail_reasons": list(guard.guardrail_reasons),
                     },
                     idempotency_key=audit_key,
+                    high_signal_tag=(
+                        HighSignalCategory.GUARDRAIL_OR_CIRCUIT_FAILURE.value
+                        if is_high_signal
+                        else None
+                    ),
                     known_names=known_names,
                     created_at=now,
                 )
