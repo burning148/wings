@@ -1,8 +1,8 @@
 """Create compliance_reviews table in public schema with immutable revision self-FK.
 
-Revision ID: 20260401_0005
-Revises: 20260401_0004
-Create Date: 2026-04-01 00:05:00
+Revision ID: 20260401_0007
+Revises: 20260401_0006
+Create Date: 2026-04-01 00:07:00
 """
 
 from __future__ import annotations
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "20260401_0005"
-down_revision: str | Sequence[str] | None = "20260401_0004"
+revision: str = "20260401_0007"
+down_revision: str | Sequence[str] | None = "20260401_0006"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

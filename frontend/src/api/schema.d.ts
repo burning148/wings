@@ -21,6 +21,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List ApprovalRequests with real-time SLA overdue calculation and priority sorting */
+        get: operations["listApprovals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approvals/{approval_id}/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Execute synchronous HITL approval action (approve/edit_and_approve/reject_and_takeover/escalate) */
+        post: operations["executeApprovalAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List all Tickets and ComplianceReviews with high-signal feedback filters & budget banner */
+        get: operations["listCases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cases/{entity_type}/{entity_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get full 4-piece approval cockpit detail, citations, outbound history, traces, and audits */
+        get: operations["getCaseDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/compliance-rules": {
         parameters: {
             query?: never;
@@ -32,6 +100,40 @@ export interface paths {
         get: operations["listComplianceRules"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/entities/{entity_type}/{entity_id}/reopen-amend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Append-Only Reopen & Amend a closed entity into human_takeover with amending OutboundMessage */
+        post: operations["reopenAndAmendEntity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/entities/{entity_type}/{entity_id}/takeover-reply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit human-authored OutboundMessage for a human_takeover entity and resolve it */
+        post: operations["submitHumanTakeoverReply"];
         delete?: never;
         options?: never;
         head?: never;
@@ -66,6 +168,40 @@ export interface paths {
         put?: never;
         /** Ingest Ticket Message Event */
         post: operations["ingestTicketMessageEvent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/prompts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List all Git-versioned Prompt templates (read-only) */
+        get: operations["listPrompts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/prompts/{prompt_version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lookup exact Git-versioned Prompt text & fingerprint by prompt_version (read-only) */
+        get: operations["getPromptProvenance"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -167,6 +303,483 @@ export interface components {
             thread_id?: string | null;
             /** Turn No */
             turn_no: number;
+        };
+        /**
+         * AgentRunTraceDetail
+         * @description Append-Only single-turn trace with redacted spans and 5-tuple attribution.
+         */
+        AgentRunTraceDetail: {
+            /** Cached Input Tokens */
+            cached_input_tokens: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Estimated Cost Cny */
+            estimated_cost_cny: string;
+            /** Failure Reason */
+            failure_reason?: string | null;
+            /** Git Sha */
+            git_sha: string;
+            /** Id */
+            id: string;
+            /** Input Tokens */
+            input_tokens: number;
+            /** Model Id */
+            model_id: string;
+            /** Model Provider */
+            model_provider: string;
+            /** Output Tokens */
+            output_tokens: number;
+            /** Prompt Version */
+            prompt_version: string;
+            /** Rule Set Version */
+            rule_set_version: string;
+            /** Session Id */
+            session_id: string;
+            /** Status */
+            status: string;
+            /** Step Spans */
+            step_spans?: {
+                [key: string]: unknown;
+            }[];
+            /** Thread Id */
+            thread_id: string;
+            /** Total Ms */
+            total_ms: number;
+            /** Ttft Ms */
+            ttft_ms: number;
+            /** Turn No */
+            turn_no: number;
+        };
+        /**
+         * ApprovalAction
+         * @description Operator review action on a pending ApprovalRequest.
+         * @enum {string}
+         */
+        ApprovalAction: "approve" | "edit_and_approve" | "reject_and_takeover" | "escalate";
+        /**
+         * ApprovalActionRequest
+         * @description Unified request payload for all 4 synchronous HITL approval actions.
+         */
+        ApprovalActionRequest: {
+            action: components["schemas"]["ApprovalAction"];
+            /**
+             * Decision Note
+             * @description Optional operator rationale, rejection reason, or escalation reason.
+             */
+            decision_note?: string | null;
+            /**
+             * Finalize Takeover
+             * @description When True on reject_and_takeover with proposed_reply, immediately finalize.
+             * @default false
+             */
+            finalize_takeover: boolean;
+            /**
+             * Proposed Reply
+             * @description Required for edit_and_approve; optional final reply for reject_and_takeover.
+             */
+            proposed_reply?: string | null;
+            /**
+             * Reconcile Action
+             * @description Optional edited structured reconciliation suggestion.
+             */
+            reconcile_action?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Rewrite Suggestions
+             * @description Optional edited rewrite suggestions (ComplianceReview edit_and_approve).
+             */
+            rewrite_suggestions?: string[] | null;
+            /** @description Optional edited risk_level (edit_and_approve) or upward escalation target. */
+            risk_level?: components["schemas"]["RiskLevel"] | null;
+            /** @description Optional edited ComplianceVerdict (ComplianceReview edit_and_approve). */
+            verdict?: components["schemas"]["ComplianceVerdict"] | null;
+        };
+        /**
+         * ApprovalActionResponse
+         * @description Synchronous outcome of executing one of the 4 HITL approval actions.
+         */
+        ApprovalActionResponse: {
+            action: components["schemas"]["ApprovalAction"];
+            /** Aht Seconds */
+            aht_seconds: number;
+            /** Approval Id */
+            approval_id: string;
+            approval_status: components["schemas"]["ApprovalStatus"];
+            assigned_role: components["schemas"]["ActorRole"];
+            /** Audit Event Id */
+            audit_event_id: string;
+            /** Decided At */
+            decided_at?: string | null;
+            decided_by_role?: components["schemas"]["ActorRole"] | null;
+            /** Decision Note */
+            decision_note?: string | null;
+            edit_diff?: components["schemas"]["EditDiffResult"] | null;
+            /** Entity Id */
+            entity_id: string;
+            /** Entity Status */
+            entity_status: string;
+            /**
+             * Entity Type
+             * @enum {string}
+             */
+            entity_type: "Ticket" | "ComplianceReview";
+            /** High Signal Tag */
+            high_signal_tag?: string | null;
+            /** Outbound Ai Label */
+            outbound_ai_label?: string | null;
+            /** Outbound Content */
+            outbound_content?: string | null;
+            /** Outbound Message Id */
+            outbound_message_id?: string | null;
+            outbound_origin?: components["schemas"]["OutboundOrigin"] | null;
+            /**
+             * Pii Redacted In Outbound
+             * @default false
+             */
+            pii_redacted_in_outbound: boolean;
+            risk_level: components["schemas"]["RiskLevel"];
+            /** Turn No */
+            turn_no: number;
+        };
+        /**
+         * ApprovalDetail
+         * @description Detailed view of a current or historical ApprovalRequest.
+         */
+        ApprovalDetail: {
+            assigned_role: components["schemas"]["ActorRole"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Decided At */
+            decided_at?: string | null;
+            decided_by_role?: components["schemas"]["ActorRole"] | null;
+            /** Decision Note */
+            decision_note?: string | null;
+            /** Disposition Plan Id */
+            disposition_plan_id: string;
+            /**
+             * Due At
+             * Format: date-time
+             */
+            due_at: string;
+            /** Edited Disposition */
+            edited_disposition?: {
+                [key: string]: unknown;
+            } | null;
+            /** Guardrail Reasons */
+            guardrail_reasons?: string[];
+            /** Has New Pending Message */
+            has_new_pending_message: boolean;
+            /** Id */
+            id: string;
+            /** Overdue */
+            overdue: boolean;
+            /** Overdue Minutes */
+            overdue_minutes: number;
+            risk_level: components["schemas"]["RiskLevel"];
+            /** Sla Remaining Minutes */
+            sla_remaining_minutes: number;
+            status: components["schemas"]["ApprovalStatus"];
+            /** Turn No */
+            turn_no: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * ApprovalQueueItem
+         * @description Single row in the pending/historical approval inbox queue.
+         */
+        ApprovalQueueItem: {
+            /** Approval Id */
+            approval_id: string;
+            assigned_role: components["schemas"]["ActorRole"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Decided At */
+            decided_at?: string | null;
+            decided_by_role?: components["schemas"]["ActorRole"] | null;
+            /** Disposition Plan Id */
+            disposition_plan_id: string;
+            /**
+             * Due At
+             * Format: date-time
+             */
+            due_at: string;
+            /** Entity Id */
+            entity_id: string;
+            /** Entity Status */
+            entity_status: string;
+            /**
+             * Entity Type
+             * @enum {string}
+             */
+            entity_type: "Ticket" | "ComplianceReview";
+            /** Guardrail Reasons */
+            guardrail_reasons?: string[];
+            /** Has New Pending Message */
+            has_new_pending_message: boolean;
+            /** Intent */
+            intent: string;
+            /** Overdue */
+            overdue: boolean;
+            /** Overdue Minutes */
+            overdue_minutes: number;
+            risk_level: components["schemas"]["RiskLevel"];
+            /** Sla Remaining Minutes */
+            sla_remaining_minutes: number;
+            status: components["schemas"]["ApprovalStatus"];
+            /** Subject Label */
+            subject_label: string;
+            /** Summary */
+            summary: string;
+            /** Turn No */
+            turn_no: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * ApprovalQueueResponse
+         * @description Sorted approval inbox response with real-time SLA overdue summary.
+         */
+        ApprovalQueueResponse: {
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /** Items */
+            items: components["schemas"]["ApprovalQueueItem"][];
+            /** Overdue Count */
+            overdue_count: number;
+            /** Total */
+            total: number;
+        };
+        /**
+         * ApprovalStatus
+         * @description Lifecycle status of an ApprovalRequest.
+         * @enum {string}
+         */
+        ApprovalStatus: "pending" | "approved" | "edited_approved" | "rejected_takeover";
+        /**
+         * AuditEventDetail
+         * @description Append-Only compliance and HITL decision AuditEvent item.
+         */
+        AuditEventDetail: {
+            /** Actor Role */
+            actor_role?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Event Type */
+            event_type: string;
+            /** High Signal Tag */
+            high_signal_tag?: string | null;
+            /** Id */
+            id: string;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Turn No */
+            turn_no: number;
+        };
+        /**
+         * BudgetStatusSummary
+         * @description Global daily & monthly LLM budget status for workbench top banner.
+         */
+        BudgetStatusSummary: {
+            /** Circuit Open */
+            circuit_open: boolean;
+            /** Daily Budget Cny */
+            daily_budget_cny: string;
+            /** Daily Spend Cny */
+            daily_spend_cny: string;
+            /** Daily Utilization Pct */
+            daily_utilization_pct: number;
+            /** Monthly Budget Cny */
+            monthly_budget_cny: string;
+            /** Monthly Spend Cny */
+            monthly_spend_cny: string;
+            /** Monthly Utilization Pct */
+            monthly_utilization_pct: number;
+            /** Warning Active */
+            warning_active: boolean;
+        };
+        /**
+         * CaseDetailResponse
+         * @description Full 4-piece HITL approval cockpit payload for Ticket or ComplianceReview.
+         */
+        CaseDetailResponse: {
+            /** Approval History */
+            approval_history: components["schemas"]["ApprovalDetail"][];
+            /** Audit Events */
+            audit_events: components["schemas"]["AuditEventDetail"][];
+            /** City Code */
+            city_code?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Cumulative Cost Cny */
+            cumulative_cost_cny: string;
+            current_approval?: components["schemas"]["ApprovalDetail"] | null;
+            /** Entity Id */
+            entity_id: string;
+            /**
+             * Entity Type
+             * @enum {string}
+             */
+            entity_type: "Ticket" | "ComplianceReview";
+            /** Evidence Citations */
+            evidence_citations?: components["schemas"]["EvidenceCitation"][];
+            /** Failure Mode Key */
+            failure_mode_key?: string | null;
+            /**
+             * Has New Pending Message
+             * @default false
+             */
+            has_new_pending_message: boolean;
+            /** High Signal Categories */
+            high_signal_categories?: string[];
+            /** High Signal Reason */
+            high_signal_reason?: string | null;
+            /** Is High Signal */
+            is_high_signal: boolean;
+            latest_disposition_plan?: components["schemas"]["DispositionPlanDetail"] | null;
+            /** Outbound Messages */
+            outbound_messages: components["schemas"]["OutboundMessageDetail"][];
+            prescreen_risk_level: components["schemas"]["RiskLevel"];
+            /** Prompt Version */
+            prompt_version?: string | null;
+            risk_breakdown: components["schemas"]["RiskBreakdownDetail"];
+            risk_level: components["schemas"]["RiskLevel"];
+            /** Rule Set Version */
+            rule_set_version?: string | null;
+            /** Status */
+            status: string;
+            subject: components["schemas"]["MaskedSubjectDetail"];
+            /** Thread Id */
+            thread_id?: string | null;
+            /** Timeline */
+            timeline: components["schemas"]["TimelineMessageItem"][];
+            /** Traces */
+            traces: components["schemas"]["AgentRunTraceDetail"][];
+            /** Turn No */
+            turn_no: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * CaseListItem
+         * @description Unified summary row for Tickets and ComplianceReviews.
+         */
+        CaseListItem: {
+            assigned_role?: components["schemas"]["ActorRole"] | null;
+            /** City Code */
+            city_code?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Cumulative Cost Cny */
+            cumulative_cost_cny: string;
+            /** Due At */
+            due_at?: string | null;
+            /** Entity Id */
+            entity_id: string;
+            /**
+             * Entity Type
+             * @enum {string}
+             */
+            entity_type: "Ticket" | "ComplianceReview";
+            /** Failure Mode Key */
+            failure_mode_key?: string | null;
+            /** Guardrail Reasons */
+            guardrail_reasons?: string[];
+            /**
+             * Has New Pending Message
+             * @default false
+             */
+            has_new_pending_message: boolean;
+            /** High Signal Categories */
+            high_signal_categories?: string[];
+            /** High Signal Reason */
+            high_signal_reason?: string | null;
+            /**
+             * Is High Signal
+             * @default false
+             */
+            is_high_signal: boolean;
+            /** Latest Approval Id */
+            latest_approval_id?: string | null;
+            latest_approval_status?: components["schemas"]["ApprovalStatus"] | null;
+            /** Latest Prompt Version */
+            latest_prompt_version?: string | null;
+            /** Latest Summary */
+            latest_summary?: string | null;
+            /**
+             * Overdue
+             * @default false
+             */
+            overdue: boolean;
+            risk_level: components["schemas"]["RiskLevel"];
+            /** Site Code */
+            site_code?: string | null;
+            /** Status */
+            status: string;
+            /** Subject Code */
+            subject_code: string;
+            /** Subject Masked Name */
+            subject_masked_name: string;
+            /** Turn No */
+            turn_no: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * CaseListResponse
+         * @description Unified cases listing with high-signal deduplication metadata & budget banner.
+         */
+        CaseListResponse: {
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            budget_status: components["schemas"]["BudgetStatusSummary"];
+            /** Failure Mode Summary */
+            failure_mode_summary: components["schemas"]["FailureModeSummaryItem"][];
+            /** High Signal Total */
+            high_signal_total: number;
+            /** Items */
+            items: components["schemas"]["CaseListItem"][];
+            /** Total */
+            total: number;
         };
         /**
          * CityParametersSummary
@@ -390,6 +1003,64 @@ export interface components {
             severity: components["schemas"]["RiskLevel"];
         };
         /**
+         * DispositionPlanDetail
+         * @description Structured AI DispositionPlan presented in the editable approval cockpit.
+         */
+        DispositionPlanDetail: {
+            /** Auto Closable */
+            auto_closable: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Guardrail Reasons */
+            guardrail_reasons?: string[];
+            /** Id */
+            id: string;
+            /** Intent */
+            intent: string;
+            /** Proposed Reply */
+            proposed_reply: string;
+            /** Reconcile Action */
+            reconcile_action?: {
+                [key: string]: unknown;
+            } | null;
+            risk_level: components["schemas"]["RiskLevel"];
+            /** Summary */
+            summary: string;
+            /** Turn No */
+            turn_no: number;
+        };
+        /**
+         * EditDiffResult
+         * @description Structured diff between AI original DispositionPlan draft and human final output.
+         */
+        EditDiffResult: {
+            /** Changed Fields */
+            changed_fields?: string[];
+            /** Char Delta */
+            char_delta: number;
+            /** Edit Ratio */
+            edit_ratio: number;
+            /** Field Diffs */
+            field_diffs?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            /** Final Reply */
+            final_reply: string;
+            /** Is Substantial Edit */
+            is_substantial_edit: boolean;
+            /** Original Reply */
+            original_reply: string;
+            /** Similarity Ratio */
+            similarity_ratio: number;
+            /** Unified Diff */
+            unified_diff?: string[];
+        };
+        /**
          * EvidenceCitation
          * @description Traceable citation supporting a DispositionPlan conclusion (GLOSSARY.md).
          */
@@ -416,6 +1087,27 @@ export interface components {
          * @enum {string}
          */
         EvidenceVerificationStatus: "verified" | "citation_mismatch";
+        /**
+         * FailureModeSummaryItem
+         * @description Deduplicated failure-mode bucket for high-signal feedback pool.
+         */
+        FailureModeSummaryItem: {
+            /** Category */
+            category: string;
+            /** Count */
+            count: number;
+            /** Failure Mode Key */
+            failure_mode_key: string;
+            /** Reason */
+            reason: string;
+            /** Representative Entity Id */
+            representative_entity_id: string;
+            /**
+             * Representative Entity Type
+             * @enum {string}
+             */
+            representative_entity_type: "Ticket" | "ComplianceReview";
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -437,6 +1129,46 @@ export interface components {
             status: "ok";
             /** Version */
             version: string;
+        };
+        /**
+         * MaskedSubjectDetail
+         * @description Irreversibly masked subject metadata (ZERO raw PII).
+         */
+        MaskedSubjectDetail: {
+            /** Client Code */
+            client_code?: string | null;
+            /** Masked Name */
+            masked_name: string;
+            /** Masked Phone */
+            masked_phone?: string | null;
+            /** Site Code */
+            site_code?: string | null;
+            /** Site Name */
+            site_name?: string | null;
+            /** Subject Code */
+            subject_code: string;
+        };
+        /**
+         * OutboundMessageDetail
+         * @description Append-Only formal OutboundMessage history item.
+         */
+        OutboundMessageDetail: {
+            /** Ai Label */
+            ai_label: string;
+            /** Amended From Message Id */
+            amended_from_message_id?: string | null;
+            /** Content */
+            content: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            origin: components["schemas"]["OutboundOrigin"];
+            /** Turn No */
+            turn_no: number;
         };
         /**
          * OutboundOrigin
@@ -462,6 +1194,50 @@ export interface components {
             status: "resolved" | "unresolved" | "partially_resolved";
         };
         /**
+         * PromptListResponse
+         * @description Read-only listing of all registered Git-versioned PromptTemplates.
+         */
+        PromptListResponse: {
+            /** Prompts */
+            prompts: components["schemas"]["PromptProvenanceDetail"][];
+            /**
+             * Read Only
+             * @default true
+             * @constant
+             */
+            read_only: true;
+            /** Total */
+            total: number;
+        };
+        /**
+         * PromptProvenanceDetail
+         * @description Immutable read-only view of a Git-versioned PromptTemplate with SHA-256 fingerprint.
+         */
+        PromptProvenanceDetail: {
+            /** Content Sha256 */
+            content_sha256: string;
+            /** Description */
+            description: string;
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Prompt Version */
+            prompt_version: string;
+            /**
+             * Read Only
+             * @default true
+             * @constant
+             */
+            read_only: true;
+            /** Source File */
+            source_file: string;
+            /** System Prompt */
+            system_prompt: string;
+            /** Version */
+            version: string;
+        };
+        /**
          * ReadinessCheckResult
          * @description Single readiness subsystem check result.
          */
@@ -485,6 +1261,99 @@ export interface components {
              * @enum {string}
              */
             status: "ready" | "not_ready";
+        };
+        /**
+         * ReopenAmendRequest
+         * @description Append-Only post-closure correction request (`Reopen & Amend`).
+         */
+        ReopenAmendRequest: {
+            /**
+             * Amended Reply
+             * @description Optional amending OutboundMessage text appended with origin=human_amend.
+             */
+            amended_reply?: string | null;
+            /**
+             * Amends Message Id
+             * @description Optional prior OutboundMessage ID being amended; defaults to latest.
+             */
+            amends_message_id?: string | null;
+            /**
+             * Finalize After Amend
+             * @description When True (and amended_reply provided), immediately return entity to resolved/completed.
+             * @default false
+             */
+            finalize_after_amend: boolean;
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * ReopenAmendResponse
+         * @description Outcome of Append-Only Reopen & Amend operation.
+         */
+        ReopenAmendResponse: {
+            actor_role: components["schemas"]["ActorRole"];
+            /** Amended From Message Id */
+            amended_from_message_id?: string | null;
+            /** Audit Event Id */
+            audit_event_id: string;
+            /** Entity Id */
+            entity_id: string;
+            /** Entity Status */
+            entity_status: string;
+            /**
+             * Entity Type
+             * @enum {string}
+             */
+            entity_type: "Ticket" | "ComplianceReview";
+            /** High Signal Tag */
+            high_signal_tag: string;
+            /** Outbound Ai Label */
+            outbound_ai_label?: string | null;
+            /** Outbound Content */
+            outbound_content?: string | null;
+            /** Outbound Message Id */
+            outbound_message_id?: string | null;
+            outbound_origin?: components["schemas"]["OutboundOrigin"] | null;
+            /**
+             * Pii Redacted In Outbound
+             * @default false
+             */
+            pii_redacted_in_outbound: boolean;
+            /** Previous Status */
+            previous_status: string;
+            /** Reason */
+            reason: string;
+            /** Turn No */
+            turn_no: number;
+        };
+        /**
+         * RiskBreakdownDetail
+         * @description Risk tier & deterministic vs model guardrail provenance breakdown.
+         */
+        RiskBreakdownDetail: {
+            /**
+             * Claims Missing Record
+             * @default false
+             */
+            claims_missing_record: boolean;
+            effective_risk_level: components["schemas"]["RiskLevel"];
+            /** Guardrail Reasons */
+            guardrail_reasons?: string[];
+            /**
+             * Injection Suspected
+             * @default false
+             */
+            injection_suspected: boolean;
+            /**
+             * Is Overlength
+             * @default false
+             */
+            is_overlength: boolean;
+            /** Prescreen Matched Rules */
+            prescreen_matched_rules?: {
+                [key: string]: unknown;
+            }[];
+            prescreen_risk_level: components["schemas"]["RiskLevel"];
         };
         /**
          * RiskLevel
@@ -535,6 +1404,49 @@ export interface components {
             service: string;
             /** Version */
             version: string;
+        };
+        /**
+         * TakeoverReplyRequest
+         * @description Human-authored reply finalizing an entity in `human_takeover` status.
+         */
+        TakeoverReplyRequest: {
+            /**
+             * Content
+             * @description Human-authored formal reply body.
+             */
+            content: string;
+            /** Decision Note */
+            decision_note?: string | null;
+            verdict?: components["schemas"]["ComplianceVerdict"] | null;
+        };
+        /**
+         * TakeoverReplyResponse
+         * @description Outcome of submitting a human-authored takeover reply.
+         */
+        TakeoverReplyResponse: {
+            actor_role: components["schemas"]["ActorRole"];
+            /** Audit Event Id */
+            audit_event_id: string;
+            /** Entity Id */
+            entity_id: string;
+            /** Entity Status */
+            entity_status: string;
+            /**
+             * Entity Type
+             * @enum {string}
+             */
+            entity_type: "Ticket" | "ComplianceReview";
+            /** Outbound Ai Label */
+            outbound_ai_label: string;
+            /** Outbound Content */
+            outbound_content: string;
+            /** Outbound Message Id */
+            outbound_message_id: string;
+            outbound_origin: components["schemas"]["OutboundOrigin"];
+            /** Pii Redacted In Outbound */
+            pii_redacted_in_outbound: boolean;
+            /** Turn No */
+            turn_no: number;
         };
         /**
          * TicketMessageEventRequest
@@ -626,6 +1538,32 @@ export interface components {
          * @enum {string}
          */
         TicketStatus: "processing" | "pending_approval" | "resolved" | "human_takeover";
+        /**
+         * TimelineMessageItem
+         * @description Single redacted message in the entity conversation timeline.
+         */
+        TimelineMessageItem: {
+            /** Content Redacted */
+            content_redacted: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Event Id */
+            event_id?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Role */
+            role: string;
+            /** Turn No */
+            turn_no: number;
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -696,6 +1634,156 @@ export interface operations {
             };
         };
     };
+    listApprovals: {
+        parameters: {
+            query?: {
+                /** @description Filter approvals by assigned workbench role */
+                assigned_role?: components["schemas"]["ActorRole"] | null;
+                /** @description Approval status filter (default 'pending', or 'all') */
+                status?: components["schemas"]["ApprovalStatus"] | "all";
+                /** @description Filter by RiskLevel (low | medium | high) */
+                risk_level?: components["schemas"]["RiskLevel"] | null;
+                /** @description When true, return only overdue pending approvals */
+                overdue_only?: boolean;
+                /** @description Optional entity_type filter (Ticket | ComplianceReview) */
+                entity_type?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalQueueResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    executeApprovalAction: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Operator role enforcing strict HITL boundary (CaseSpecialist | ComplianceReviewer) */
+                "X-Wings-Actor-Role": components["schemas"]["ActorRole"];
+            };
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApprovalActionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalActionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listCases: {
+        parameters: {
+            query?: {
+                /** @description Optional entity_type filter (Ticket | ComplianceReview) */
+                entity_type?: string | null;
+                /** @description Optional entity lifecycle status filter */
+                status?: string | null;
+                /** @description Optional RiskLevel filter */
+                risk_level?: components["schemas"]["RiskLevel"] | null;
+                /** @description Optional assigned ApprovalRequest role filter */
+                assigned_role?: components["schemas"]["ActorRole"] | null;
+                /** @description When true, return only the 4 high-signal feedback categories */
+                high_signal_only?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getCaseDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entity_type: string;
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     listComplianceRules: {
         parameters: {
             query?: {
@@ -719,6 +1807,84 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ComplianceRulesListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reopenAndAmendEntity: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Operator role authorizing Reopen & Amend */
+                "X-Wings-Actor-Role": components["schemas"]["ActorRole"];
+            };
+            path: {
+                entity_type: string;
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReopenAmendRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReopenAmendResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submitHumanTakeoverReply: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Operator role authorizing human takeover completion */
+                "X-Wings-Actor-Role": components["schemas"]["ActorRole"];
+            };
+            path: {
+                entity_type: string;
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TakeoverReplyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TakeoverReplyResponse"];
                 };
             };
             /** @description Validation Error */
@@ -803,6 +1969,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TicketMessageEventResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listPrompts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptListResponse"];
+                };
+            };
+        };
+    };
+    getPromptProvenance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                prompt_version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptProvenanceDetail"];
                 };
             };
             /** @description Validation Error */

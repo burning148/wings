@@ -1,4 +1,4 @@
-"""Real-PostgreSQL migration & sandbox reset tests for Alembic 20260401_0005 (ComplianceReview)."""
+"""Real-PostgreSQL migration & sandbox reset tests for Alembic 20260401_0007 (ComplianceReview)."""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ def _postgres_reachable(db_url: str) -> bool:
         return False
 
 
-def test_alembic_0005_creates_compliance_reviews_table_in_public_schema() -> None:
+def test_alembic_0007_creates_compliance_reviews_table_in_public_schema() -> None:
     db_url = _get_eval_db_url()
     if not _postgres_reachable(db_url):
         pytest.skip("PostgreSQL eval database not reachable in current environment")
@@ -47,7 +47,7 @@ def test_alembic_0005_creates_compliance_reviews_table_in_public_schema() -> Non
     with psycopg.connect(to_sync_psycopg_dsn(db_url)) as conn:
         rev_row = conn.execute("SELECT version_num FROM public.alembic_version").fetchone()
         assert rev_row is not None
-        assert rev_row[0] >= "20260401_0005"
+        assert rev_row[0] >= "20260401_0007"
 
         col_rows = conn.execute(
             """
