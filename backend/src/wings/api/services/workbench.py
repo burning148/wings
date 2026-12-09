@@ -17,6 +17,7 @@ from wings.api.services.entity_adapter import (
     normalize_entity_type,
 )
 from wings.delivery_and_audit import (
+    GUARDRAIL_FAILURE_REASONS,
     AgentRunTraceRecord,
     AuditEventRecord,
     DeliveryAuditRepository,
@@ -191,6 +192,7 @@ class CaseListResponse(BaseModel):
 
     total: int
     high_signal_total: int
+    high_signal_category_counts: dict[str, int] = Field(default_factory=dict)
     items: list[CaseListItem]
     failure_mode_summary: list[FailureModeSummaryItem]
     budget_status: BudgetStatusSummary
@@ -564,6 +566,7 @@ class WorkbenchQueryService:
         risk_level: RiskLevel | None = None,
         assigned_role: ActorRole | None = None,
         high_signal_only: bool = False,
+        high_signal_category: HighSignalCategory | None = None,
     ) -> CaseListResponse:
         """List entities with high-signal 4-category filters, dedup metadata, & budget status."""
         now = datetime.now(tz=UTC)
@@ -592,6 +595,7 @@ class WorkbenchQueryService:
                 latest_approvals: dict[str, ApprovalRequest] = {}
                 latest_plans: dict[str, DispositionPlan] = {}
                 latest_prompts: dict[str, str] = {}
+                trace_failure_by_entity: dict[str, str] = {}
                 hs_tags_by_entity: dict[str, list[str]] = {}
 
                 if ticket_ids:
@@ -654,6 +658,8 @@ class WorkbenchQueryService:
                     )
                     for tr in traces:
                         latest_prompts.setdefault(tr.entity_id, tr.prompt_version)
+                        if tr.failure_reason:
+                            trace_failure_by_entity.setdefault(tr.entity_id, tr.failure_reason)
 
                     hs_events = (
                         await session.execute(
@@ -681,14 +687,27 @@ class WorkbenchQueryService:
                         continue
 
                     categories = list(hs_tags_by_entity.get(ticket.id, []))
-                    if ticket.is_high_signal and not categories:
+                    guard_hit = next(
+                        (
+                            r
+                            for r in (ticket.guardrail_reasons or [])
+                            if r in GUARDRAIL_FAILURE_REASONS
+                        ),
+                        None,
+                    )
+                    trace_fail = trace_failure_by_entity.get(ticket.id)
+                    if (
+                        (ticket.is_high_signal or guard_hit or trace_fail)
+                        and HighSignalCategory.GUARDRAIL_OR_CIRCUIT_FAILURE.value not in categories
+                        and (guard_hit or trace_fail or not categories)
+                    ):
                         categories.append(HighSignalCategory.GUARDRAIL_OR_CIRCUIT_FAILURE.value)
                     is_hs = bool(ticket.is_high_signal or categories)
-                    if high_signal_only and not is_hs:
-                        continue
 
                     primary_category = categories[0] if categories else None
-                    hs_reason = ticket.high_signal_reason or primary_category
+                    hs_reason = (
+                        ticket.high_signal_reason or trace_fail or guard_hit or primary_category
+                    )
                     failure_mode_key = (
                         compute_failure_mode_key(
                             category=primary_category,
@@ -763,6 +782,7 @@ class WorkbenchQueryService:
                 cr_latest_approvals: dict[str, ApprovalRequest] = {}
                 cr_latest_plans: dict[str, DispositionPlan] = {}
                 cr_latest_prompts: dict[str, str] = {}
+                cr_trace_failures: dict[str, str] = {}
                 cr_hs_tags: dict[str, list[str]] = {}
 
                 if cr_ids_list:
@@ -825,6 +845,8 @@ class WorkbenchQueryService:
                     )
                     for tr in cr_traces:
                         cr_latest_prompts.setdefault(tr.entity_id, tr.prompt_version)
+                        if tr.failure_reason:
+                            cr_trace_failures.setdefault(tr.entity_id, tr.failure_reason)
 
                     cr_hs_events = (
                         await session.execute(
@@ -854,14 +876,27 @@ class WorkbenchQueryService:
 
                     cr_cats = list(cr_hs_tags.get(cr_id, []))
                     cr_flag = bool(getattr(cr, "is_high_signal", False))
-                    if cr_flag and not cr_cats:
+                    cr_guard_reasons = list(getattr(cr, "guardrail_reasons", []) or [])
+                    cr_guard_hit = next(
+                        (r for r in cr_guard_reasons if r in GUARDRAIL_FAILURE_REASONS),
+                        None,
+                    )
+                    cr_trace_fail = cr_trace_failures.get(cr_id)
+                    if (
+                        (cr_flag or cr_guard_hit or cr_trace_fail)
+                        and HighSignalCategory.GUARDRAIL_OR_CIRCUIT_FAILURE.value not in cr_cats
+                        and (cr_guard_hit or cr_trace_fail or not cr_cats)
+                    ):
                         cr_cats.append(HighSignalCategory.GUARDRAIL_OR_CIRCUIT_FAILURE.value)
                     cr_is_hs = bool(cr_flag or cr_cats)
-                    if high_signal_only and not cr_is_hs:
-                        continue
 
                     primary_cat = cr_cats[0] if cr_cats else None
-                    cr_reason = getattr(cr, "high_signal_reason", None) or primary_cat
+                    cr_reason = (
+                        getattr(cr, "high_signal_reason", None)
+                        or cr_trace_fail
+                        or cr_guard_hit
+                        or primary_cat
+                    )
                     cr_overdue = False
                     if appr is not None:
                         cr_overdue, _, _ = _compute_sla_metrics(
@@ -916,10 +951,17 @@ class WorkbenchQueryService:
                         )
                     )
 
-        # Build failure-mode deduplication summary across high-signal items
+        # Compute 4-category high-signal counts and deduplicated failure-mode summary
+        # across all matched entities BEFORE applying high_signal_only / category filter
+        category_counts: dict[str, int] = {cat.value: 0 for cat in HighSignalCategory}
         dedup_map: dict[str, FailureModeSummaryItem] = {}
         for item in items:
-            if not item.is_high_signal or not item.failure_mode_key:
+            if not item.is_high_signal:
+                continue
+            for cat in item.high_signal_categories:
+                if cat in category_counts:
+                    category_counts[cat] += 1
+            if not item.failure_mode_key:
                 continue
             existing = dedup_map.get(item.failure_mode_key)
             if existing is None:
@@ -946,10 +988,21 @@ class WorkbenchQueryService:
         )
         high_signal_total = sum(1 for item in items if item.is_high_signal)
 
+        filtered_items = items
+        if high_signal_only:
+            filtered_items = [item for item in filtered_items if item.is_high_signal]
+        if high_signal_category is not None:
+            filtered_items = [
+                item
+                for item in filtered_items
+                if high_signal_category.value in item.high_signal_categories
+            ]
+
         return CaseListResponse(
-            total=len(items),
+            total=len(filtered_items),
             high_signal_total=high_signal_total,
-            items=items,
+            high_signal_category_counts=category_counts,
+            items=filtered_items,
             failure_mode_summary=failure_mode_summary,
             budget_status=budget_status,
             as_of=now,
@@ -1119,10 +1172,24 @@ class WorkbenchQueryService:
         for ev in audits:
             if ev.high_signal_tag and ev.high_signal_tag not in hs_categories:
                 hs_categories.append(ev.high_signal_tag)
-        if ticket.is_high_signal and not hs_categories:
+        guard_hit = next(
+            (r for r in (ticket.guardrail_reasons or []) if r in GUARDRAIL_FAILURE_REASONS),
+            None,
+        )
+        trace_fail = next((tr.failure_reason for tr in reversed(traces) if tr.failure_reason), None)
+        if (
+            (ticket.is_high_signal or guard_hit or trace_fail)
+            and HighSignalCategory.GUARDRAIL_OR_CIRCUIT_FAILURE.value not in hs_categories
+            and (guard_hit or trace_fail or not hs_categories)
+        ):
             hs_categories.append(HighSignalCategory.GUARDRAIL_OR_CIRCUIT_FAILURE.value)
         is_hs = bool(ticket.is_high_signal or hs_categories)
-        hs_reason = ticket.high_signal_reason or (hs_categories[0] if hs_categories else None)
+        hs_reason = (
+            ticket.high_signal_reason
+            or trace_fail
+            or guard_hit
+            or (hs_categories[0] if hs_categories else None)
+        )
         failure_mode_key = (
             compute_failure_mode_key(
                 category=hs_categories[0],
@@ -1368,11 +1435,27 @@ class WorkbenchQueryService:
         for ev in audits:
             if ev.high_signal_tag and ev.high_signal_tag not in hs_categories:
                 hs_categories.append(ev.high_signal_tag)
-        if bool(getattr(cr, "is_high_signal", False)) and not hs_categories:
+        cr_flag = bool(getattr(cr, "is_high_signal", False))
+        cr_guard_reasons = list(getattr(cr, "guardrail_reasons", []) or [])
+        cr_guard_hit = next(
+            (r for r in cr_guard_reasons if r in GUARDRAIL_FAILURE_REASONS),
+            None,
+        )
+        cr_trace_fail = next(
+            (tr.failure_reason for tr in reversed(traces) if tr.failure_reason), None
+        )
+        if (
+            (cr_flag or cr_guard_hit or cr_trace_fail)
+            and HighSignalCategory.GUARDRAIL_OR_CIRCUIT_FAILURE.value not in hs_categories
+            and (cr_guard_hit or cr_trace_fail or not hs_categories)
+        ):
             hs_categories.append(HighSignalCategory.GUARDRAIL_OR_CIRCUIT_FAILURE.value)
-        is_hs = bool(getattr(cr, "is_high_signal", False) or hs_categories)
-        hs_reason = getattr(cr, "high_signal_reason", None) or (
-            hs_categories[0] if hs_categories else None
+        is_hs = bool(cr_flag or hs_categories)
+        hs_reason = (
+            getattr(cr, "high_signal_reason", None)
+            or cr_trace_fail
+            or cr_guard_hit
+            or (hs_categories[0] if hs_categories else None)
         )
 
         prescreen_payload = dict(getattr(cr, "latest_prescreen_payload", None) or {})

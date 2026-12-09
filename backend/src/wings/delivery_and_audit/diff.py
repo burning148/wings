@@ -21,13 +21,16 @@ GUARDRAIL_FAILURE_REASONS: frozenset[str] = frozenset(
         "citation_mismatch",
         "outbound_pii_redacted",
         "budget_circuit_open",
+        "ticket_cost_cap_exceeded",
         "extreme_prompt_injection",
+        "injection_suspected",
         "structured_output_degradation",
+        "structured_output_degradation_failed",
         "max_tool_calls_exceeded",
         "max_steps_exceeded",
+        "max_turns_exceeded",
         "provider_call_error",
         "unsupported_jurisdiction",
-        "empty_tool_result_fail_closed",
     }
 )
 

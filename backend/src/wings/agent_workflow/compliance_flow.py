@@ -51,7 +51,9 @@ from wings.agent_workflow.ticket_flow import (
 )
 from wings.compliance_knowledge import ComplianceKnowledgeService
 from wings.delivery_and_audit import (
+    GUARDRAIL_FAILURE_REASONS,
     DeliveryAuditRepository,
+    HighSignalCategory,
     TelemetrySpan,
     TraceStatus,
     VersionAttribution,
@@ -628,6 +630,16 @@ async def run_compliance_review_turn(
                             for ev in outcome.evidence_items:
                                 allowed_evidence.append(ev.model_dump(mode="json"))
 
+                            redacted_tool_json = redactor.redact_text(
+                                outcome.content_json, known_names=known_names
+                            )
+                            redacted_tool_evidence = cast(
+                                list[dict[str, Any]],
+                                redactor.redact_payload(
+                                    [ev.model_dump(mode="json") for ev in outcome.evidence_items],
+                                    known_names=known_names,
+                                ),
+                            )
                             spans.append(
                                 {
                                     "name": f"tool:{call.name}",
@@ -638,6 +650,17 @@ async def run_compliance_review_turn(
                                     "empty_reason": outcome.empty_reason,
                                     "evidence_count": len(outcome.evidence_items),
                                     "summary": outcome.summary,
+                                    "tool_snapshot": {
+                                        "content_json": redacted_tool_json,
+                                        "evidence_items": redacted_tool_evidence,
+                                        "four_flow_gaps": list(outcome.four_flow_gaps),
+                                        "active_employee_overlap_count": (
+                                            outcome.active_employee_overlap_count
+                                        ),
+                                        "settlement_batch_audited": (
+                                            outcome.settlement_batch_audited
+                                        ),
+                                    },
                                 }
                             )
                             await _emit(
@@ -933,17 +956,25 @@ async def run_compliance_review_turn(
         audit_key = IdempotencyKey("ComplianceReview", rid, tno, f"audit_{target_status.value}")
         trace_key = IdempotencyKey("ComplianceReview", rid, tno, "agent_run_trace")
 
+        guardrail_failure_hit = next(
+            (r for r in guard.guardrail_reasons if r in GUARDRAIL_FAILURE_REASONS),
+            None,
+        )
         is_high_signal = bool(
             failure_reason
+            or guardrail_failure_hit
             or guard.citation_mismatch_detected
             or guard.outbound_pii_detected
             or prescreen.extreme_injection
+            or prescreen.injection_suspected
         )
         high_signal_reason = (
             failure_reason
             or ("citation_mismatch" if guard.citation_mismatch_detected else None)
             or ("outbound_pii_redacted" if guard.outbound_pii_detected else None)
             or ("extreme_prompt_injection" if prescreen.extreme_injection else None)
+            or ("injection_suspected" if prescreen.injection_suspected else None)
+            or guardrail_failure_hit
         )
 
         approval_request_id: str | None = None
@@ -1133,6 +1164,11 @@ async def run_compliance_review_turn(
                         "guardrail_reasons": list(guard.guardrail_reasons),
                     },
                     idempotency_key=audit_key,
+                    high_signal_tag=(
+                        HighSignalCategory.GUARDRAIL_OR_CIRCUIT_FAILURE.value
+                        if is_high_signal
+                        else None
+                    ),
                     known_names=known_names,
                     created_at=now,
                 )
@@ -1152,6 +1188,11 @@ async def run_compliance_review_turn(
                         "guardrail_reasons": list(guard.guardrail_reasons),
                     },
                     idempotency_key=audit_key,
+                    high_signal_tag=(
+                        HighSignalCategory.GUARDRAIL_OR_CIRCUIT_FAILURE.value
+                        if is_high_signal
+                        else None
+                    ),
                     known_names=known_names,
                     created_at=now,
                 )

@@ -9,12 +9,17 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from wings.api.services.regression_export import (
+    RegressionExportResponse,
+    RegressionExportService,
+)
 from wings.api.services.workbench import (
     ApprovalQueueResponse,
     CaseDetailResponse,
     CaseListResponse,
     WorkbenchQueryService,
 )
+from wings.delivery_and_audit import HighSignalCategory
 from wings.model_gateway import SpendReader
 from wings.shared import ActorRole, ApprovalStatus, RiskLevel
 
@@ -40,6 +45,12 @@ def build_workbench_router(
             daily_budget_cny=daily_budget_cny,
             monthly_budget_cny=monthly_budget_cny,
             spend_reader=spend_reader,
+        )
+
+    def _export_service() -> RegressionExportService:
+        return RegressionExportService(
+            session_factory=get_session_factory(),
+            workbench_service=_service(),
         )
 
     @router.get(
@@ -110,6 +121,10 @@ def build_workbench_router(
             default=False,
             description="When true, return only the 4 high-signal feedback categories",
         ),
+        high_signal_category: HighSignalCategory | None = Query(
+            default=None,
+            description="Optional high-signal feedback category filter",
+        ),
     ) -> CaseListResponse:
         return await _service().list_cases(
             entity_type=entity_type,
@@ -117,6 +132,59 @@ def build_workbench_router(
             risk_level=risk_level,
             assigned_role=assigned_role,
             high_signal_only=high_signal_only,
+            high_signal_category=high_signal_category,
+        )
+
+    @router.get(
+        "/cases/regression-export",
+        response_model=RegressionExportResponse,
+        operation_id="exportBulkRegressionDrafts",
+        summary=(
+            "Bulk-export redacted frozen-tool-snapshot regression JSONL drafts "
+            "(compatible with evals/datasets/regressions)"
+        ),
+    )
+    async def export_bulk_regression_drafts(
+        high_signal_only: bool = Query(
+            default=True,
+            description="When true (default), export only high-signal cases",
+        ),
+        entity_type: str | None = Query(
+            default=None,
+            description="Optional entity_type filter (Ticket | ComplianceReview)",
+        ),
+        high_signal_category: HighSignalCategory | None = Query(
+            default=None,
+            description="Optional high-signal category filter",
+        ),
+        deduplicate_by_failure_mode: bool = Query(
+            default=False,
+            description="When true, emit one representative draft per failure_mode_key",
+        ),
+    ) -> RegressionExportResponse:
+        return await _export_service().export_bulk_cases(
+            high_signal_only=high_signal_only,
+            entity_type=entity_type,
+            high_signal_category=high_signal_category,
+            deduplicate_by_failure_mode=deduplicate_by_failure_mode,
+        )
+
+    @router.get(
+        "/cases/{entity_type}/{entity_id}/regression-export",
+        response_model=RegressionExportResponse,
+        operation_id="exportCaseRegressionDraft",
+        summary=(
+            "Export a single case as a redacted frozen-tool-snapshot regression JSONL draft "
+            "with 5-tuple attribution"
+        ),
+    )
+    async def export_case_regression_draft(
+        entity_type: str,
+        entity_id: str,
+    ) -> RegressionExportResponse:
+        return await _export_service().export_single_case(
+            raw_entity_type=entity_type,
+            entity_id=entity_id,
         )
 
     @router.get(
