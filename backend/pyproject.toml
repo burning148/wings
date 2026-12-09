@@ -23,9 +23,12 @@ dependencies = [
 
 [project.scripts]
 wings = "wings.api.cli:main"
+eval = "wings.api.eval_cli:main"
 
 [dependency-groups]
 dev = [
+    "agentevals",
+    "openevals",
     "pyright>=1.1.391,<2.0.0",
     "pytest>=8.3.4,<9.0.0",
     "pytest-asyncio>=0.25.0,<1.0.0",
@@ -43,7 +46,7 @@ packages = ["src/wings"]
 [tool.ruff]
 target-version = "py312"
 line-length = 100
-src = ["src", "tests", "scripts"]
+src = ["src", "tests", "scripts", "../evals"]
 
 [tool.ruff.lint]
 select = [
@@ -73,11 +76,13 @@ pythonVersion = "3.12"
 typeCheckingMode = "strict"
 venvPath = "."
 venv = ".venv"
-include = ["src", "tests", "scripts"]
+extraPaths = ["src", ".."]
+include = ["src", "tests", "scripts", "../evals"]
 exclude = ["alembic/versions"]
 reportMissingTypeStubs = "warning"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = [".."]
 asyncio_mode = "auto"
 addopts = "-ra"
