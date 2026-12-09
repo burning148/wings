@@ -22,7 +22,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from wings.agent_workflow import resolve_git_sha
 from wings.api.services.entity_adapter import (
     CanonicalEntityType,
-    get_compliance_review_model,
     normalize_entity_type,
 )
 from wings.api.services.workbench import (
@@ -31,7 +30,7 @@ from wings.api.services.workbench import (
     WorkbenchQueryService,
 )
 from wings.delivery_and_audit import HighSignalCategory
-from wings.domain_ledger import Worker
+from wings.domain_ledger import ComplianceReview, Worker
 from wings.shared import (
     ActorRole,
     ComplianceReviewType,
@@ -536,11 +535,10 @@ class RegressionExportService:
     async def _load_compliance_review_type(
         self, session: AsyncSession, review_id: str
     ) -> str | None:
-        cr_model = get_compliance_review_model()
-        if cr_model is None:
-            return None
         val = (
-            await session.execute(select(cr_model.review_type).where(cr_model.id == review_id))
+            await session.execute(
+                select(ComplianceReview.review_type).where(ComplianceReview.id == review_id)
+            )
         ).scalar_one_or_none()
         return str(val) if val is not None else None
 

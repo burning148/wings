@@ -170,8 +170,8 @@ async def test_all_four_high_signal_categories_captured_filtered_and_deduplicate
                     "经人工复核站点打卡流水并电话确认班长签字，您的4月12日夜班8小时工时"
                     "将于今日18:00前完成补录并纳入下周三清分批次发放，请耐心留意到账通知。"
                 ),
-                "risk_level": "high",
-                "decision_note": "大幅重写回复并提升风险等级",
+                "risk_level": "medium",
+                "decision_note": "大幅重写回复并明确站点补录时效",
                 "finalize_takeover": False,
             },
         )

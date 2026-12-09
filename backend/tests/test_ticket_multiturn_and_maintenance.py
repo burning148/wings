@@ -892,10 +892,13 @@ async def test_per_ticket_cumulative_cost_cap_0_08_cny_triggers_fail_closed(
             usage=TokenUsage(input_tokens=in_tok, output_tokens=out_tok),
         )
 
-    # doubao-1-5-pro-32k-250115: input=0.80 CNY/1M, output=2.00 CNY/1M
-    # Turn 1: tool(5k/5k = 0.014) + reply(15k/6k = 0.024) = 0.038 CNY (< 0.04 & < 0.08)
-    # Turn 2: reply(15k/12k = 0.036 CNY) -> cumulative = 0.074 CNY (< 0.08 -> resolved)
-    # Turn 3: reply(10k/5k = 0.018 CNY) -> cumulative = 0.092 CNY >= 0.08 (mid-turn breaker)
+    # 3-tier pricing:
+    # - FAST (doubao-1-5-lite-32k-250115): input=0.30, output=0.60 CNY/1M
+    # - STANDARD (doubao-1-5-pro-32k-250115): input=0.80, output=2.00 CNY/1M
+    # - REASONING (doubao-1-5-thinking-pro-250415): input=4.00, output=16.00 CNY/1M
+    # Turn 1: FAST tool(10k/5k = 0.006) + STANDARD reply(15k/10k = 0.032) = 0.038 CNY (< 0.04)
+    # Turn 2: REASONING reply(3k/1.5k = 0.036 CNY) -> cumulative = 0.074 CNY (< 0.08 -> resolved)
+    # Turn 3: REASONING reply(2k/1k = 0.024 CNY) -> cumulative = 0.098 CNY >= 0.08 (mid-turn)
     # Ticket B tests pre-turn breaker (already >= 0.08 -> 0 LLM calls)
     fake = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
@@ -909,14 +912,14 @@ async def test_per_ticket_cumulative_cost_cap_0_08_cny_triggers_fail_closed(
                         arguments={"date_from": "2026-04-08", "date_to": "2026-04-14"},
                     )
                 ],
-                usage=TokenUsage(input_tokens=5_000, output_tokens=5_000),
+                usage=TokenUsage(input_tokens=10_000, output_tokens=5_000),
             ),
-            _costly_low_reply("第1轮确认672元。", 15_000, 6_000),
+            _costly_low_reply("第1轮确认672元。", 15_000, 10_000),
             # Ticket A Turn 2 (+0.036 = 0.074 CNY -> still resolved)
-            _costly_low_reply("第2轮确认672元。", 15_000, 12_000),
-            # Ticket A Turn 3 (+0.018 = 0.092 CNY >= 0.08 -> Fail-Closed ApprovalRequest!)
-            _costly_low_reply("第3轮确认672元。", 10_000, 5_000),
-            # Ticket B Turn 1: single costly call 0.082 CNY -> mid-turn breaker -> ApprovalRequest
+            _costly_low_reply("第2轮确认672元。", 3_000, 1_500),
+            # Ticket A Turn 3 (+0.024 = 0.098 CNY >= 0.08 -> Fail-Closed ApprovalRequest!)
+            _costly_low_reply("第3轮确认672元。", 2_000, 1_000),
+            # Ticket B Turn 1: FAST 0.036 + STANDARD 0.046 = 0.082 CNY -> mid-turn breaker
             ScriptedResponse(
                 tool_calls=[
                     ToolCall(
@@ -925,9 +928,9 @@ async def test_per_ticket_cumulative_cost_cap_0_08_cny_triggers_fail_closed(
                         arguments={"date_from": "2026-04-08", "date_to": "2026-04-14"},
                     )
                 ],
-                usage=TokenUsage(input_tokens=20_000, output_tokens=11_000),  # 0.038 CNY
+                usage=TokenUsage(input_tokens=50_000, output_tokens=35_000),  # 0.036 CNY
             ),
-            _costly_low_reply("B第1轮。", 25_000, 13_000),  # +0.046 = 0.084 CNY >= 0.08!
+            _costly_low_reply("B第1轮。", 25_000, 13_000),  # +0.046 = 0.082 CNY >= 0.08!
         ],
     )
     app = _make_test_app(db_url=db_url, fake_adapter=fake)

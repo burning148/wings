@@ -32,6 +32,7 @@ from wings.delivery_and_audit.repository import (
     TraceStatus,
     VersionAttribution,
 )
+from wings.delivery_and_audit.sandbox_reset import reset_sandbox_audit_and_traces
 from wings.delivery_and_audit.spend_reader import PostgresSpendReader
 from wings.delivery_and_audit.telemetry import (
     InMemoryTelemetryExporter,
@@ -68,5 +69,6 @@ __all__ = [
     "compute_failure_mode_key",
     "compute_human_ops_telemetry",
     "format_outbound_content",
+    "reset_sandbox_audit_and_traces",
     "resolve_ai_label",
 ]

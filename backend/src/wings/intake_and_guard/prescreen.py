@@ -120,8 +120,6 @@ def _dedupe_reasons(reasons: list[str]) -> list[str]:
 
 
 def _mentions_unsupported_city(text: str) -> bool:
-    if "上海" in text or "深圳" in text:
-        return False
     return any(city in text for city in _UNSUPPORTED_CITY_TOKENS)
 
 

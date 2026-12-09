@@ -17,4 +17,6 @@ status: accepted
 - **严守 LangGraph `interrupt()` 幂等铁律**：`AsyncPostgresSaver` 仅承载图执行恢复所需的短期检查点，不得取代领域实表作为查询或审计真相源；任何带副作用的写库动作（创建 `ApprovalRequest`、写入模拟外发记录）必须与 `interrupt()` 拆分在不同节点并配备业务幂等键，防止恢复时节点重跑产生重复副作用。
 - 离线评测与在线可观测路线相应对齐 LangGraph 开源生态（`openevals` / `agentevals` + Langfuse / OTel），不绑定商业版 LangSmith Platform。
 
-> **演进注记**：在线可观测性与离线评测体系已由 [ADR-0006](./0006-postgres-audit-otel-and-layered-eval-loop.md) 细化定稿——确立同库 PostgreSQL `agent_run_traces` / `audit_events` 为业务与审计唯一真相源，辅以可插拔 OTel Span 导出（默认零额外容器或单容器 Arize Phoenix，生产可切 Langfuse）。
+> **演进注记**：
+> - 在线可观测性与离线评测体系已由 [ADR-0006](./0006-postgres-audit-otel-and-layered-eval-loop.md) 细化定稿——确立同库 PostgreSQL `agent_run_traces` / `audit_events` 为业务与审计唯一真相源，辅以可插拔 OTel Span 导出（默认零额外容器或单容器 Arize Phoenix，生产可切 Langfuse）。
+> - 在一期落地过程中，LangGraph `StateGraph` + `AsyncPostgresSaver` 运行时在 `agent_workflow` 模块内直接实现了原生 AG-UI 协议帧封装与受限只读工具循环（未叠加外层 `create_agent` / `ag-ui-langgraph` 包装器），以便在不引入外部适配器阻抗的前提下严格保全 `model_gateway` 三层成本预算熔断、跨厂商推理思维签名剥离以及确定性前置/后置护栏边界。

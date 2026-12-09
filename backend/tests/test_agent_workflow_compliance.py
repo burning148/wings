@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -475,3 +476,296 @@ async def test_run_compliance_review_green_light_and_immutable_revision_chaining
             .all()
         )
         assert len(plans_v2) == 1
+
+
+async def test_compliance_persist_outcome_replay_does_not_double_count_cumulative_cost(
+    eval_env: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    db_url, factory = eval_env
+    review_id = f"CR-REPLAY-{uuid.uuid4().hex[:6].upper()}"
+    now = datetime.now(tz=UTC)
+
+    async with factory() as session, session.begin():
+        knowledge = ComplianceKnowledgeService(session)
+        prescreen = await prescreen_compliance_review(
+            raw_content="上海静安门店短期理货兼职，时薪30元，年满18周岁均可报名，无押金。",
+            review_type=ComplianceReviewType.JOB_POSTING,
+            known_names=[],
+            city_code="SH",
+            knowledge_service=knowledge,
+        )
+        session.add(
+            ComplianceReview(
+                id=review_id,
+                review_code=review_id,
+                client_id="CL-SH-001",
+                site_id="SITE-SH-001",
+                review_type=ComplianceReviewType.JOB_POSTING.value,
+                target_text_redacted=prescreen.redacted_content,
+                settlement_batch_code=None,
+                previous_review_id=None,
+                status=ComplianceReviewStatus.PROCESSING.value,
+                verdict=None,
+                risk_level=prescreen.risk_floor.value,
+                prescreen_risk_level=prescreen.risk_floor.value,
+                city_code="SH",
+                thread_id=f"compliance_review:{review_id}:turn:1",
+                latest_prescreen_payload=prescreen.model_dump(mode="json"),
+                guardrail_reasons=list(prescreen.guardrail_reasons),
+                violations_json=[],
+                run_claimed_turn_no=1,
+                cumulative_cost_cny=Decimal("0"),
+                created_at=now,
+                updated_at=now,
+            )
+        )
+
+    def _make_pass_script() -> list[ScriptedResponse]:
+        return [
+            ScriptedResponse(
+                tool_calls=[
+                    ToolCall(
+                        id="tc_cr_rep_1",
+                        name="search_compliance_rules",
+                        arguments={"query": "上海最低小时工资", "city_code": "SH"},
+                    )
+                ],
+                usage=TokenUsage(input_tokens=300, output_tokens=60),
+            ),
+            ScriptedResponse(
+                content=json.dumps(
+                    {
+                        "verdict": "pass",
+                        "risk_level": "low",
+                        "summary": "岗位文本合规，绿灯通过。",
+                        "proposed_reply": "岗位文本符合上海用工合规标准，已通过。",
+                        "violations": [],
+                        "citations": [
+                            {
+                                "source_type": EvidenceSourceType.COMPLIANCE_RULE.value,
+                                "record_id": "CITY-SH-MINWAGE-001@v2026.1",
+                                "verified_facts": {"min_hourly_wage_cny": 25.0},
+                            }
+                        ],
+                        "previous_violation_checks": [],
+                    },
+                    ensure_ascii=False,
+                ),
+                usage=TokenUsage(input_tokens=450, output_tokens=110),
+            ),
+        ]
+
+    deps1 = _build_deps(
+        db_url=db_url,
+        factory=factory,
+        fake_adapter=FakeLLMProviderAdapter(
+            provider_name=ProviderName.DOUBAO_ARK,
+            script=_make_pass_script(),
+        ),
+        exporter=InMemoryTelemetryExporter(),
+    )
+    res1 = await run_compliance_review_turn(
+        deps=deps1,
+        run_input=ComplianceReviewRunInput(review_id=review_id),
+    )
+    assert res1.estimated_cost_cny > Decimal("0")
+
+    async with factory() as session:
+        r_after_first = (
+            await session.execute(select(ComplianceReview).where(ComplianceReview.id == review_id))
+        ).scalar_one()
+        cost_after_first = Decimal(r_after_first.cumulative_cost_cny)
+        assert cost_after_first == res1.estimated_cost_cny
+
+    deps2 = _build_deps(
+        db_url=db_url,
+        factory=factory,
+        fake_adapter=FakeLLMProviderAdapter(
+            provider_name=ProviderName.DOUBAO_ARK,
+            script=_make_pass_script(),
+        ),
+        exporter=InMemoryTelemetryExporter(),
+    )
+    res2 = await run_compliance_review_turn(
+        deps=deps2,
+        run_input=ComplianceReviewRunInput(review_id=review_id),
+    )
+    assert res2.trace_id == res1.trace_id
+
+    async with factory() as session:
+        r_after_replay = (
+            await session.execute(select(ComplianceReview).where(ComplianceReview.id == review_id))
+        ).scalar_one()
+        assert Decimal(r_after_replay.cumulative_cost_cny) == cost_after_first
+        traces = (
+            (
+                await session.execute(
+                    select(AgentRunTraceRecord).where(AgentRunTraceRecord.entity_id == review_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(traces) == 1
+
+
+async def test_compliance_workflow_dynamically_routes_all_three_model_tiers(
+    eval_env: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    db_url, factory = eval_env
+    now = datetime.now(tz=UTC)
+
+    async def _create_review(
+        *,
+        rid: str,
+        review_type: ComplianceReviewType,
+        text: str | None,
+        batch_code: str | None = None,
+        previous_review_id: str | None = None,
+    ) -> None:
+        async with factory() as session, session.begin():
+            ps = await prescreen_compliance_review(
+                raw_content=text,
+                review_type=review_type,
+                known_names=[],
+                city_code="SH",
+                knowledge_service=ComplianceKnowledgeService(session),
+                settlement_batch_code=batch_code,
+            )
+            session.add(
+                ComplianceReview(
+                    id=rid,
+                    review_code=rid,
+                    client_id="CL-SH-001",
+                    site_id="SITE-SH-001",
+                    review_type=review_type.value,
+                    target_text_redacted=ps.redacted_content if text is not None else None,
+                    settlement_batch_code=batch_code,
+                    previous_review_id=previous_review_id,
+                    status=ComplianceReviewStatus.PROCESSING.value,
+                    verdict=None,
+                    risk_level=ps.risk_floor.value,
+                    prescreen_risk_level=ps.risk_floor.value,
+                    city_code="SH",
+                    thread_id=f"compliance_review:{rid}:turn:1",
+                    latest_prescreen_payload=ps.model_dump(mode="json"),
+                    guardrail_reasons=list(ps.guardrail_reasons),
+                    violations_json=[],
+                    run_claimed_turn_no=1,
+                    cumulative_cost_cny=Decimal("0"),
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+
+    # 1. Green-light initial job_posting -> FAST
+    await _create_review(
+        rid="CR-TIER-FAST",
+        review_type=ComplianceReviewType.JOB_POSTING,
+        text="上海静安门店周末理货协助，时薪30元，年满18周岁均可报名，无押金。",
+    )
+    fake_fast = FakeLLMProviderAdapter(
+        provider_name=ProviderName.DOUBAO_ARK,
+        script=[
+            ScriptedResponse(
+                content=json.dumps(
+                    {
+                        "verdict": "pass",
+                        "risk_level": "low",
+                        "summary": "绿灯合规。",
+                        "proposed_reply": "岗位文本合规通过。",
+                        "violations": [],
+                        "citations": [],
+                        "previous_violation_checks": [],
+                    },
+                    ensure_ascii=False,
+                ),
+                usage=TokenUsage(input_tokens=200, output_tokens=60),
+            )
+        ],
+    )
+    await run_compliance_review_turn(
+        deps=_build_deps(
+            db_url=db_url,
+            factory=factory,
+            fake_adapter=fake_fast,
+            exporter=InMemoryTelemetryExporter(),
+        ),
+        run_input=ComplianceReviewRunInput(review_id="CR-TIER-FAST"),
+    )
+    assert fake_fast.recorded_invocations[0].model_id == "doubao-1-5-lite-32k-250115"
+
+    # 2. Medium-risk rule hit (NAT-AI-001 forced facial recognition) -> STANDARD
+    await _create_review(
+        rid="CR-TIER-STD",
+        review_type=ComplianceReviewType.MANAGEMENT_SCRIPT,
+        text="门店零工考勤必须刷脸打卡，不刷脸不算工时。",
+    )
+    fake_std = FakeLLMProviderAdapter(
+        provider_name=ProviderName.DOUBAO_ARK,
+        script=[
+            ScriptedResponse(
+                content=json.dumps(
+                    {
+                        "verdict": "pass_with_edits",
+                        "risk_level": "medium",
+                        "summary": "命中强制刷脸考勤中风险规则。",
+                        "proposed_reply": "请补充工牌或定位打卡替代方式。",
+                        "violations": [],
+                        "citations": [],
+                        "previous_violation_checks": [],
+                    },
+                    ensure_ascii=False,
+                ),
+                usage=TokenUsage(input_tokens=200, output_tokens=70),
+            )
+        ],
+    )
+    await run_compliance_review_turn(
+        deps=_build_deps(
+            db_url=db_url,
+            factory=factory,
+            fake_adapter=fake_std,
+            exporter=InMemoryTelemetryExporter(),
+        ),
+        run_input=ComplianceReviewRunInput(review_id="CR-TIER-STD"),
+    )
+    assert fake_std.recorded_invocations[0].model_id == "doubao-1-5-pro-32k-250115"
+
+    # 3. SettlementBatch audit -> REASONING
+    await _create_review(
+        rid="CR-TIER-REASON",
+        review_type=ComplianceReviewType.SETTLEMENT_BATCH,
+        text=None,
+        batch_code="BATCH-SH-202604-01",
+    )
+    fake_reason = FakeLLMProviderAdapter(
+        provider_name=ProviderName.DOUBAO_ARK,
+        script=[
+            ScriptedResponse(
+                content=json.dumps(
+                    {
+                        "verdict": "block",
+                        "risk_level": "high",
+                        "summary": "结算批次核验。",
+                        "proposed_reply": "待风控复核。",
+                        "violations": [],
+                        "citations": [],
+                        "previous_violation_checks": [],
+                    },
+                    ensure_ascii=False,
+                ),
+                usage=TokenUsage(input_tokens=240, output_tokens=80),
+            )
+        ],
+    )
+    await run_compliance_review_turn(
+        deps=_build_deps(
+            db_url=db_url,
+            factory=factory,
+            fake_adapter=fake_reason,
+            exporter=InMemoryTelemetryExporter(),
+        ),
+        run_input=ComplianceReviewRunInput(review_id="CR-TIER-REASON"),
+    )
+    assert fake_reason.recorded_invocations[0].model_id == "doubao-1-5-thinking-pro-250415"

@@ -49,7 +49,8 @@ from wings.agent_workflow.ticket_flow import (
     MAX_TOOL_CALLS,
     TicketWorkflowDependencies,
 )
-from wings.compliance_knowledge import ComplianceKnowledgeService
+from wings.agent_workflow.tier_routing import select_compliance_model_tier
+from wings.compliance_knowledge import ComplianceKnowledgeService, ComplianceRuleView
 from wings.delivery_and_audit import (
     GUARDRAIL_FAILURE_REASONS,
     DeliveryAuditRepository,
@@ -78,7 +79,6 @@ from wings.model_gateway import (
     BudgetCircuitOpenError,
     GatewayMessage,
     GatewayRequest,
-    ModelTier,
     ProviderCallError,
     StructuredOutputDegradationError,
 )
@@ -398,10 +398,14 @@ async def run_compliance_review_turn(
         prior_review_cost = Decimal(review.cumulative_cost_cny)
         known_names = await _load_client_known_worker_names(session, client_id)
         previous_review_context = await _load_previous_review_context(session, previous_review_id)
+        knowledge = ComplianceKnowledgeService(session)
+        tax_compliance_rules: list[ComplianceRuleView] = []
+        if review_type_enum == ComplianceReviewType.SETTLEMENT_BATCH:
+            tax_rules, _, _, _ = await knowledge.list_active_rules(category="tax_compliance")
+            tax_compliance_rules = tax_rules
 
         stored_prescreen_raw = dict(review.latest_prescreen_payload or {})
         if not stored_prescreen_raw:
-            knowledge = ComplianceKnowledgeService(session)
             computed = await prescreen_compliance_review(
                 raw_content=review.target_text_redacted or "",
                 review_type=review_type_enum,
@@ -528,10 +532,18 @@ async def run_compliance_review_turn(
 
         try:
             for step_idx in range(1, MAX_REASONING_STEPS + 1):
+                active_tier = select_compliance_model_tier(
+                    prescreen=prescreen,
+                    review_type=ComplianceReviewType(state["review_type"]),
+                    previous_review_context=state.get("previous_review_context"),
+                    tool_calls_used=tool_calls_used,
+                    four_flow_gaps=four_flow_gaps,
+                    active_employee_overlap_count=active_employee_overlap_count,
+                )
                 llm_start_ns = time.time_ns()
                 gw_resp = await deps.model_gateway.invoke(
                     GatewayRequest(
-                        tier=ModelTier.STANDARD,
+                        tier=active_tier,
                         messages=messages,
                         tools=list(COMPLIANCE_TOOL_DEFINITIONS),
                         turn_spent_cny=turn_cost,
@@ -541,6 +553,7 @@ async def run_compliance_review_turn(
                             "entity_id": state["review_id"],
                             "turn_no": state["turn_no"],
                             "step": step_idx,
+                            "tier": active_tier.value,
                         },
                     )
                 )
@@ -696,7 +709,7 @@ async def run_compliance_review_turn(
                 struct_start_ns = time.time_ns()
                 struct_resp = await deps.model_gateway.invoke_structured(
                     GatewayRequest(
-                        tier=ModelTier.STANDARD,
+                        tier=active_tier,
                         messages=messages,
                         turn_spent_cny=turn_cost,
                         ticket_spent_cny=prior_review_cost + turn_cost,
@@ -705,6 +718,7 @@ async def run_compliance_review_turn(
                             "entity_id": state["review_id"],
                             "turn_no": state["turn_no"],
                             "stage": "structured_compliance_disposition",
+                            "tier": active_tier.value,
                         },
                     ),
                     ComplianceDispositionDraft,
@@ -855,6 +869,7 @@ async def run_compliance_review_turn(
                 active_employee_overlap_count=int(state.get("active_employee_overlap_count", 0)),
                 settlement_batch_audited=bool(state.get("settlement_batch_audited", False)),
                 has_unresolved_previous_violations=has_unresolved_prev,
+                tax_compliance_rules=tax_compliance_rules,
                 known_names=known_names,
                 llm_failure_reason=failure_reason,
             )
@@ -1052,6 +1067,7 @@ async def run_compliance_review_turn(
             ).scalar_one()
 
             # 2. Update current ComplianceReview state ONLY (NEVER mutate previous_review_id row!)
+            # cumulative_cost_cny increments ONLY when trace is newly inserted (idempotent replay)
             db_review = (
                 await session.execute(select(ComplianceReview).where(ComplianceReview.id == rid))
             ).scalar_one()
@@ -1062,7 +1078,6 @@ async def run_compliance_review_turn(
             db_review.risk_level = guard.effective_risk_level.value
             db_review.guardrail_reasons = list(guard.guardrail_reasons)
             db_review.violations_json = violations_json
-            db_review.cumulative_cost_cny = Decimal(db_review.cumulative_cost_cny) + turn_cost
             db_review.is_high_signal = db_review.is_high_signal or is_high_signal
             if high_signal_reason and not db_review.high_signal_reason:
                 db_review.high_signal_reason = high_signal_reason
@@ -1198,7 +1213,7 @@ async def run_compliance_review_turn(
                 )
 
             # 4. Append-Only AgentRunTrace with full 5-tuple attribution
-            trace = await audit_repo.append_agent_run_trace(
+            trace, trace_inserted = await audit_repo.append_agent_run_trace_with_status(
                 session,
                 thread_id=state["thread_id"],
                 session_id=rid,
@@ -1219,6 +1234,8 @@ async def run_compliance_review_turn(
                 known_names=known_names,
                 created_at=now,
             )
+            if trace_inserted:
+                db_review.cumulative_cost_cny = Decimal(db_review.cumulative_cost_cny) + turn_cost
             trace_id = trace.id
             plan_id = plan.id
 

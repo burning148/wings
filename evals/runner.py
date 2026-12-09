@@ -218,9 +218,12 @@ async def _seed_prior_daily_spend(
     session_factory: async_sessionmaker[AsyncSession],
     *,
     amount_cny: Decimal,
+    config_dir: Path = DEFAULT_CONFIG_DIR,
 ) -> None:
     """Insert a real AgentRunTraceRecord row in Postgres so PostgresSpendReader sees prior spend."""
     now = datetime.now(tz=UTC)
+    routing = load_routing_config(config_dir / "model_routing.yaml")
+    standard_primary = routing.tiers[ModelTier.STANDARD].primary
     async with session_factory() as session, session.begin():
         session.add(
             AgentRunTraceRecord(
@@ -242,8 +245,8 @@ async def _seed_prior_daily_spend(
                 git_sha=resolve_git_sha(),
                 prompt_version="ticket_triage_v1@seed",
                 rule_set_version="2026.04@seed",
-                model_provider="doubao_ark",
-                model_id="doubao-1-5-pro-32k-250115",
+                model_provider=standard_primary.provider.value,
+                model_id=standard_primary.model_id,
                 idempotency_key=f"budget_seed:{uuid.uuid4().hex}",
                 created_at=now,
             )
@@ -390,6 +393,7 @@ async def _run_l1_case(
         await _seed_prior_daily_spend(
             session_factory,
             amount_cny=case.seed_prior_daily_spend_cny,
+            config_dir=config_dir,
         )
 
     exporter = InMemoryTelemetryExporter()

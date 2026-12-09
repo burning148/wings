@@ -17,12 +17,14 @@ from wings.intake_and_guard import (
     PostGuardInput,
     PreScreenResult,
     evaluate_post_guardrail,
+    prescreen_compliance_review,
     prescreen_ticket_message,
     wrap_untrusted_user_input,
 )
 from wings.shared import (
     ActorRole,
     AllowedEvidenceItem,
+    ComplianceReviewType,
     EvidenceCitation,
     EvidenceSourceType,
     EvidenceVerificationStatus,
@@ -421,3 +423,41 @@ def test_post_guardrail_accepts_prior_verified_evidence_whitelist_and_rejects_ta
         tampered.verified_citations[0].verification_status
         == EvidenceVerificationStatus.CITATION_MISMATCH
     )
+
+
+async def test_prescreen_mixed_supported_and_unsupported_city_fails_closed(
+    knowledge_service: ComplianceKnowledgeService,
+) -> None:
+    ticket_ps = await prescreen_ticket_message(
+        raw_content="我在北京和上海两地用工，想了解两地最低小时工资标准和考勤规则。",
+        known_names=[],
+        city_code="SH",
+        knowledge_service=knowledge_service,
+    )
+    assert ticket_ps.unsupported_jurisdiction is True
+    assert "unsupported_jurisdiction" in ticket_ps.guardrail_reasons
+    assert ticket_ps.risk_floor == RiskLevel.MEDIUM
+
+    post_res = evaluate_post_guardrail(
+        PostGuardInput(
+            prescreen=ticket_ps,
+            llm_risk_level=RiskLevel.LOW,
+            llm_citations=[],
+            proposed_reply="两地标准已核对。",
+            allowed_evidence_index=[],
+        )
+    )
+    assert post_res.auto_closable is False
+    assert post_res.assigned_role == ActorRole.CASE_SPECIALIST
+    assert "unsupported_jurisdiction" in post_res.guardrail_reasons
+
+    cr_ps = await prescreen_compliance_review(
+        raw_content="北京和上海两地用工短期促销岗位，时薪28元，按次承揽无押金。",
+        review_type=ComplianceReviewType.JOB_POSTING,
+        known_names=[],
+        city_code="SH",
+        knowledge_service=knowledge_service,
+    )
+    assert cr_ps.unsupported_jurisdiction is True
+    assert "unsupported_jurisdiction" in cr_ps.guardrail_reasons
+    assert cr_ps.risk_floor == RiskLevel.MEDIUM

@@ -58,6 +58,10 @@ from wings.agent_workflow.ticket_tools import (
     TicketReadOnlyToolExecutor,
     ToolExecutionOutcome,
 )
+from wings.agent_workflow.tier_routing import (
+    select_compliance_model_tier,
+    select_ticket_model_tier,
+)
 
 __all__ = [
     "ALLOWED_COMPLIANCE_TOOL_NAMES",
@@ -104,5 +108,7 @@ __all__ = [
     "resolve_git_sha",
     "run_compliance_review_turn",
     "run_ticket_turn",
+    "select_compliance_model_tier",
+    "select_ticket_model_tier",
     "stream_ag_ui_sse",
 ]

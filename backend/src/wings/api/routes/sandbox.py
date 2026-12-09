@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from wings.api.config import AppSettings
+from wings.delivery_and_audit import reset_sandbox_audit_and_traces
 from wings.domain_ledger.sandbox_seed import (
     DEMO_SCENARIOS,
     SEED_VERSION,
@@ -153,6 +154,7 @@ def build_sandbox_router(
         session_factory = async_sessionmaker(engine, expire_on_commit=False)
         try:
             async with session_factory() as session, session.begin():
+                await reset_sandbox_audit_and_traces(session)
                 summary = await reset_sandbox_ledger(session)
         finally:
             await engine.dispose()

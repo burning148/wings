@@ -89,6 +89,10 @@ test.describe("Wings Variant A Workbench — Real Backend Zero-Cost E2E Smoke", 
   }) => {
     await openWorkbenchAndReset(page);
 
+    // Default queue is role-filtered (`onlyMyRole=true`)
+    const onlyMyRoleCheckbox = page.getByTestId("only-my-role-checkbox");
+    await expect(onlyMyRoleCheckbox).toBeChecked();
+
     // Dispatch medium CaseSpecialist Ticket
     const ticketId = await dispatchPresetScenario(page, "SCN-04-MISSING-CLOCK-MULTITURN");
     const queueItem = page.getByTestId(`queue-item-${ticketId}`);
@@ -98,6 +102,14 @@ test.describe("Wings Variant A Workbench — Real Backend Zero-Cost E2E Smoke", 
 
     // Switch to wrong role (ComplianceReviewer on a CaseSpecialist approval)
     await page.getByTestId("role-btn-ComplianceReviewer").click();
+
+    // Under default role-filtered queue (`onlyMyRole=true`), CaseSpecialist item is hidden
+    await expect(queueItem).toBeHidden();
+
+    // Unchecking `onlyMyRole` reveals cross-role item in read-only mode
+    await onlyMyRoleCheckbox.uncheck();
+    await expect(queueItem).toBeVisible();
+    await expect(queueItem).toContainText("跨角色只读");
 
     // UI shows clear read-only Role Gate banner and disables all approval buttons
     await expect(page.getByTestId("role-gate-banner")).toBeVisible();
@@ -174,15 +186,20 @@ test.describe("Wings Variant A Workbench — Real Backend Zero-Cost E2E Smoke", 
     await page.getByTestId("action-escalate-btn").click();
     await expect(page.getByTestId("workbench-toast")).toContainText("ComplianceReviewer");
 
-    // Remains in pending queue, now assigned to ComplianceReviewer & high risk
+    // Under default role-filtered queue (`onlyMyRole=true`), escalated item leaves CaseSpecialist's queue
     const escalatedQueueItem = page.getByTestId(`queue-item-${tEscalate}`);
+    await expect(escalatedQueueItem).toBeHidden();
+    // CaseSpecialist now locked out by Role Gate
+    await expect(page.getByTestId("role-gate-banner")).toBeVisible();
+    // Toggle off `onlyMyRole` to inspect cross-role escalated item, then switch to ComplianceReviewer
+    await page.getByTestId("only-my-role-checkbox").uncheck();
     await expect(escalatedQueueItem).toBeVisible();
     await expect(escalatedQueueItem).toHaveAttribute("data-assigned-role", "ComplianceReviewer");
     await expect(escalatedQueueItem).toHaveAttribute("data-risk-level", "high");
-    // CaseSpecialist now locked out by Role Gate
-    await expect(page.getByTestId("role-gate-banner")).toBeVisible();
-    // Switch to ComplianceReviewer -> unlocked
+    await page.getByTestId("only-my-role-checkbox").check();
+    // Switch to ComplianceReviewer -> visible in default role-filtered queue & unlocked
     await page.getByTestId("role-gate-switch-btn").click();
+    await expect(escalatedQueueItem).toBeVisible();
     await expect(page.getByTestId("action-approve-btn")).toBeEnabled();
   });
 
@@ -205,6 +222,11 @@ test.describe("Wings Variant A Workbench — Real Backend Zero-Cost E2E Smoke", 
 
     // Verify 200 OK deterministic escalation (zero LLM re-run) updates queue & cockpit immediately
     await expect(page.getByTestId("workbench-toast")).toContainText("确定性升危");
+    // Under default `onlyMyRole=true`, reassigned item moves out of CaseSpecialist's queue;
+    // toggling off `onlyMyRole` reveals the escalated item with 新消息 badge
+    await expect(queueItem).toBeHidden();
+    await page.getByTestId("only-my-role-checkbox").uncheck();
+    await expect(queueItem).toBeVisible();
     await expect(queueItem).toHaveAttribute("data-risk-level", "high");
     await expect(queueItem).toHaveAttribute("data-assigned-role", "ComplianceReviewer");
     await expect(queueItem.getByTestId("badge-new-message")).toHaveText("新消息");

@@ -118,8 +118,6 @@ def _extract_query_terms(raw_query: str) -> list[str]:
 
 
 def _query_mentions_unsupported_city(query: str) -> bool:
-    if "上海" in query or "深圳" in query:
-        return False
     return any(city in query for city in _UNSUPPORTED_CITY_TOKENS)
 
 
@@ -320,11 +318,7 @@ class ComplianceKnowledgeService:
             )
 
         cleaned_query = query.strip()
-        if (
-            normalized_city is None
-            and cleaned_query
-            and _query_mentions_unsupported_city(cleaned_query)
-        ):
+        if cleaned_query and _query_mentions_unsupported_city(cleaned_query):
             return RuleSearchResult(
                 as_of=as_of,
                 data=[],

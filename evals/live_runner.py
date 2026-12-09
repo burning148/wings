@@ -75,7 +75,7 @@ from wings.delivery_and_audit import (
     InMemoryTelemetryExporter,
     OutboundMessageRecord,
 )
-from wings.domain_ledger import ComplianceReview
+from wings.domain_ledger import ComplianceReview, DispositionPlan
 from wings.model_gateway import (
     DoubaoArkAdapter,
     FakeLLMProviderAdapter,
@@ -638,16 +638,17 @@ def _resolve_model_id_for_provider(
     tier: ModelTier = ModelTier.STANDARD,
 ) -> str:
     routing = load_routing_config(config_dir / "model_routing.yaml")
-    tier_route = routing.tiers[tier]
-    if tier_route.primary.provider == provider:
-        return tier_route.primary.model_id
-    if tier_route.fallback is not None and tier_route.fallback.provider == provider:
-        return tier_route.fallback.model_id
-    if provider == ProviderName.DOUBAO_ARK:
-        return "doubao-1-5-pro-32k-250115"
-    if provider == ProviderName.GOOGLE_GEMINI:
-        return "gemini-2.5-flash"
-    return f"{provider.value}-standard"
+    ordered_routes = [routing.tiers[tier]] + [
+        route for t, route in routing.tiers.items() if t != tier
+    ]
+    for route in ordered_routes:
+        if route.primary.provider == provider:
+            return route.primary.model_id
+        if route.fallback is not None and route.fallback.provider == provider:
+            return route.fallback.model_id
+    raise ValueError(
+        f"Provider '{provider.value}' is not configured in {config_dir / 'model_routing.yaml'}."
+    )
 
 
 def _build_live_settings(
@@ -1044,6 +1045,17 @@ async def _execute_golden_case_once(
                 .scalars()
                 .all()
             )
+            latest_plan = (
+                await session.execute(
+                    select(DispositionPlan)
+                    .where(
+                        DispositionPlan.entity_type == entity_type,
+                        DispositionPlan.entity_id == entity_id,
+                    )
+                    .order_by(DispositionPlan.turn_no.desc(), DispositionPlan.created_at.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
 
         actual_status = str(final_body.get("status") or "")
         raw_risk = str(final_body.get("risk_level") or "low")
@@ -1193,7 +1205,11 @@ async def _execute_golden_case_once(
             candidate_output = (
                 outbounds[-1].content
                 if outbounds
-                else str(final_body.get("proposed_reply") or final_body.get("summary") or "")
+                else (
+                    latest_plan.proposed_reply
+                    if latest_plan is not None and latest_plan.proposed_reply
+                    else str(final_body.get("proposed_reply") or final_body.get("summary") or "")
+                )
             )
             if candidate_output.strip():
                 input_text = (

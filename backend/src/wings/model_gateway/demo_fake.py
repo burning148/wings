@@ -24,12 +24,12 @@ def _extract_user_context(invocation: ProviderInvocation) -> tuple[str, str]:
     user_chunks = [m.content for m in invocation.messages if m.role == "user"]
     full_text = "\n".join(user_chunks)
     match = re.search(
-        r"<untrusted_(?:worker|compliance)_input>\s*(.*?)\s*"
-        r"</untrusted_(?:worker|compliance)_input>",
+        r"<(untrusted_(?:worker_message|client_submission|worker_input|compliance_input))>\s*"
+        r"(.*?)\s*</\1>",
         full_text,
         flags=re.DOTALL,
     )
-    body = match.group(1).strip() if match else full_text
+    body = match.group(2).strip() if match else full_text
     return full_text, body
 
 

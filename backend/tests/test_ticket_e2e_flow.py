@@ -859,3 +859,75 @@ async def test_moderate_injection_and_max_tool_calls_limit_fail_closed_to_approv
         assert b_loop["status"] == TicketStatus.PENDING_APPROVAL.value
         assert "max_tool_calls_exceeded" in b_loop["guardrail_reasons"]
         assert b_loop["assigned_role"] == ActorRole.CASE_SPECIALIST.value
+
+
+async def test_deferred_overlength_ticket_settles_inline_200_with_zero_tokens(
+    eval_db: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    db_url, session_factory = eval_db
+    fake = FakeLLMProviderAdapter(provider_name=ProviderName.DOUBAO_ARK)
+    exporter = InMemoryTelemetryExporter()
+    app = _make_test_app(db_url=db_url, fake_adapter=fake, exporter=exporter)
+
+    overlength_text = (
+        "请问4月10日上海门店班次排班与工时核算明细情况，" * 120
+    ) + "明天打12333举报！"
+    assert len(overlength_text) > 2000
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        resp = await client.post(
+            "/api/v1/events/ticket-messages",
+            json={
+                "event_id": f"evt-def-over-{uuid.uuid4().hex[:8]}",
+                "worker_code": "WK-SH-001",
+                "site_code": "SH-JINGAN-01",
+                "content": overlength_text,
+                "occurred_at": "2026-04-15T11:00:00Z",
+                "execution": "deferred",
+            },
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["status"] == TicketStatus.PENDING_APPROVAL.value
+        assert body["risk_level"] == RiskLevel.HIGH.value
+        assert body["assigned_role"] == ActorRole.COMPLIANCE_REVIEWER.value
+        assert body["approval_request_id"] is not None
+        assert "overlength_input" in body["guardrail_reasons"]
+        assert len(fake.recorded_invocations) == 0
+
+        # Cannot trigger AG-UI run on already-settled inline turn -> 409
+        ag_resp = await client.post(
+            "/api/v1/ag-ui/runs",
+            json={
+                "entity_type": "Ticket",
+                "entity_id": body["ticket_id"],
+                "turn_no": 1,
+            },
+        )
+        assert ag_resp.status_code == 409
+
+    async with session_factory() as session:
+        trace = (
+            await session.execute(
+                select(AgentRunTraceRecord).where(
+                    AgentRunTraceRecord.entity_type == "Ticket",
+                    AgentRunTraceRecord.entity_id == body["ticket_id"],
+                )
+            )
+        ).scalar_one()
+        assert trace.input_tokens == 0
+        assert trace.output_tokens == 0
+        assert Decimal(trace.estimated_cost_cny) == Decimal("0")
+        audit_cnt = (
+            await session.execute(
+                select(func.count())
+                .select_from(AuditEventRecord)
+                .where(
+                    AuditEventRecord.entity_type == "Ticket",
+                    AuditEventRecord.entity_id == body["ticket_id"],
+                )
+            )
+        ).scalar_one()
+        assert audit_cnt >= 1

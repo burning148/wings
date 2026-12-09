@@ -644,7 +644,11 @@ def build_events_router(
             turn_no = next_turn_no
             thread_id = f"ticket:{ticket_id}:turn:{turn_no}"
             prescreen_dump = prescreen.model_dump(mode="json")
-            execute_inline = payload.execution == "sync" or prescreen.direct_human_takeover
+            execute_inline = (
+                payload.execution == "sync"
+                or prescreen.direct_human_takeover
+                or prescreen.is_overlength
+            )
 
             if db_ticket is None:
                 db_ticket = Ticket(
@@ -924,6 +928,11 @@ def build_events_router(
             turn_no = 1
             thread_id = f"compliance_review:{review_id}:turn:{turn_no}"
             prescreen_dump = prescreen.model_dump(mode="json")
+            execute_inline = (
+                payload.execution == "sync"
+                or prescreen.direct_human_takeover
+                or prescreen.is_overlength
+            )
 
             db_review = ComplianceReview(
                 id=review_id,
@@ -945,7 +954,7 @@ def build_events_router(
                 latest_prescreen_payload=prescreen_dump,
                 guardrail_reasons=list(prescreen.guardrail_reasons),
                 violations_json=[],
-                run_claimed_turn_no=1 if payload.execution == "sync" else 0,
+                run_claimed_turn_no=1 if execute_inline else 0,
                 cumulative_cost_cny=Decimal("0"),
                 is_high_signal=False,
                 high_signal_reason=None,
@@ -986,9 +995,7 @@ def build_events_router(
                     thread_id=thread_id,
                     execution_mode=payload.execution,
                     response_status_code=(
-                        status.HTTP_202_ACCEPTED
-                        if payload.execution == "deferred"
-                        else status.HTTP_200_OK
+                        status.HTTP_200_OK if execute_inline else status.HTTP_202_ACCEPTED
                     ),
                     response_payload=initial_resp.model_dump(mode="json"),
                     occurred_at=occurred_at,
@@ -996,12 +1003,12 @@ def build_events_router(
                 )
             )
 
-        # 2. Deferred mode: return 202 Accepted immediately (<50ms, zero LLM)
-        if payload.execution == "deferred":
+        # 2. Deferred mode (when LLM execution is needed): return 202 Accepted immediately (<50ms)
+        if not execute_inline:
             response.status_code = status.HTTP_202_ACCEPTED
             return initial_resp
 
-        # 3. Sync mode: run full LangGraph ComplianceReview flow and cache redacted response
+        # 3. Inline mode (sync OR zero-LLM overlength / extreme-injection circuit breaker)
         deps = get_workflow_deps()
         run_result = await run_compliance_review_turn(
             deps=deps,
@@ -1011,7 +1018,7 @@ def build_events_router(
         final_resp = ComplianceReviewEventResponse(
             event_id=payload.event_id,
             idempotent_replay=False,
-            execution="sync",
+            execution=payload.execution,
             entity_id=run_result.entity_id,
             review_id=run_result.review_id,
             review_code=run_result.review_code,

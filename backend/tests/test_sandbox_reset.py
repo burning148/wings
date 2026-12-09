@@ -2,19 +2,35 @@
 
 from __future__ import annotations
 
+import json
 import os
+import uuid
 from datetime import date
+from decimal import Decimal
+from pathlib import Path
 
 import httpx
 import psycopg
 import pytest
 from pydantic import SecretStr
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from wings.api.app import create_app
 from wings.api.bootstrap import run_serialized_migrations, to_sync_psycopg_dsn
 from wings.api.config import AppSettings
 from wings.api.probes import ReadinessCheckResult, ReadinessReport
+from wings.compliance_knowledge import sync_compliance_rules
 from wings.domain_ledger import DEMO_SCENARIOS
+from wings.model_gateway import (
+    FakeLLMProviderAdapter,
+    ProviderName,
+    ScriptedResponse,
+    TokenUsage,
+    ToolCall,
+)
+from wings.shared import EvidenceSourceType
+
+CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
 
 DEFAULT_EVAL_DB_URL = (
     "postgresql+psycopg://wings:wings_dev_password_change_me@127.0.0.1:5432/wings_eval"
@@ -224,3 +240,140 @@ async def test_sandbox_reset_idempotently_seeds_10_scenarios_and_preserves_other
             conn.execute("DROP TABLE IF EXISTS langgraph._t2_sandbox_sentinel")
             if created_temp_compliance_rules:
                 conn.execute("DROP TABLE IF EXISTS public.compliance_rules")
+
+
+async def test_sandbox_reset_clears_audit_traces_outbounds_checkpoints_and_resets_budget() -> None:
+    db_url = _get_eval_db_url()
+    if not _postgres_reachable(db_url):
+        pytest.skip("PostgreSQL eval database not reachable in current environment")
+
+    run_serialized_migrations(db_url)
+    sync_dsn = to_sync_psycopg_dsn(db_url)
+
+    engine = create_async_engine(db_url, pool_pre_ping=True)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        async with factory() as session, session.begin():
+            await sync_compliance_rules(session, config_dir=CONFIG_DIR)
+    finally:
+        await engine.dispose()
+
+    fake = FakeLLMProviderAdapter(
+        provider_name=ProviderName.DOUBAO_ARK,
+        script=[
+            ScriptedResponse(
+                tool_calls=[
+                    ToolCall(
+                        id="tc_sb_1",
+                        name="get_worker_shift_attendance",
+                        arguments={"date_from": "2026-04-10", "date_to": "2026-04-12"},
+                    )
+                ],
+                usage=TokenUsage(input_tokens=500, output_tokens=100),
+            ),
+            ScriptedResponse(
+                content=json.dumps(
+                    {
+                        "intent": "attendance_payout_inquiry",
+                        "risk_level": "low",
+                        "summary": "班次正常。",
+                        "proposed_reply": "您好，4月10日班次核定8小时正常。",
+                        "citations": [
+                            {
+                                "source_type": EvidenceSourceType.SHIFT_RECORD.value,
+                                "record_id": "SH-20260410-001",
+                                "verified_facts": {
+                                    "approved_hours": 8.0,
+                                    "attendance_status": "normal",
+                                },
+                            }
+                        ],
+                        "reconcile_action": None,
+                    },
+                    ensure_ascii=False,
+                ),
+                usage=TokenUsage(input_tokens=600, output_tokens=150),
+            ),
+        ],
+    )
+    settings = AppSettings(
+        app_env="demo",
+        allow_sandbox_reset=True,
+        demo_access_token=SecretStr("demo-token-42"),
+        database_url=db_url,
+        config_dir=CONFIG_DIR,
+        frontend_dist_dir=None,
+        use_fake_provider=True,
+    )
+    app = create_app(
+        settings,
+        readiness_probe=_HealthyProbe(),
+        llm_adapters={
+            ProviderName.DOUBAO_ARK: fake,
+            ProviderName.GOOGLE_GEMINI: fake,
+        },
+    )
+    headers = {"Authorization": "Bearer demo-token-42"}
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        # Initial reset so sandbox seed is present
+        init_reset = await client.post("/api/v1/sandbox/reset", headers=headers)
+        assert init_reset.status_code == 200
+
+        # Execute a real Ticket event -> writes trace, audit, outbound, langgraph checkpoint, cost
+        evt_resp = await client.post(
+            "/api/v1/events/ticket-messages",
+            headers=headers,
+            json={
+                "event_id": f"evt-sb-reset-{uuid.uuid4().hex[:8]}",
+                "worker_code": "WK-SH-001",
+                "site_code": "SH-JINGAN-01",
+                "content": "请帮我核对一下4月10日的班次工时。",
+                "occurred_at": "2026-04-15T10:00:00Z",
+                "execution": "sync",
+            },
+        )
+        assert evt_resp.status_code == 200
+
+        cases_before = await client.get("/api/v1/cases", headers=headers)
+        assert cases_before.status_code == 200
+        spend_before = Decimal(cases_before.json()["budget_status"]["daily_spend_cny"])
+        assert spend_before > Decimal("0")
+
+        with psycopg.connect(sync_dsn) as conn:
+            rules_before = conn.execute("SELECT COUNT(*) FROM public.compliance_rules").fetchone()
+            assert rules_before is not None and rules_before[0] > 0
+            traces_before = conn.execute("SELECT COUNT(*) FROM public.agent_run_traces").fetchone()
+            audits_before = conn.execute("SELECT COUNT(*) FROM public.audit_events").fetchone()
+            out_before = conn.execute("SELECT COUNT(*) FROM public.outbound_messages").fetchone()
+            assert traces_before is not None and traces_before[0] > 0
+            assert audits_before is not None and audits_before[0] > 0
+            assert out_before is not None and out_before[0] > 0
+
+        # Now call Reset Sandbox!
+        reset_resp = await client.post("/api/v1/sandbox/reset", headers=headers)
+        assert reset_resp.status_code == 200
+
+        # Verify budget status is back to ¥0
+        cases_after = await client.get("/api/v1/cases", headers=headers)
+        assert cases_after.status_code == 200
+        budget_after = cases_after.json()["budget_status"]
+        assert Decimal(budget_after["daily_spend_cny"]) == Decimal("0")
+        assert Decimal(budget_after["monthly_spend_cny"]) == Decimal("0")
+
+    with psycopg.connect(sync_dsn) as conn:
+        traces_after = conn.execute("SELECT COUNT(*) FROM public.agent_run_traces").fetchone()
+        audits_after = conn.execute("SELECT COUNT(*) FROM public.audit_events").fetchone()
+        out_after = conn.execute("SELECT COUNT(*) FROM public.outbound_messages").fetchone()
+        rules_after = conn.execute("SELECT COUNT(*) FROM public.compliance_rules").fetchone()
+        assert traces_after is not None and traces_after[0] == 0
+        assert audits_after is not None and audits_after[0] == 0
+        assert out_after is not None and out_after[0] == 0
+        assert rules_after is not None and rules_after[0] == rules_before[0]
+
+        has_ckpt = conn.execute("SELECT to_regclass('langgraph.checkpoints')").fetchone()
+        if has_ckpt is not None and has_ckpt[0] is not None:
+            ckpt_after = conn.execute("SELECT COUNT(*) FROM langgraph.checkpoints").fetchone()
+            assert ckpt_after is not None and ckpt_after[0] == 0

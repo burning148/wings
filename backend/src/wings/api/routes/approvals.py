@@ -27,7 +27,7 @@ def build_hitl_router(
     """Create synchronous HITL approval action and entity takeover endpoints."""
     router = APIRouter(
         prefix="/api/v1",
-        tags=["hitl-approvals"],
+        tags=["approvals"],
         dependencies=[Depends(verify_token)],
     )
 

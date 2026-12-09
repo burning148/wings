@@ -3919,7 +3919,7 @@
         },
         "summary": "Execute synchronous HITL approval action (approve/edit_and_approve/reject_and_takeover/escalate)",
         "tags": [
-          "hitl-approvals"
+          "approvals"
         ]
       }
     },
@@ -4401,7 +4401,7 @@
         },
         "summary": "Append-Only Reopen & Amend a closed entity into human_takeover with amending OutboundMessage",
         "tags": [
-          "hitl-approvals"
+          "approvals"
         ]
       }
     },
@@ -4472,7 +4472,7 @@
         },
         "summary": "Submit human-authored OutboundMessage for a human_takeover entity and resolve it",
         "tags": [
-          "hitl-approvals"
+          "approvals"
         ]
       }
     },

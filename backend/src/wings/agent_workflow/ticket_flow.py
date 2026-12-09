@@ -48,6 +48,7 @@ from wings.agent_workflow.ticket_tools import (
     TICKET_TOOL_DEFINITIONS,
     TicketReadOnlyToolExecutor,
 )
+from wings.agent_workflow.tier_routing import select_ticket_model_tier
 from wings.compliance_knowledge import ComplianceKnowledgeService
 from wings.delivery_and_audit import (
     GUARDRAIL_FAILURE_REASONS,
@@ -78,7 +79,6 @@ from wings.model_gateway import (
     GatewayMessage,
     GatewayRequest,
     ModelGateway,
-    ModelTier,
     ProviderCallError,
     StructuredOutputDegradationError,
 )
@@ -494,10 +494,18 @@ async def run_ticket_turn(
 
         try:
             for step_idx in range(1, MAX_REASONING_STEPS + 1):
+                active_tier = select_ticket_model_tier(
+                    prescreen=prescreen,
+                    turn_no=state["turn_no"],
+                    tool_calls_used=tool_calls_used,
+                    has_ledger_discrepancy=has_ledger_discrepancy
+                    or (shift_ot_detected and payout_zero_ot_detected),
+                    has_unlawful_deduction=has_unlawful_deduction,
+                )
                 llm_start_ns = time.time_ns()
                 gw_resp = await deps.model_gateway.invoke(
                     GatewayRequest(
-                        tier=ModelTier.STANDARD,
+                        tier=active_tier,
                         messages=messages,
                         tools=list(TICKET_TOOL_DEFINITIONS),
                         turn_spent_cny=turn_cost,
@@ -507,6 +515,7 @@ async def run_ticket_turn(
                             "entity_id": state["ticket_id"],
                             "turn_no": state["turn_no"],
                             "step": step_idx,
+                            "tier": active_tier.value,
                         },
                     )
                 )
@@ -675,7 +684,7 @@ async def run_ticket_turn(
                 struct_start_ns = time.time_ns()
                 struct_resp = await deps.model_gateway.invoke_structured(
                     GatewayRequest(
-                        tier=ModelTier.STANDARD,
+                        tier=active_tier,
                         messages=messages,
                         turn_spent_cny=turn_cost,
                         ticket_spent_cny=prior_ticket_cost + turn_cost,
@@ -684,6 +693,7 @@ async def run_ticket_turn(
                             "entity_id": state["ticket_id"],
                             "turn_no": state["turn_no"],
                             "stage": "structured_disposition",
+                            "tier": active_tier.value,
                         },
                     ),
                     TicketDispositionDraft,
@@ -1033,12 +1043,11 @@ async def run_ticket_turn(
                 )
             ).scalar_one()
 
-            # 2. Update Ticket state
+            # 2. Update Ticket state (cumulative_cost_cny increments ONLY when trace is inserted)
             db_ticket = (await session.execute(select(Ticket).where(Ticket.id == tid))).scalar_one()
             db_ticket.status = target_status.value
             db_ticket.risk_level = guard.effective_risk_level.value
             db_ticket.guardrail_reasons = list(guard.guardrail_reasons)
-            db_ticket.cumulative_cost_cny = Decimal(db_ticket.cumulative_cost_cny) + turn_cost
             db_ticket.is_high_signal = db_ticket.is_high_signal or is_high_signal
             if high_signal_reason and not db_ticket.high_signal_reason:
                 db_ticket.high_signal_reason = high_signal_reason
@@ -1189,7 +1198,7 @@ async def run_ticket_turn(
                 )
 
             # 4. Append-Only AgentRunTrace with full 5-tuple attribution
-            trace = await audit_repo.append_agent_run_trace(
+            trace, trace_inserted = await audit_repo.append_agent_run_trace_with_status(
                 session,
                 thread_id=state["thread_id"],
                 session_id=tid,
@@ -1210,6 +1219,8 @@ async def run_ticket_turn(
                 known_names=known_names,
                 created_at=now,
             )
+            if trace_inserted:
+                db_ticket.cumulative_cost_cny = Decimal(db_ticket.cumulative_cost_cny) + turn_cost
             trace_id = trace.id
             plan_id = plan.id
 

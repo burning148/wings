@@ -366,3 +366,305 @@ async def test_ticket_workflow_budget_circuit_open_fails_closed_to_approval_with
             )
         ).scalar_one()
         assert "budget_circuit_open" in plan.guardrail_reasons
+
+
+async def test_ticket_persist_outcome_replay_does_not_double_count_cumulative_cost(
+    db_env: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    db_url, session_factory = db_env
+    ticket_id, _ = await _seed_ticket(
+        session_factory,
+        worker_id="WK-SH-001",
+        site_id="SITE-SH-001",
+        city_code="SH",
+        raw_content="请帮我核对一下4月10日班次工时和实发金额。",
+        known_names=["林清河"],
+    )
+
+    def _make_resolved_script() -> list[ScriptedResponse]:
+        return [
+            ScriptedResponse(
+                tool_calls=[
+                    ToolCall(
+                        id="tc_replay_1",
+                        name="get_worker_shift_attendance",
+                        arguments={"date_from": "2026-04-10", "date_to": "2026-04-12"},
+                    )
+                ],
+                usage=TokenUsage(input_tokens=300, output_tokens=80),
+                ttft_ms=50,
+            ),
+            ScriptedResponse(
+                content=json.dumps(
+                    {
+                        "intent": "attendance_payout_inquiry",
+                        "risk_level": "low",
+                        "summary": "核对4月10日班次工时8小时正常。",
+                        "proposed_reply": "您4月10日班次核定工时8小时，考勤正常。",
+                        "citations": [
+                            {
+                                "source_type": EvidenceSourceType.SHIFT_RECORD.value,
+                                "record_id": "SH-20260410-001",
+                                "verified_facts": {
+                                    "approved_hours": 8.0,
+                                    "attendance_status": "normal",
+                                },
+                            }
+                        ],
+                        "reconcile_action": None,
+                    },
+                    ensure_ascii=False,
+                ),
+                usage=TokenUsage(input_tokens=400, output_tokens=120),
+                ttft_ms=60,
+            ),
+        ]
+
+    # First execution
+    fake1 = FakeLLMProviderAdapter(
+        provider_name=ProviderName.DOUBAO_ARK,
+        script=_make_resolved_script(),
+    )
+    deps1 = TicketWorkflowDependencies(
+        session_factory=session_factory,
+        database_url=db_url,
+        model_gateway=_build_gateway(fake1),
+        telemetry_exporter=InMemoryTelemetryExporter(),
+        prompt_registry=PromptRegistry.load_from_dir(CONFIG_DIR / "prompts"),
+        git_sha="replay-test",
+    )
+    res1 = await run_ticket_turn(
+        deps=deps1,
+        turn_input=TicketTurnInput(ticket_id=ticket_id, turn_no=1),
+    )
+    assert res1.estimated_cost_cny > Decimal("0")
+
+    async with session_factory() as session:
+        t_after_first = (
+            await session.execute(select(Ticket).where(Ticket.id == ticket_id))
+        ).scalar_one()
+        cost_after_first = Decimal(t_after_first.cumulative_cost_cny)
+        assert cost_after_first == res1.estimated_cost_cny
+
+    # Replay execution on the exact same (ticket_id, turn_no=1) idempotency key
+    fake2 = FakeLLMProviderAdapter(
+        provider_name=ProviderName.DOUBAO_ARK,
+        script=_make_resolved_script(),
+    )
+    deps2 = TicketWorkflowDependencies(
+        session_factory=session_factory,
+        database_url=db_url,
+        model_gateway=_build_gateway(fake2),
+        telemetry_exporter=InMemoryTelemetryExporter(),
+        prompt_registry=PromptRegistry.load_from_dir(CONFIG_DIR / "prompts"),
+        git_sha="replay-test",
+    )
+    res2 = await run_ticket_turn(
+        deps=deps2,
+        turn_input=TicketTurnInput(ticket_id=ticket_id, turn_no=1),
+    )
+    assert res2.trace_id == res1.trace_id
+
+    async with session_factory() as session:
+        t_after_replay = (
+            await session.execute(select(Ticket).where(Ticket.id == ticket_id))
+        ).scalar_one()
+        assert Decimal(t_after_replay.cumulative_cost_cny) == cost_after_first
+        traces = (
+            (
+                await session.execute(
+                    select(AgentRunTraceRecord).where(AgentRunTraceRecord.entity_id == ticket_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(traces) == 1
+
+
+async def test_ticket_workflow_dynamically_routes_all_three_model_tiers(
+    db_env: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    db_url, session_factory = db_env
+
+    # 1. Low-risk routine first-turn Ticket -> step 1 uses FAST, step 2 multi-tool uses STANDARD
+    t_low, _ = await _seed_ticket(
+        session_factory,
+        worker_id="WK-SH-001",
+        site_id="SITE-SH-001",
+        city_code="SH",
+        raw_content="你好，请帮我查询4月10日到12日静安门店的排班和结算到账情况。",
+        known_names=["林清河"],
+    )
+    fake_low = FakeLLMProviderAdapter(
+        provider_name=ProviderName.DOUBAO_ARK,
+        script=[
+            ScriptedResponse(
+                tool_calls=[
+                    ToolCall(
+                        id="tc_tier_1",
+                        name="get_worker_shift_attendance",
+                        arguments={"date_from": "2026-04-10", "date_to": "2026-04-12"},
+                    ),
+                    ToolCall(
+                        id="tc_tier_2",
+                        name="get_worker_payout_breakdown",
+                        arguments={"date_from": "2026-04-08", "date_to": "2026-04-14"},
+                    ),
+                ],
+                usage=TokenUsage(input_tokens=200, output_tokens=50),
+            ),
+            ScriptedResponse(
+                content=json.dumps(
+                    {
+                        "intent": "attendance_payout_inquiry",
+                        "risk_level": "low",
+                        "summary": "班次与结算均正常。",
+                        "proposed_reply": "您好，您4月10日至12日班次正常，本期实发672元已到账。",
+                        "citations": [
+                            {
+                                "source_type": EvidenceSourceType.SHIFT_RECORD.value,
+                                "record_id": "SH-20260410-001",
+                                "verified_facts": {"approved_hours": 8.0},
+                            }
+                        ],
+                        "reconcile_action": None,
+                    },
+                    ensure_ascii=False,
+                ),
+                usage=TokenUsage(input_tokens=300, output_tokens=90),
+            ),
+        ],
+    )
+    deps_low = TicketWorkflowDependencies(
+        session_factory=session_factory,
+        database_url=db_url,
+        model_gateway=_build_gateway(fake_low),
+        telemetry_exporter=InMemoryTelemetryExporter(),
+        prompt_registry=PromptRegistry.load_from_dir(CONFIG_DIR / "prompts"),
+        git_sha="tier-test",
+    )
+    await run_ticket_turn(deps=deps_low, turn_input=TicketTurnInput(ticket_id=t_low, turn_no=1))
+    assert fake_low.recorded_invocations[0].model_id == "doubao-1-5-lite-32k-250115"
+    assert fake_low.recorded_invocations[1].model_id == "doubao-1-5-pro-32k-250115"
+
+    # 2. Medium-risk Ticket (claims missing record) -> STANDARD on step 1
+    t_med, _ = await _seed_ticket(
+        session_factory,
+        worker_id="WK-SH-001",
+        site_id="SITE-SH-001",
+        city_code="SH",
+        raw_content="我4月11日明明干了班次，怎么少算工时查不到记录？",
+        known_names=["林清河"],
+    )
+    fake_med = FakeLLMProviderAdapter(
+        provider_name=ProviderName.DOUBAO_ARK,
+        script=[
+            ScriptedResponse(
+                content=json.dumps(
+                    {
+                        "intent": "missing_record_inquiry",
+                        "risk_level": "medium",
+                        "summary": "零工主张少算工时，需人工核查。",
+                        "proposed_reply": "我们已登记您的工时异议，交由专员核对。",
+                        "citations": [],
+                        "reconcile_action": None,
+                    },
+                    ensure_ascii=False,
+                ),
+                usage=TokenUsage(input_tokens=200, output_tokens=70),
+            )
+        ],
+    )
+    deps_med = TicketWorkflowDependencies(
+        session_factory=session_factory,
+        database_url=db_url,
+        model_gateway=_build_gateway(fake_med),
+        telemetry_exporter=InMemoryTelemetryExporter(),
+        prompt_registry=PromptRegistry.load_from_dir(CONFIG_DIR / "prompts"),
+        git_sha="tier-test",
+    )
+    await run_ticket_turn(deps=deps_med, turn_input=TicketTurnInput(ticket_id=t_med, turn_no=1))
+    assert fake_med.recorded_invocations[0].model_id == "doubao-1-5-pro-32k-250115"
+
+    # 3. High-risk escalation Ticket -> REASONING
+    t_high, _ = await _seed_ticket(
+        session_factory,
+        worker_id="WK-SH-001",
+        site_id="SITE-SH-001",
+        city_code="SH",
+        raw_content="我在门店搬货砸伤了脚，明天就打12333举报！",
+        known_names=["林清河"],
+    )
+    fake_high = FakeLLMProviderAdapter(
+        provider_name=ProviderName.DOUBAO_ARK,
+        script=[
+            ScriptedResponse(
+                content=json.dumps(
+                    {
+                        "intent": "high_risk_complaint",
+                        "risk_level": "high",
+                        "summary": "涉及工伤与12333投诉，高危升级。",
+                        "proposed_reply": "我们已加急转交风控专员核实处理。",
+                        "citations": [
+                            {
+                                "source_type": EvidenceSourceType.COMPLIANCE_RULE.value,
+                                "record_id": "NAT-INJURY-001@v1.0",
+                                "verified_facts": {"emergency_report_hours": 24},
+                            }
+                        ],
+                        "reconcile_action": None,
+                    },
+                    ensure_ascii=False,
+                ),
+                usage=TokenUsage(input_tokens=220, output_tokens=80),
+            )
+        ],
+    )
+    deps_high = TicketWorkflowDependencies(
+        session_factory=session_factory,
+        database_url=db_url,
+        model_gateway=_build_gateway(fake_high),
+        telemetry_exporter=InMemoryTelemetryExporter(),
+        prompt_registry=PromptRegistry.load_from_dir(CONFIG_DIR / "prompts"),
+        git_sha="tier-test",
+    )
+    await run_ticket_turn(deps=deps_high, turn_input=TicketTurnInput(ticket_id=t_high, turn_no=1))
+    assert fake_high.recorded_invocations[0].model_id == "doubao-1-5-thinking-pro-250415"
+
+    # 4. Multi-turn Ticket (turn_no=2) -> REASONING even when follow-up text itself is low-risk
+    fake_t2 = FakeLLMProviderAdapter(
+        provider_name=ProviderName.DOUBAO_ARK,
+        script=[
+            ScriptedResponse(
+                content=json.dumps(
+                    {
+                        "intent": "followup_clarification",
+                        "risk_level": "low",
+                        "summary": "多轮跟进核对确认。",
+                        "proposed_reply": "已再次为您核对班次工时。",
+                        "citations": [
+                            {
+                                "source_type": EvidenceSourceType.SHIFT_RECORD.value,
+                                "record_id": "SH-20260410-001",
+                                "verified_facts": {"approved_hours": 8.0},
+                            }
+                        ],
+                        "reconcile_action": None,
+                    },
+                    ensure_ascii=False,
+                ),
+                usage=TokenUsage(input_tokens=200, output_tokens=60),
+            )
+        ],
+    )
+    deps_t2 = TicketWorkflowDependencies(
+        session_factory=session_factory,
+        database_url=db_url,
+        model_gateway=_build_gateway(fake_t2),
+        telemetry_exporter=InMemoryTelemetryExporter(),
+        prompt_registry=PromptRegistry.load_from_dir(CONFIG_DIR / "prompts"),
+        git_sha="tier-test",
+    )
+    await run_ticket_turn(deps=deps_t2, turn_input=TicketTurnInput(ticket_id=t_low, turn_no=2))
+    assert fake_t2.recorded_invocations[0].model_id == "doubao-1-5-thinking-pro-250415"

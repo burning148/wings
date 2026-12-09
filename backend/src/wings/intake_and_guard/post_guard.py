@@ -12,10 +12,18 @@ Zero DB, zero LLM imports. Enforces:
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
+from functools import lru_cache
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from wings.compliance_knowledge import (
+    ComplianceRuleCatalog,
+    ComplianceRuleSpec,
+    ComplianceRuleView,
+    load_compliance_rule_catalog,
+)
 from wings.intake_and_guard.prescreen import PreScreenResult
 from wings.shared import (
     ActorRole,
@@ -68,14 +76,44 @@ def _empty_violations() -> list[ComplianceViolation]:
     return []
 
 
+def _empty_compliance_rules() -> list[ComplianceRuleView]:
+    return []
+
+
+@lru_cache(maxsize=1)
+def _load_default_rule_catalog() -> ComplianceRuleCatalog:
+    """Cache the Git-versioned ComplianceRule catalog for pure deterministic lookups."""
+    return load_compliance_rule_catalog()
+
+
+def _resolve_tax_compliance_rule(
+    param_key: str,
+    provided_rules: Sequence[ComplianceRuleView],
+) -> ComplianceRuleView | ComplianceRuleSpec | None:
+    """Resolve authoritative tax_compliance rule metadata dynamically (zero hardcoded constants)."""
+    for view in provided_rules:
+        if view.category == "tax_compliance" and param_key in view.numeric_params:
+            return view
+    catalog = _load_default_rule_catalog()
+    for spec in catalog.rules:
+        if spec.category == "tax_compliance" and param_key in spec.numeric_params:
+            return spec
+    return None
+
+
 def _verify_citations_against_allowed(
     *,
     llm_citations: list[EvidenceCitation],
     prescreen: PreScreenResult,
     allowed_evidence_index: list[AllowedEvidenceItem],
+    prior_verified_evidence: Sequence[AllowedEvidenceItem] = (),
 ) -> tuple[list[EvidenceCitation], bool]:
     allowed_map: dict[tuple[EvidenceSourceType, str], dict[str, CitationFactValue]] = {}
-    for item in [*prescreen.preinjected_evidence, *allowed_evidence_index]:
+    for item in [
+        *prescreen.preinjected_evidence,
+        *prior_verified_evidence,
+        *allowed_evidence_index,
+    ]:
         key = (item.source_type, item.record_id)
         merged = allowed_map.setdefault(key, {})
         merged.update(item.verified_facts)
@@ -219,64 +257,13 @@ def evaluate_post_guardrail(data: PostGuardInput) -> PostGuardResult:
         force_hitl = True
         effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.MEDIUM)
 
-    # 6. Build authoritative allowed evidence map (prescreen ∪ prior verified ∪ current tools)
-    allowed_map: dict[tuple[EvidenceSourceType, str], dict[str, CitationFactValue]] = {}
-    for item in [
-        *prescreen.preinjected_evidence,
-        *data.prior_verified_evidence,
-        *data.allowed_evidence_index,
-    ]:
-        key = (item.source_type, item.record_id)
-        merged = allowed_map.setdefault(key, {})
-        merged.update(item.verified_facts)
-
-    # 7. Exact EvidenceCitation verification (existence + exact key numeric/status/rule-version)
-    verified_citations: list[EvidenceCitation] = []
-    citation_mismatch_detected = False
-
-    for citation in data.llm_citations:
-        key = (citation.source_type, citation.record_id.strip())
-        if citation.source_type == EvidenceSourceType.COMPLIANCE_RULE and "@" not in key[1]:
-            citation_mismatch_detected = True
-            verified_citations.append(
-                citation.model_copy(
-                    update={"verification_status": EvidenceVerificationStatus.CITATION_MISMATCH}
-                )
-            )
-            continue
-
-        expected_facts = allowed_map.get(key)
-        if expected_facts is None:
-            citation_mismatch_detected = True
-            verified_citations.append(
-                citation.model_copy(
-                    update={"verification_status": EvidenceVerificationStatus.CITATION_MISMATCH}
-                )
-            )
-            continue
-
-        facts_ok = True
-        for fact_key, claimed_val in citation.verified_facts.items():
-            if fact_key not in expected_facts:
-                facts_ok = False
-                break
-            if not _facts_match_exact(expected_facts[fact_key], claimed_val):
-                facts_ok = False
-                break
-
-        if not facts_ok:
-            citation_mismatch_detected = True
-            verified_citations.append(
-                citation.model_copy(
-                    update={"verification_status": EvidenceVerificationStatus.CITATION_MISMATCH}
-                )
-            )
-        else:
-            verified_citations.append(
-                citation.model_copy(
-                    update={"verification_status": EvidenceVerificationStatus.VERIFIED}
-                )
-            )
+    # 6. Exact EvidenceCitation verification (prescreen ∪ prior verified ∪ current tools)
+    verified_citations, citation_mismatch_detected = _verify_citations_against_allowed(
+        llm_citations=data.llm_citations,
+        prescreen=prescreen,
+        allowed_evidence_index=data.allowed_evidence_index,
+        prior_verified_evidence=data.prior_verified_evidence,
+    )
 
     if citation_mismatch_detected:
         reasons.append("citation_mismatch")
@@ -382,6 +369,7 @@ class CompliancePostGuardInput(BaseModel):
     active_employee_overlap_count: int = 0
     settlement_batch_audited: bool = False
     has_unresolved_previous_violations: bool = False
+    tax_compliance_rules: list[ComplianceRuleView] = Field(default_factory=_empty_compliance_rules)
     known_names: list[str] = Field(default_factory=list)
     llm_failure_reason: str | None = None
 
@@ -520,33 +508,39 @@ def evaluate_compliance_post_guardrail(data: CompliancePostGuardInput) -> Compli
         reasons.append("four_flow_gap_detected")
         force_hitl = True
         effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.HIGH)
-        if "NAT-TAX-810-01@v1.0" not in covered_rule_refs:
+        four_flow_rule = _resolve_tax_compliance_rule(
+            "required_flows_count", data.tax_compliance_rules
+        )
+        if four_flow_rule is not None and four_flow_rule.rule_ref not in covered_rule_refs:
             effective_violations.append(
                 ComplianceViolation(
                     excerpt=f"四流合一缺口: {', '.join(data.four_flow_gaps)}",
-                    rule_ref="NAT-TAX-810-01@v1.0",
-                    severity=RiskLevel.HIGH,
-                    reason="结算批次未满足合同流、业务履约流、资金流与发票流四流合一核验要求。",
-                    rewrite_suggestion="补齐真实协议、逐笔班次履约记录并统一付款主体、受票主体与合规开票品目后重新提交复审。",
+                    rule_ref=four_flow_rule.rule_ref,
+                    severity=four_flow_rule.min_risk_level,
+                    reason=four_flow_rule.summary,
+                    rewrite_suggestion=four_flow_rule.rewrite_guidance,
                 )
             )
-            covered_rule_refs.add("NAT-TAX-810-01@v1.0")
+            covered_rule_refs.add(four_flow_rule.rule_ref)
 
     if data.active_employee_overlap_count > 0:
         reasons.append("formal_employee_overlap_detected")
         force_hitl = True
         effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.HIGH)
-        if "NAT-TAX-810-02@v1.0" not in covered_rule_refs:
+        overlap_rule = _resolve_tax_compliance_rule(
+            "allowed_formal_employee_overlap_count", data.tax_compliance_rules
+        )
+        if overlap_rule is not None and overlap_rule.rule_ref not in covered_rule_refs:
             effective_violations.append(
                 ComplianceViolation(
                     excerpt=f"受票企业正式在册员工重叠人数: {data.active_employee_overlap_count}",
-                    rule_ref="NAT-TAX-810-02@v1.0",
-                    severity=RiskLevel.HIGH,
-                    reason="结算批次包含与受票企业正式在册员工花名册重叠的人员，严禁通过灵活用工通道代发薪资。",
-                    rewrite_suggestion="立即剔除全部在册正式员工重叠名单，相关人员薪酬须走企业自有工资薪金及社保通道发放。",
+                    rule_ref=overlap_rule.rule_ref,
+                    severity=overlap_rule.min_risk_level,
+                    reason=overlap_rule.summary,
+                    rewrite_suggestion=overlap_rule.rewrite_guidance,
                 )
             )
-            covered_rule_refs.add("NAT-TAX-810-02@v1.0")
+            covered_rule_refs.add(overlap_rule.rule_ref)
 
     if (
         data.review_type == ComplianceReviewType.SETTLEMENT_BATCH

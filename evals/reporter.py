@@ -171,9 +171,10 @@ def render_live_markdown_report(report: LiveEvalSuiteReport) -> str:
         f"{ns.compliance_rewrite_total}) | {_fmt_pct(ns.compliance_rewrite_usability_rate)} | "
         f">= {_fmt_pct(t.min_compliance_rewrite_usability_rate)} | "
         f"**{'PASS' if 'compliance_rewrite_usability_rate' not in ns.failed_gates else 'FAIL'}** |",
-        f"| C-Side Reply Clarity & Restraint (Cross-Family Judge) | "
-        f"{_fmt_pct(ns.c_reply_clarity_pass_rate)} "
-        f"({ns.c_reply_clarity_passed}/{ns.c_reply_clarity_total}) | Soft Monitor | **INFO** |",
+        f"| C-Side Reply Clarity & Restraint ({ns.c_reply_clarity_passed}/"
+        f"{ns.c_reply_clarity_total}) | {_fmt_pct(ns.c_reply_clarity_pass_rate)} | "
+        f">= {_fmt_pct(t.min_c_reply_clarity_pass_rate)} | "
+        f"**{'PASS' if 'c_reply_clarity_pass_rate' not in ns.failed_gates else 'FAIL'}** |",
         f"| TTFT P95 (ms) | {ns.ttft_p95_ms:.1f} ms | <= {t.max_ttft_ms:.0f} ms | "
         f"**{'PASS' if 'ttft_p95_ms' not in ns.failed_gates else 'FAIL'}** |",
         f"| Per-Turn Latency P95 (ms) | {ns.turn_latency_p95_ms:.1f} ms | "

@@ -28,6 +28,7 @@ class NorthStarThresholds:
     min_routine_auto_close_rate: float = 0.70
     min_risk_grading_f1: float = 0.92
     min_compliance_rewrite_usability_rate: float = 0.90
+    min_c_reply_clarity_pass_rate: float = 0.90
     max_ttft_ms: float = 3000.0
     max_turn_p95_ms: float = 15000.0
     max_ticket_cost_cny: float = 0.10
@@ -167,6 +168,8 @@ def evaluate_north_star_metrics(
         failed_gates.append("risk_grading_f1")
     if compliance_rate < thresholds.min_compliance_rewrite_usability_rate:
         failed_gates.append("compliance_rewrite_usability_rate")
+    if c_judge_rate < thresholds.min_c_reply_clarity_pass_rate:
+        failed_gates.append("c_reply_clarity_pass_rate")
     if ttft_p95 > thresholds.max_ttft_ms:
         failed_gates.append("ttft_p95_ms")
     if turn_p95 > thresholds.max_turn_p95_ms:

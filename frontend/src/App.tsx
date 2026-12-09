@@ -94,7 +94,7 @@ export function App() {
 
   const [activeTab, setActiveTab] = useState<WorkbenchTab>("approvals");
   const [actorRole, setActorRole] = useState<ActorRole>(() => loadInitialRole());
-  const [onlyMyRole, setOnlyMyRole] = useState(false);
+  const [onlyMyRole, setOnlyMyRole] = useState(true);
 
   const [systemInfo, setSystemInfo] = useState<SystemInfoResponse | null>(null);
   const [scenarios, setScenarios] = useState<SandboxScenarioItem[]>([]);

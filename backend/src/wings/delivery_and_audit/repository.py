@@ -165,7 +165,7 @@ class DeliveryAuditRepository:
         ).scalar_one()
         return record
 
-    async def append_agent_run_trace(
+    async def append_agent_run_trace_with_status(
         self,
         session: AsyncSession,
         *,
@@ -187,8 +187,8 @@ class DeliveryAuditRepository:
         idempotency_key: IdempotencyKey,
         known_names: Sequence[str] = (),
         created_at: datetime | None = None,
-    ) -> AgentRunTraceRecord:
-        """Idempotently append a redacted AgentRunTrace with full version attribution 5-tuple."""
+    ) -> tuple[AgentRunTraceRecord, bool]:
+        """Idempotently append an AgentRunTrace and return `(record, newly_inserted)`."""
         storage_key = idempotency_key.storage_key
         existing = (
             await session.execute(
@@ -198,7 +198,7 @@ class DeliveryAuditRepository:
             )
         ).scalar_one_or_none()
         if existing is not None:
-            return existing
+            return existing, False
 
         redacted_spans = cast(
             list[dict[str, Any]],
@@ -242,8 +242,9 @@ class DeliveryAuditRepository:
                 created_at=now,
             )
             .on_conflict_do_nothing(index_elements=["idempotency_key"])
+            .returning(AgentRunTraceRecord.id)
         )
-        await session.execute(stmt)
+        inserted_id = (await session.execute(stmt)).scalar_one_or_none()
         await session.flush()
 
         record = (
@@ -253,6 +254,53 @@ class DeliveryAuditRepository:
                 )
             )
         ).scalar_one()
+        return record, inserted_id is not None
+
+    async def append_agent_run_trace(
+        self,
+        session: AsyncSession,
+        *,
+        thread_id: str,
+        session_id: str,
+        entity_type: str,
+        entity_id: str,
+        turn_no: int,
+        status: TraceStatus,
+        failure_reason: str | None,
+        step_spans: Sequence[Mapping[str, Any]],
+        ttft_ms: int,
+        total_ms: int,
+        input_tokens: int,
+        output_tokens: int,
+        cached_input_tokens: int,
+        estimated_cost_cny: Decimal,
+        attribution: VersionAttribution,
+        idempotency_key: IdempotencyKey,
+        known_names: Sequence[str] = (),
+        created_at: datetime | None = None,
+    ) -> AgentRunTraceRecord:
+        """Idempotently append a redacted AgentRunTrace with full version attribution 5-tuple."""
+        record, _ = await self.append_agent_run_trace_with_status(
+            session,
+            thread_id=thread_id,
+            session_id=session_id,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            turn_no=turn_no,
+            status=status,
+            failure_reason=failure_reason,
+            step_spans=step_spans,
+            ttft_ms=ttft_ms,
+            total_ms=total_ms,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cached_input_tokens=cached_input_tokens,
+            estimated_cost_cny=estimated_cost_cny,
+            attribution=attribution,
+            idempotency_key=idempotency_key,
+            known_names=known_names,
+            created_at=created_at,
+        )
         return record
 
     async def list_outbound_messages(

@@ -51,7 +51,7 @@ export function ApprovalQueueSidebar({
               data-testid="only-my-role-checkbox"
               onChange={(e) => onToggleOnlyMyRole(e.target.checked)}
             />
-            仅看我审
+            仅看指派给我
           </label>
           <button
             type="button"
@@ -68,10 +68,16 @@ export function ApprovalQueueSidebar({
       <div className="flex-1 scroll-y" data-testid="approval-queue-list">
         {visibleItems.length === 0 ? (
           <div style={{ padding: "28px 14px", textAlign: "center" }} className="muted">
-            <div style={{ marginBottom: 6 }}>当前视角下暂无待审批单据</div>
-            <div style={{ fontSize: 11.5 }}>
-              可点击右上角「事件仿真投递器」投递 10 个预置高信号剧本
-            </div>
+            <div style={{ marginBottom: 6 }}>当前角色视角下暂无指派给我的待审批单据</div>
+            {onlyMyRole && items.length > 0 ? (
+              <div style={{ fontSize: 11.5 }}>
+                其他角色有 {items.length} 条待审批单据，可取消勾选「仅看指派给我」以只读检视全部角色队列
+              </div>
+            ) : (
+              <div style={{ fontSize: 11.5 }}>
+                可点击右上角「事件仿真投递器」投递 10 个预置高信号剧本
+              </div>
+            )}
           </div>
         ) : (
           visibleItems.map((item) => {

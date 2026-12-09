@@ -297,6 +297,9 @@ async def test_search_compliance_rules_category_filter_and_top_k_cap(
         ("加班费倍率", "杭州"),
         ("最低工资", "GZ"),
         ("北京最低小时工资标准", None),
+        ("北京和上海两地用工", None),
+        ("北京和上海两地用工", "SH"),
+        ("深圳与杭州门店最低时薪", "SZ"),
     ],
 )
 async def test_search_compliance_rules_fail_closed_on_unsupported_jurisdiction(

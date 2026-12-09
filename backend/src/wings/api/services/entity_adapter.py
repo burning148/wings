@@ -1,7 +1,4 @@
-"""Canonical entity lookup and state-transition adapter for Ticket and ComplianceReview.
-
-Designed so `Ticket` works immediately and `ComplianceReview` plugs in seamlessly once merged.
-"""
+"""Canonical entity lookup and state-transition adapter for Ticket and ComplianceReview."""
 
 from __future__ import annotations
 
@@ -14,8 +11,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from wings import domain_ledger
-from wings.domain_ledger import Client, Site, Ticket, TicketMessage, Worker
+from wings.domain_ledger import Client, ComplianceReview, Site, Ticket, TicketMessage, Worker
 from wings.shared import (
     ComplianceReviewStatus,
     ComplianceVerdict,
@@ -44,11 +40,6 @@ def normalize_entity_type(raw: str) -> CanonicalEntityType:
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         detail=f"Unsupported entity_type '{raw}'. Expected 'Ticket' or 'ComplianceReview'.",
     )
-
-
-def get_compliance_review_model() -> type[Any] | None:
-    """Return ComplianceReview ORM model if present in domain_ledger (plugged in by T6)."""
-    return getattr(domain_ledger, "ComplianceReview", None)
 
 
 @dataclass(slots=True)
@@ -168,39 +159,44 @@ async def load_entity_for_update(
             client_code=client.client_code if client is not None else None,
         )
 
-    cr_model = get_compliance_review_model()
-    if cr_model is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"ComplianceReview '{entity_id}' not found",
-        )
     cr_row = (
-        await session.execute(select(cr_model).where(cr_model.id == entity_id).with_for_update())
+        await session.execute(
+            select(ComplianceReview).where(ComplianceReview.id == entity_id).with_for_update()
+        )
     ).scalar_one_or_none()
     if cr_row is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"ComplianceReview '{entity_id}' not found",
         )
-    client_obj: Client | None = None
-    client_id = getattr(cr_row, "client_id", None)
-    if isinstance(client_id, str):
-        client_obj = (
-            await session.execute(select(Client).where(Client.id == client_id))
-        ).scalar_one_or_none()
+    client_obj = (
+        await session.execute(select(Client).where(Client.id == cr_row.client_id))
+    ).scalar_one_or_none()
     site_obj: Site | None = None
-    site_id = getattr(cr_row, "site_id", None)
-    if isinstance(site_id, str):
+    if cr_row.site_id is not None:
         site_obj = (
-            await session.execute(select(Site).where(Site.id == site_id))
+            await session.execute(select(Site).where(Site.id == cr_row.site_id))
         ).scalar_one_or_none()
+
+    worker_name_rows = (
+        (
+            await session.execute(
+                select(Worker.real_name)
+                .join(Site, Worker.primary_site_id == Site.id)
+                .where(Site.client_id == cr_row.client_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    known_names = list(dict.fromkeys(name for name in worker_name_rows if name))
 
     return LoadedEntity(
         entity_type="ComplianceReview",
-        entity_id=str(cr_row.id),
+        entity_id=cr_row.id,
         record=cr_row,
-        known_names=[],
-        subject_code=client_obj.client_code if client_obj is not None else str(cr_row.id),
+        known_names=known_names,
+        subject_code=client_obj.client_code if client_obj is not None else cr_row.id,
         subject_masked_name=client_obj.name if client_obj is not None else "Client",
         site_code=site_obj.site_code if site_obj is not None else None,
         site_name=site_obj.name if site_obj is not None else None,

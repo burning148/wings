@@ -13,7 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from wings.api.services.entity_adapter import (
     CanonicalEntityType,
-    get_compliance_review_model,
     normalize_entity_type,
 )
 from wings.delivery_and_audit import (
@@ -28,6 +27,7 @@ from wings.delivery_and_audit import (
 from wings.domain_ledger import (
     ApprovalRequest,
     Client,
+    ComplianceReview,
     DispositionPlan,
     Site,
     Ticket,
@@ -471,21 +471,20 @@ class WorkbenchQueryService:
 
             cr_ids = [appr.entity_id for appr, _ in rows if appr.entity_type == "ComplianceReview"]
             cr_meta: dict[str, tuple[str, str]] = {}
-            cr_model = get_compliance_review_model()
-            if cr_ids and cr_model is not None:
+            if cr_ids:
                 c_rows = (
                     await session.execute(
                         select(
-                            cr_model.id,
-                            cr_model.status,
-                            cr_model.review_type,
+                            ComplianceReview.id,
+                            ComplianceReview.status,
+                            ComplianceReview.review_type,
                             Client.client_code,
                             Client.name,
                             Site.site_code,
                         )
-                        .join(Client, cr_model.client_id == Client.id)
-                        .outerjoin(Site, cr_model.site_id == Site.id)
-                        .where(cr_model.id.in_(cr_ids))
+                        .join(Client, ComplianceReview.client_id == Client.id)
+                        .outerjoin(Site, ComplianceReview.site_id == Site.id)
+                        .where(ComplianceReview.id.in_(cr_ids))
                     )
                 ).all()
                 for cid, cstatus, rtype, ccode, cname, scode in c_rows:
@@ -764,18 +763,19 @@ class WorkbenchQueryService:
                     )
 
             # 2. ComplianceReview seamless integration
-            cr_model = get_compliance_review_model()
-            if cr_model is not None and norm_entity_type in (None, "ComplianceReview"):
+            if norm_entity_type in (None, "ComplianceReview"):
                 cr_stmt = (
-                    select(cr_model, Client, Site)
-                    .join(Client, cr_model.client_id == Client.id)
-                    .outerjoin(Site, cr_model.site_id == Site.id)
-                    .order_by(cr_model.updated_at.desc(), cr_model.created_at.desc())
+                    select(ComplianceReview, Client, Site)
+                    .join(Client, ComplianceReview.client_id == Client.id)
+                    .outerjoin(Site, ComplianceReview.site_id == Site.id)
+                    .order_by(
+                        ComplianceReview.updated_at.desc(), ComplianceReview.created_at.desc()
+                    )
                 )
                 if entity_status:
-                    cr_stmt = cr_stmt.where(cr_model.status == entity_status.strip())
+                    cr_stmt = cr_stmt.where(ComplianceReview.status == entity_status.strip())
                 if risk_level is not None:
-                    cr_stmt = cr_stmt.where(cr_model.risk_level == risk_level.value)
+                    cr_stmt = cr_stmt.where(ComplianceReview.risk_level == risk_level.value)
                 cr_rows = (await session.execute(cr_stmt)).all()
                 cr_ids_list = [str(cr.id) for cr, _, _ in cr_rows]
 
@@ -1022,15 +1022,7 @@ class WorkbenchQueryService:
             if entity_type == "Ticket":
                 return await self._build_ticket_detail(session, ticket_id=entity_id, now=now)
 
-            cr_model = get_compliance_review_model()
-            if cr_model is None:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail=f"ComplianceReview '{entity_id}' not found",
-                )
-            return await self._build_compliance_review_detail(
-                session, cr_model=cr_model, review_id=entity_id, now=now
-            )
+            return await self._build_compliance_review_detail(session, review_id=entity_id, now=now)
 
     async def _build_ticket_detail(
         self,
@@ -1333,16 +1325,15 @@ class WorkbenchQueryService:
         self,
         session: AsyncSession,
         *,
-        cr_model: type[Any],
         review_id: str,
         now: datetime,
     ) -> CaseDetailResponse:
         row = (
             await session.execute(
-                select(cr_model, Client, Site)
-                .join(Client, cr_model.client_id == Client.id)
-                .outerjoin(Site, cr_model.site_id == Site.id)
-                .where(cr_model.id == review_id)
+                select(ComplianceReview, Client, Site)
+                .join(Client, ComplianceReview.client_id == Client.id)
+                .outerjoin(Site, ComplianceReview.site_id == Site.id)
+                .where(ComplianceReview.id == review_id)
             )
         ).first()
         if row is None:

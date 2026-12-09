@@ -399,6 +399,32 @@ class HitlApprovalService:
                         detail="edit_and_approve requires a non-empty proposed_reply",
                     )
 
+                current_approval_risk = RiskLevel(approval.risk_level)
+                if (
+                    payload.risk_level is not None
+                    and RiskLevel.escalate(current_approval_risk, payload.risk_level)
+                    != payload.risk_level
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail=(
+                            "Risk downgrade forbidden: cannot lower risk_level from "
+                            f"'{current_approval_risk.value}' to '{payload.risk_level.value}' "
+                            "during edit_and_approve."
+                        ),
+                    )
+
+                effective_risk = payload.risk_level or current_approval_risk
+                if actor_role == ActorRole.CASE_SPECIALIST and effective_risk == RiskLevel.HIGH:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail=(
+                            "Role gate violation: CaseSpecialist cannot approve a high-risk "
+                            "disposition via edit_and_approve; use 'escalate' so "
+                            "ComplianceReviewer approves high-risk dispositions."
+                        ),
+                    )
+
                 raw_edited_reply = payload.proposed_reply.strip()
                 redacted_final_reply = self._redactor.redact_text(
                     raw_edited_reply, known_names=known_names
@@ -425,7 +451,6 @@ class HitlApprovalService:
                 )
 
                 original_risk = RiskLevel(plan.risk_level)
-                effective_risk = payload.risk_level or RiskLevel(approval.risk_level)
                 original_verdict_raw = getattr(entity.record, "verdict", None)
                 if original_verdict_raw is None and isinstance(plan.reconcile_action, dict):
                     original_verdict_raw = plan.reconcile_action.get("proposed_verdict")

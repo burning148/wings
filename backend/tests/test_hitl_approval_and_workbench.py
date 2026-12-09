@@ -465,13 +465,13 @@ async def test_edit_and_approve_persists_diff_label_redacts_pii_and_skips_llm(
                     "您好林清河，我们已核实您1月2日静安门店排班缺漏情况，"
                     "请联系专员核对（勿拨打13800001001），补录将在2个工作日内完成并同步发放至尾号银行卡6222020000001001。"
                 ),
-                "risk_level": "high",
+                "risk_level": "medium",
                 "reconcile_action": {
                     "action": "backfill_missing_shift",
                     "shift_date": "2026-01-02",
                     "approved_hours": 8,
                 },
-                "decision_note": "已补充明确补录时效并升级风险标记",
+                "decision_note": "已补充明确补录时效并更新核对动作",
             },
         )
         assert edit_resp.status_code == 200
@@ -486,7 +486,6 @@ async def test_edit_and_approve_persists_diff_label_redacts_pii_and_skips_llm(
         assert body["high_signal_tag"] == HighSignalCategory.SUBSTANTIAL_EDIT_APPROVE.value
         assert body["edit_diff"]["is_substantial_edit"] is True
         assert "proposed_reply" in body["edit_diff"]["changed_fields"]
-        assert "risk_level" in body["edit_diff"]["changed_fields"]
         assert "reconcile_action" in body["edit_diff"]["changed_fields"]
 
         # Verify ZERO raw synthetic PII in OutboundMessage, AuditEvent, and ApprovalRequest
@@ -1153,3 +1152,281 @@ async def test_minor_edit_and_approve_not_high_signal_and_one_step_takeover_and_
             await session.execute(select(Ticket).where(Ticket.id == med1["ticket_id"]))
         ).scalar_one()
         assert t1_row.is_high_signal is False
+
+
+async def test_edit_and_approve_rejects_downgrade_422_and_specialist_high_403(
+    eval_db: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    db_url, session_factory = eval_db
+    fake = FakeLLMProviderAdapter(
+        provider_name=ProviderName.DOUBAO_ARK,
+        script=[*_high_risk_script(), *_medium_empty_shift_script()],
+    )
+    app = _make_test_app(db_url=db_url, fake_adapter=fake)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        high = await _create_high_risk_pending_ticket(client)
+        med = await _create_medium_risk_pending_ticket(client)
+
+        async with session_factory() as session:
+            high_audits_before = (
+                await session.execute(
+                    select(func.count())
+                    .select_from(AuditEventRecord)
+                    .where(AuditEventRecord.entity_id == high["ticket_id"])
+                )
+            ).scalar_one()
+            med_audits_before = (
+                await session.execute(
+                    select(func.count())
+                    .select_from(AuditEventRecord)
+                    .where(AuditEventRecord.entity_id == med["ticket_id"])
+                )
+            ).scalar_one()
+
+        # 1. ComplianceReviewer attempting risk downgrade high -> medium or high -> low => 422
+        for downgraded in ("medium", "low"):
+            resp = await client.post(
+                f"/api/v1/approvals/{high['approval_request_id']}/actions",
+                headers={"X-Wings-Actor-Role": ActorRole.COMPLIANCE_REVIEWER.value},
+                json={
+                    "action": "edit_and_approve",
+                    "proposed_reply": "尝试调低风险等级后放行。",
+                    "risk_level": downgraded,
+                },
+            )
+            assert resp.status_code == 422
+
+        # 2. CaseSpecialist attempting risk downgrade medium -> low => 422
+        resp_med_down = await client.post(
+            f"/api/v1/approvals/{med['approval_request_id']}/actions",
+            headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
+            json={
+                "action": "edit_and_approve",
+                "proposed_reply": "尝试将中风险降为低风险。",
+                "risk_level": "low",
+            },
+        )
+        assert resp_med_down.status_code == 422
+
+        # 3. CaseSpecialist attempting to escalate to high & approve directly => 403
+        resp_cs_high = await client.post(
+            f"/api/v1/approvals/{med['approval_request_id']}/actions",
+            headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
+            json={
+                "action": "edit_and_approve",
+                "proposed_reply": "处置专员尝试直接批准高风险处置。",
+                "risk_level": "high",
+            },
+        )
+        assert resp_cs_high.status_code == 403
+        assert "escalate" in resp_cs_high.json()["detail"].lower()
+
+    # Verify ZERO DB mutation for both approvals/entities
+    async with session_factory() as session:
+        high_appr = (
+            await session.execute(
+                select(ApprovalRequest).where(ApprovalRequest.id == high["approval_request_id"])
+            )
+        ).scalar_one()
+        assert high_appr.status == ApprovalStatus.PENDING.value
+        assert high_appr.risk_level == RiskLevel.HIGH.value
+        assert high_appr.decided_by_role is None
+
+        med_appr = (
+            await session.execute(
+                select(ApprovalRequest).where(ApprovalRequest.id == med["approval_request_id"])
+            )
+        ).scalar_one()
+        assert med_appr.status == ApprovalStatus.PENDING.value
+        assert med_appr.risk_level == RiskLevel.MEDIUM.value
+        assert med_appr.decided_by_role is None
+
+        for entity_id, expected_audits in (
+            (high["ticket_id"], high_audits_before),
+            (med["ticket_id"], med_audits_before),
+        ):
+            out_cnt = (
+                await session.execute(
+                    select(func.count())
+                    .select_from(OutboundMessageRecord)
+                    .where(OutboundMessageRecord.entity_id == entity_id)
+                )
+            ).scalar_one()
+            assert out_cnt == 0
+            aud_cnt = (
+                await session.execute(
+                    select(func.count())
+                    .select_from(AuditEventRecord)
+                    .where(AuditEventRecord.entity_id == entity_id)
+                )
+            ).scalar_one()
+            assert aud_cnt == expected_audits
+
+
+async def test_compliance_review_manual_actions_redact_client_worker_known_names(
+    eval_db: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    db_url, session_factory = eval_db
+
+    def _cr_high_script() -> ScriptedResponse:
+        return ScriptedResponse(
+            content=json.dumps(
+                {
+                    "verdict": "block",
+                    "risk_level": "high",
+                    "summary": "岗位文本包含性别限制与工服押金红线，须拦截整改。",
+                    "proposed_reply": "请删除性别限制与工服押金条款后重新提交。",
+                    "violations": [
+                        {
+                            "excerpt": "仅限男性，需交200元工服押金",
+                            "rule_ref": "NAT-DISC-001@v1.0",
+                            "severity": "high",
+                            "reason": "违反就业促进法性别歧视红线",
+                            "rewrite_suggestion": "改为年满18周岁均可报名，免费领用工服。",
+                        }
+                    ],
+                    "citations": [
+                        {
+                            "source_type": EvidenceSourceType.COMPLIANCE_RULE.value,
+                            "record_id": "NAT-DISC-001@v1.0",
+                            "verified_facts": {"rule_ref": "NAT-DISC-001@v1.0"},
+                        }
+                    ],
+                    "previous_violation_checks": [],
+                },
+                ensure_ascii=False,
+            ),
+            usage=TokenUsage(input_tokens=240, output_tokens=90),
+        )
+
+    fake = FakeLLMProviderAdapter(
+        provider_name=ProviderName.DOUBAO_ARK,
+        script=[_cr_high_script(), _cr_high_script()],
+    )
+    app = _make_test_app(db_url=db_url, fake_adapter=fake)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        # Create two ComplianceReviews under Client-SH (whose seeded Worker WK-SH-001 is 林清河)
+        r1 = await client.post(
+            "/api/v1/events/compliance-reviews",
+            json={
+                "event_id": f"evt-cr-pii-1-{uuid.uuid4().hex[:8]}",
+                "client_code": "Client-SH",
+                "site_code": "SH-JINGAN-01",
+                "review_type": "job_posting",
+                "target_text": "静安门店招兼职，仅限男性，需交200元工服押金。",
+                "occurred_at": "2026-04-15T10:10:00Z",
+                "execution": "sync",
+            },
+        )
+        assert r1.status_code == 200
+        cr1 = r1.json()
+        assert cr1["approval_request_id"] is not None
+
+        r2 = await client.post(
+            "/api/v1/events/compliance-reviews",
+            json={
+                "event_id": f"evt-cr-pii-2-{uuid.uuid4().hex[:8]}",
+                "client_code": "Client-SH",
+                "site_code": "SH-JINGAN-01",
+                "review_type": "job_posting",
+                "target_text": "静安门店招兼职，仅限男性，需交200元工服押金。",
+                "occurred_at": "2026-04-15T10:11:00Z",
+                "execution": "sync",
+            },
+        )
+        assert r2.status_code == 200
+        cr2 = r2.json()
+        assert cr2["approval_request_id"] is not None
+
+        # 1. Edit & Approve including known Worker name "林清河"
+        edit_resp = await client.post(
+            f"/api/v1/approvals/{cr1['approval_request_id']}/actions",
+            headers={"X-Wings-Actor-Role": ActorRole.COMPLIANCE_REVIEWER.value},
+            json={
+                "action": "edit_and_approve",
+                "proposed_reply": (
+                    "经核查零工林清河反馈的岗位文本含歧视与押金条款，请按合规建议整改。"
+                ),
+                "decision_note": "核对林清河反馈记录后修改放行",
+                "verdict": "block",
+            },
+        )
+        assert edit_resp.status_code == 200
+        edit_body = edit_resp.json()
+        assert edit_body["pii_redacted_in_outbound"] is True
+        assert "林清河" not in edit_body["outbound_content"]
+
+        # 2. Reopen & Amend on cr1 including known Worker name "林清河"
+        amend_resp = await client.post(
+            f"/api/v1/entities/ComplianceReview/{cr1['review_id']}/reopen-amend",
+            headers={"X-Wings-Actor-Role": ActorRole.COMPLIANCE_REVIEWER.value},
+            json={
+                "reason": "补充核对林清河所属站点整改说明",
+                "amended_reply": "更正说明：经复核林清河反馈事项，请同步下架门店纸质海报。",
+                "finalize_after_amend": True,
+            },
+        )
+        assert amend_resp.status_code == 200
+        amend_body = amend_resp.json()
+        assert amend_body["pii_redacted_in_outbound"] is True
+        assert "林清河" not in amend_body["outbound_content"]
+
+        # 3. Reject & Takeover (with immediate human reply) on cr2 including "林清河"
+        takeover_resp = await client.post(
+            f"/api/v1/approvals/{cr2['approval_request_id']}/actions",
+            headers={"X-Wings-Actor-Role": ActorRole.COMPLIANCE_REVIEWER.value},
+            json={
+                "action": "reject_and_takeover",
+                "finalize_takeover": True,
+                "proposed_reply": (
+                    "风控人工接管通知：请勿在岗位说明中点名零工林清河并删除押金要求。"
+                ),
+                "decision_note": "涉及林清河投诉，人工接管回复",
+                "verdict": "block",
+            },
+        )
+        assert takeover_resp.status_code == 200
+        takeover_body = takeover_resp.json()
+        assert takeover_body["pii_redacted_in_outbound"] is True
+        assert "林清河" not in takeover_body["outbound_content"]
+
+    # Verify ZERO raw "林清河" in persisted OutboundMessages and AuditEvents for both reviews
+    async with session_factory() as session:
+        for rid in (cr1["review_id"], cr2["review_id"]):
+            outs = (
+                (
+                    await session.execute(
+                        select(OutboundMessageRecord).where(
+                            OutboundMessageRecord.entity_type == "ComplianceReview",
+                            OutboundMessageRecord.entity_id == rid,
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert len(outs) >= 1
+            for out in outs:
+                assert "林清河" not in out.content
+
+            audits = (
+                (
+                    await session.execute(
+                        select(AuditEventRecord).where(
+                            AuditEventRecord.entity_type == "ComplianceReview",
+                            AuditEventRecord.entity_id == rid,
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert len(audits) >= 1
+            for aud in audits:
+                assert "林清河" not in json.dumps(aud.payload, ensure_ascii=False)
