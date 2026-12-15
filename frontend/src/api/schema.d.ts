@@ -55,6 +55,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Authenticate a StaffAccount by email/phone + password and issue HttpOnly session cookie */
+        post: operations["loginStaffAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Clear StaffAccount session cookie */
+        post: operations["logoutStaffAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Return the currently authenticated StaffAccount or 401 */
+        get: operations["getCurrentStaffAccount"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cases": {
         parameters: {
             query?: never;
@@ -285,6 +336,41 @@ export interface paths {
         };
         /** System Info */
         get: operations["getSystemInfo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List role-scoped pending and recent WorkThreads for the authenticated staff */
+        get: operations["listWorkspaceThreads"];
+        put?: never;
+        /** Create an empty Copilot WorkThread owned by the authenticated staff */
+        post: operations["createCopilotThread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/threads/{thread_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get unified WorkThreadDetail with clean evidence, messages, and draft */
+        get: operations["getWorkspaceThreadDetail"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1058,6 +1144,14 @@ export interface components {
             severity: components["schemas"]["RiskLevel"];
         };
         /**
+         * CreateWorkThreadRequest
+         * @description Optional payload to create a new Copilot WorkThread.
+         */
+        CreateWorkThreadRequest: {
+            /** Title */
+            title?: string | null;
+        };
+        /**
          * DispositionPlanDetail
          * @description Structured AI DispositionPlan presented in the editable approval cockpit.
          */
@@ -1577,6 +1671,42 @@ export interface components {
             total: number;
         };
         /**
+         * StaffLoginRequest
+         * @description Email or phone + password login payload.
+         */
+        StaffLoginRequest: {
+            /** Account */
+            account: string;
+            /** Password */
+            password: string;
+        };
+        /**
+         * StaffLogoutResponse
+         * @description Logout confirmation payload.
+         */
+        StaffLogoutResponse: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+        };
+        /**
+         * StaffProfileResponse
+         * @description Authenticated internal staff profile (role determined strictly by server).
+         */
+        StaffProfileResponse: {
+            /** Display Name */
+            display_name: string;
+            /** Email */
+            email: string;
+            /** Id */
+            id: string;
+            /** Phone */
+            phone: string | null;
+            role: components["schemas"]["ActorRole"];
+        };
+        /**
          * SystemInfoResponse
          * @description Authenticated system runtime summary.
          */
@@ -1766,6 +1896,250 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /**
+         * WorkThreadDetail
+         * @description Unified conversation detail for Variant A workspace canvas.
+         */
+        WorkThreadDetail: {
+            assigned_role?: components["schemas"]["ActorRole"] | null;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "Ticket" | "ComplianceReview" | "Copilot";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            draft?: components["schemas"]["WorkspaceDraftView"] | null;
+            /** Entity Id */
+            entity_id?: string | null;
+            /** Entity Type */
+            entity_type?: ("Ticket" | "ComplianceReview") | null;
+            /** Evidence Items */
+            evidence_items?: components["schemas"]["WorkspaceEvidenceItem"][];
+            /**
+             * Evidence Summary
+             * @default
+             */
+            evidence_summary: string;
+            /** Id */
+            id: string;
+            /** Messages */
+            messages?: components["schemas"]["WorkThreadMessageView"][];
+            /** Owner Staff Id */
+            owner_staff_id?: string | null;
+            /** Read Only Reason */
+            read_only_reason?: string | null;
+            /** Risk Label */
+            risk_label: string;
+            /**
+             * Risk Level
+             * @enum {string}
+             */
+            risk_level: "low" | "medium" | "high" | "neutral";
+            /** Sent Summary */
+            sent_summary?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "resolved" | "auto_closed" | "escalated" | "human_takeover" | "chatting";
+            /** Subtitle */
+            subtitle: string;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Updated At Label */
+            updated_at_label: string;
+        };
+        /**
+         * WorkThreadListResponse
+         * @description Role-scoped thread list grouped into pending and recent sections.
+         */
+        WorkThreadListResponse: {
+            /** Pending */
+            pending: components["schemas"]["WorkThreadSummary"][];
+            /** Recent */
+            recent: components["schemas"]["WorkThreadSummary"][];
+        };
+        /**
+         * WorkThreadMessageView
+         * @description Single message turn in a WorkThread conversation stream.
+         */
+        WorkThreadMessageView: {
+            action_confirm?: components["schemas"]["WorkspaceActionConfirm"] | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            fact_summary_card?: components["schemas"]["WorkspaceFactCard"] | null;
+            /** Id */
+            id: string;
+            /**
+             * Sender
+             * @enum {string}
+             */
+            sender: "user" | "ai" | "incoming" | "system";
+            /** Sender Name */
+            sender_name: string;
+            /** Text */
+            text: string;
+            /** Timestamp */
+            timestamp: string;
+        };
+        /**
+         * WorkThreadSummary
+         * @description Sidebar thread item under 待你确认 or 近期记录.
+         */
+        WorkThreadSummary: {
+            assigned_role?: components["schemas"]["ActorRole"] | null;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "Ticket" | "ComplianceReview" | "Copilot";
+            /** Entity Id */
+            entity_id?: string | null;
+            /** Entity Type */
+            entity_type?: ("Ticket" | "ComplianceReview") | null;
+            /** Id */
+            id: string;
+            /** Risk Label */
+            risk_label: string;
+            /**
+             * Risk Level
+             * @enum {string}
+             */
+            risk_level: "low" | "medium" | "high" | "neutral";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "resolved" | "auto_closed" | "escalated" | "human_takeover" | "chatting";
+            /** Subtitle */
+            subtitle: string;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Updated At Label */
+            updated_at_label: string;
+        };
+        /**
+         * WorkspaceActionConfirm
+         * @description Lightweight inline confirmation card for escalate / takeover / amend actions.
+         */
+        WorkspaceActionConfirm: {
+            /** Confirm Label */
+            confirm_label: string;
+            /** Description */
+            description: string;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "escalate" | "takeover" | "amend";
+            /**
+             * Resolved
+             * @default false
+             */
+            resolved: boolean;
+            /** Title */
+            title: string;
+        };
+        /**
+         * WorkspaceDiffItem
+         * @description Before/after compliance rewrite comparison row.
+         */
+        WorkspaceDiffItem: {
+            /** Original */
+            original: string;
+            /** Reason */
+            reason: string;
+            /** Rewritten */
+            rewritten: string;
+        };
+        /**
+         * WorkspaceDraftView
+         * @description Editable draft card waiting for explicit human confirmation.
+         */
+        WorkspaceDraftView: {
+            /** Approval Id */
+            approval_id: string;
+            /** Batch Metrics */
+            batch_metrics?: components["schemas"]["WorkspaceFactPair"][] | null;
+            /** Content */
+            content: string;
+            /** Diffs */
+            diffs?: components["schemas"]["WorkspaceDiffItem"][] | null;
+            /**
+             * Edited By Human
+             * @default false
+             */
+            edited_by_human: boolean;
+            /** Guardrail Note */
+            guardrail_note: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "outbound_reply" | "compliance_rewrite" | "settlement_block";
+            /** Primary Action Label */
+            primary_action_label: string;
+            /** Recipient Label */
+            recipient_label: string;
+        };
+        /**
+         * WorkspaceEvidenceItem
+         * @description Clean business-readable evidence citation (zero raw technical/trace fields).
+         */
+        WorkspaceEvidenceItem: {
+            /** Detail */
+            detail: string;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Title */
+            title: string;
+        };
+        /**
+         * WorkspaceFactCard
+         * @description Structured fact summary card embedded inside an AI message.
+         */
+        WorkspaceFactCard: {
+            /** Items */
+            items?: components["schemas"]["WorkspaceFactPair"][];
+            /** Title */
+            title: string;
+        };
+        /**
+         * WorkspaceFactPair
+         * @description Single key-value pair displayed inside a conversation fact card.
+         */
+        WorkspaceFactPair: {
+            /**
+             * Emphasis
+             * @default false
+             */
+            emphasis: boolean;
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -1866,9 +2240,9 @@ export interface operations {
     executeApprovalAction: {
         parameters: {
             query?: never;
-            header: {
-                /** @description Operator role enforcing strict HITL boundary (CaseSpecialist | ComplianceReviewer) */
-                "X-Wings-Actor-Role": components["schemas"]["ActorRole"];
+            header?: {
+                /** @description Legacy operator role header; rejected with 403 if conflicting with StaffAccount session */
+                "X-Wings-Actor-Role"?: components["schemas"]["ActorRole"] | null;
             };
             path: {
                 approval_id: string;
@@ -1897,6 +2271,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    loginStaffAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffLoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffProfileResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    logoutStaffAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffLogoutResponse"];
+                };
+            };
+        };
+    };
+    getCurrentStaffAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffProfileResponse"];
                 };
             };
         };
@@ -2084,9 +2531,9 @@ export interface operations {
     reopenAndAmendEntity: {
         parameters: {
             query?: never;
-            header: {
-                /** @description Operator role authorizing Reopen & Amend */
-                "X-Wings-Actor-Role": components["schemas"]["ActorRole"];
+            header?: {
+                /** @description Legacy operator role header; rejected with 403 if conflicting with StaffAccount session */
+                "X-Wings-Actor-Role"?: components["schemas"]["ActorRole"] | null;
             };
             path: {
                 entity_type: string;
@@ -2123,9 +2570,9 @@ export interface operations {
     submitHumanTakeoverReply: {
         parameters: {
             query?: never;
-            header: {
-                /** @description Operator role authorizing human takeover completion */
-                "X-Wings-Actor-Role": components["schemas"]["ActorRole"];
+            header?: {
+                /** @description Legacy operator role header; rejected with 403 if conflicting with StaffAccount session */
+                "X-Wings-Actor-Role"?: components["schemas"]["ActorRole"] | null;
             };
             path: {
                 entity_type: string;
@@ -2350,6 +2797,102 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SystemInfoResponse"];
+                };
+            };
+        };
+    };
+    listWorkspaceThreads: {
+        parameters: {
+            query?: {
+                /** @description Case-insensitive substring filter on title and subtitle */
+                q?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkThreadListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createCopilotThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CreateWorkThreadRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkThreadDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getWorkspaceThreadDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkThreadDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
