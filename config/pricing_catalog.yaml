@@ -20,6 +20,11 @@ models:
       input_per_1m_tokens: 4.00
       cached_input_per_1m_tokens: 0.80
       output_per_1m_tokens: 16.00
+    doubao-seed-2-0-mini-260428:
+      currency: "CNY"
+      input_per_1m_tokens: 0.20
+      cached_input_per_1m_tokens: 0.04
+      output_per_1m_tokens: 0.60
   google_gemini:
     gemini-2.5-flash-lite:
       currency: "USD"

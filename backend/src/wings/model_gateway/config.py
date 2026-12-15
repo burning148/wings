@@ -116,7 +116,7 @@ class ModelGatewaySettings(BaseSettings):
     """12-Factor environment settings for ModelGateway (all keys wrapped in SecretStr)."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(str(DEFAULT_CONFIG_DIR.parent / ".env"), ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -127,6 +127,7 @@ class ModelGatewaySettings(BaseSettings):
     ark_api_key: SecretStr | None = None
     ark_base_url: str = DEFAULT_ARK_BASE_URL
     ark_proxy_url: str | None = None
+    ark_model_override: str | None = None
 
     gemini_api_key: SecretStr | None = None
     gemini_base_url: str | None = None
@@ -176,6 +177,7 @@ class ModelGatewaySettings(BaseSettings):
     @field_validator(
         "ark_api_key",
         "ark_proxy_url",
+        "ark_model_override",
         "gemini_api_key",
         "gemini_base_url",
         "gemini_proxy_url",
@@ -300,6 +302,34 @@ def validate_gateway_configuration(settings: ModelGatewaySettings) -> GatewayVal
     Never issues live LLM calls and never includes raw secret values in logs or errors.
     """
     routing = load_routing_config(settings.config_dir / "model_routing.yaml")
+    if settings.ark_model_override:
+        overridden_tiers: dict[ModelTier, TierRoute] = {}
+        for tier, route in routing.tiers.items():
+            primary = (
+                RouteSlot(
+                    provider=route.primary.provider,
+                    model_id=settings.ark_model_override,
+                    thinking_enabled=route.primary.thinking_enabled,
+                )
+                if route.primary.provider == ProviderName.DOUBAO_ARK
+                else route.primary
+            )
+            fallback = (
+                RouteSlot(
+                    provider=route.fallback.provider,
+                    model_id=settings.ark_model_override,
+                    thinking_enabled=route.fallback.thinking_enabled,
+                )
+                if route.fallback is not None
+                and route.fallback.provider == ProviderName.DOUBAO_ARK
+                else route.fallback
+            )
+            overridden_tiers[tier] = TierRoute(primary=primary, fallback=fallback)
+        routing = RoutingConfig(
+            routing_version=f"{routing.routing_version}+ark-override",
+            tiers=overridden_tiers,
+            reserved_providers=routing.reserved_providers,
+        )
     pricing = load_pricing_catalog(settings.config_dir / "pricing_catalog.yaml")
     pricing.validate_active_routes(routing)
 

@@ -36,6 +36,7 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-wings}:${POSTGRES_PASSWORD:-wings_dev_password_change_me}@postgres:5432/wings_demo
       ARK_API_KEY: ${ARK_API_KEY:-}
       ARK_BASE_URL: ${ARK_BASE_URL:-https://ark.cn-beijing.volces.com/api/v3}
+      ARK_MODEL_OVERRIDE: ${ARK_MODEL_OVERRIDE:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_PROXY_URL: ${GEMINI_PROXY_URL:-}
       NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1,postgres,ark.cn-beijing.volces.com}
