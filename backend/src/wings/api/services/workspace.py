@@ -657,7 +657,12 @@ def _message_from_row(row: WorkThreadMessage) -> WorkThreadMessageView:
         fact_card = WorkspaceFactCard.model_validate(row.fact_card_json)
     action_confirm: WorkspaceActionConfirm | None = None
     if isinstance(row.action_confirm_json, dict):
-        action_confirm = WorkspaceActionConfirm.model_validate(row.action_confirm_json)
+        clean_confirm = {
+            k: v
+            for k, v in row.action_confirm_json.items()
+            if k in ("id", "kind", "title", "description", "confirm_label", "resolved")
+        }
+        action_confirm = WorkspaceActionConfirm.model_validate(clean_confirm)
     return WorkThreadMessageView(
         id=row.id,
         sender=cast(ThreadMessageSender, row.sender_type),
@@ -1305,7 +1310,22 @@ class WorkspaceService:
                 .scalars()
                 .all()
             )
-            messages.extend(_message_from_row(m) for m in wt_msgs)
+            seen_ev_keys = {(ev.label, ev.title, ev.detail) for ev in evidence_items}
+            extra_ev_count = 0
+            for m in wt_msgs:
+                messages.append(_message_from_row(m))
+                if isinstance(m.evidence_json, list):
+                    for raw_ev in m.evidence_json:
+                        ev_item = WorkspaceEvidenceItem.model_validate(raw_ev)
+                        ev_key = (ev_item.label, ev_item.title, ev_item.detail)
+                        if ev_key not in seen_ev_keys:
+                            seen_ev_keys.add(ev_key)
+                            evidence_items.append(ev_item)
+                            extra_ev_count += 1
+            if extra_ev_count > 0 and not evidence_summary:
+                evidence_summary = f"已核对 {len(evidence_items)} 条业务与合规依据"
+            elif extra_ev_count > 0:
+                evidence_summary = f"{evidence_summary}（含 {extra_ev_count} 条补充查证）"
 
         if thread_status == "auto_closed" and outbounds:
             sys_id = f"sys-{outbounds[-1].id}"
@@ -1348,7 +1368,9 @@ class WorkspaceService:
                 raw_ed = latest_appr.edited_disposition.get("proposed_reply")
                 if isinstance(raw_ed, str) and raw_ed.strip():
                     edited_content = raw_ed
-                    edited_by_human = True
+                    edited_by_human = not bool(
+                        latest_appr.edited_disposition.get("rewritten_by_command")
+                    )
             draft = WorkspaceDraftView(
                 kind="outbound_reply",
                 recipient_label=f"拟发送给零工（{worker.masked_name}）",
@@ -1571,7 +1593,22 @@ class WorkspaceService:
                 .scalars()
                 .all()
             )
-            messages.extend(_message_from_row(m) for m in wt_msgs)
+            seen_ev_keys = {(ev.label, ev.title, ev.detail) for ev in evidence_items}
+            extra_ev_count = 0
+            for m in wt_msgs:
+                messages.append(_message_from_row(m))
+                if isinstance(m.evidence_json, list):
+                    for raw_ev in m.evidence_json:
+                        ev_item = WorkspaceEvidenceItem.model_validate(raw_ev)
+                        ev_key = (ev_item.label, ev_item.title, ev_item.detail)
+                        if ev_key not in seen_ev_keys:
+                            seen_ev_keys.add(ev_key)
+                            evidence_items.append(ev_item)
+                            extra_ev_count += 1
+            if extra_ev_count > 0 and not evidence_summary:
+                evidence_summary = f"已核对 {len(evidence_items)} 条业务与合规依据"
+            elif extra_ev_count > 0:
+                evidence_summary = f"{evidence_summary}（含 {extra_ev_count} 条补充查证）"
 
         if thread_status in ("auto_closed", "resolved") and outbounds:
             sys_id = f"sys-{outbounds[-1].id}"
@@ -1615,7 +1652,9 @@ class WorkspaceService:
                 raw_ed = latest_appr.edited_disposition.get("proposed_reply")
                 if isinstance(raw_ed, str) and raw_ed.strip():
                     edited_content = raw_ed
-                    edited_by_human = True
+                    edited_by_human = not bool(
+                        latest_appr.edited_disposition.get("rewritten_by_command")
+                    )
 
             draft = WorkspaceDraftView(
                 kind=draft_kind,

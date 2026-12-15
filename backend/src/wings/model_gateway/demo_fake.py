@@ -914,8 +914,218 @@ def _handle_copilot_invocation(invocation: ProviderInvocation) -> ScriptedRespon
     )
 
 
+def _handle_thread_command_invocation(invocation: ProviderInvocation) -> ScriptedResponse:
+    full_text, _ = _extract_user_context(invocation)
+    latest_user = next(
+        (m.content for m in reversed(invocation.messages) if m.role == "user"),
+        full_text,
+    )
+    user_query = latest_user.split("\n\n", 1)[-1].strip() if "\n\n" in latest_user else latest_user
+    intent_hint = str(invocation.metadata.get("intent_hint") or "read_only_followup")
+    thread_entity_type = str(invocation.metadata.get("thread_entity_type") or "Ticket")
+    current_draft = str(invocation.metadata.get("current_draft") or "")
+    tool_outputs = _collect_tool_outputs(invocation)
+
+    if intent_hint == "read_only_followup" and not tool_outputs and invocation.tools:
+        tool_names = {t.name for t in invocation.tools}
+        calls: list[ToolCall] = []
+        if thread_entity_type == "Ticket":
+            if "get_worker_shift_attendance" in tool_names:
+                calls.append(
+                    ToolCall(
+                        id="call_tc_shift",
+                        name="get_worker_shift_attendance",
+                        arguments={"date_from": "2026-01-01", "date_to": "2026-12-31"},
+                    )
+                )
+            if "get_worker_payout_breakdown" in tool_names:
+                calls.append(
+                    ToolCall(
+                        id="call_tc_payout",
+                        name="get_worker_payout_breakdown",
+                        arguments={"date_from": "2026-01-01", "date_to": "2026-12-31"},
+                    )
+                )
+        else:
+            if "get_client_compliance_profile" in tool_names:
+                calls.append(
+                    ToolCall(
+                        id="call_tc_client",
+                        name="get_client_compliance_profile",
+                        arguments={},
+                    )
+                )
+        if calls:
+            return ScriptedResponse(
+                content="",
+                tool_calls=calls,
+                usage=TokenUsage(input_tokens=280, output_tokens=50),
+                ttft_ms=14,
+                latency_ms=35,
+            )
+
+    if intent_hint == "read_only_followup":
+        shifts: list[dict[str, Any]] = []
+        payouts: list[dict[str, Any]] = []
+        client_prof: dict[str, Any] | None = None
+        for t_name, t_payload in tool_outputs:
+            raw_data: Any = t_payload.get("data")
+            if t_name == "get_worker_shift_attendance" and isinstance(raw_data, list):
+                shifts = [
+                    cast(dict[str, Any], r)
+                    for r in cast(list[Any], raw_data)
+                    if isinstance(r, dict)
+                ]
+            elif t_name == "get_worker_payout_breakdown" and isinstance(raw_data, list):
+                payouts = [
+                    cast(dict[str, Any], r)
+                    for r in cast(list[Any], raw_data)
+                    if isinstance(r, dict)
+                ]
+            elif t_name == "get_client_compliance_profile" and isinstance(raw_data, dict):
+                client_prof = cast(dict[str, Any], raw_data)
+
+        if client_prof is not None:
+            hist_v = int(client_prof.get("historical_violation_count", 0))
+            tier = str(client_prof.get("risk_tier") or "standard")
+            payload: dict[str, Any] = {
+                "intent": "read_only_followup",
+                "reply_text": (
+                    f"已只读复核用工企业合规档案：当前风险评级 `{tier}`，历史违规 {hist_v} 次。"
+                    "现有待审草稿未做任何修改。"
+                ),
+                "fact_summary_card": {
+                    "title": "用工企业档案补充核查",
+                    "items": [
+                        {"label": "风险评级", "value": tier, "emphasis": tier != "low"},
+                        {"label": "历史违规", "value": f"{hist_v} 次", "emphasis": hist_v > 0},
+                    ],
+                },
+            }
+        else:
+            anomaly_cnt = sum(
+                1 for s in shifts if str(s.get("attendance_status", "normal")) != "normal"
+            )
+            total_ded = sum(float(p.get("deduction_amount_cny", 0.0)) for p in payouts)
+            total_net = sum(float(p.get("net_amount_cny", 0.0)) for p in payouts)
+            unlawful_cnt = sum(1 for p in payouts if bool(p.get("has_unlawful_deduction", False)))
+            payload = {
+                "intent": "read_only_followup",
+                "reply_text": (
+                    f"已只读复核历史班次与扣款记录：共查得 {len(shifts)} 条班次"
+                    f"（异常 {anomaly_cnt} 条）、{len(payouts)} 笔结算明细"
+                    f"（实发 ¥{total_net:.2f}，扣款 ¥{total_ded:.2f}，"
+                    f"异常扣款 {unlawful_cnt} 笔）。本次查证未改动或外发现存草稿。"
+                ),
+                "fact_summary_card": {
+                    "title": "补充查证核对",
+                    "items": [
+                        {
+                            "label": "历史班次",
+                            "value": f"{len(shifts)} 条（异常 {anomaly_cnt} 条）",
+                        },
+                        {"label": "结算明细", "value": f"{len(payouts)} 笔"},
+                        {"label": "实发合计", "value": f"¥{total_net:.2f}"},
+                        {
+                            "label": "扣款核查",
+                            "value": f"¥{total_ded:.2f}（异常 {unlawful_cnt} 笔）",
+                            "emphasis": unlawful_cnt > 0 or total_ded > 0,
+                        },
+                    ],
+                },
+            }
+        return ScriptedResponse(
+            content=json.dumps(payload, ensure_ascii=False),
+            usage=TokenUsage(input_tokens=360, output_tokens=120),
+            ttft_ms=16,
+            latency_ms=42,
+        )
+
+    if intent_hint == "rewrite_draft":
+        return ScriptedResponse(
+            content="deterministic-fake-response",
+            usage=TokenUsage(input_tokens=220, output_tokens=30),
+            ttft_ms=12,
+            latency_ms=28,
+        )
+
+    if intent_hint == "escalate":
+        payload = {
+            "intent": "escalate",
+            "reply_text": (
+                "已收到你的升级转交指令。确认后将把该事项转交风控审核员（ComplianceReviewer），"
+                "你当前视图将转为只读跟进："
+            ),
+            "confirm_title": "升级转交风控审核员",
+            "confirm_description": "确认后将案件升级转交风控审核员复核，专员侧将切换为只读跟进。",
+            "confirm_label": "确认升级转交风控",
+        }
+        return ScriptedResponse(
+            content=json.dumps(payload, ensure_ascii=False),
+            usage=TokenUsage(input_tokens=240, output_tokens=80),
+            ttft_ms=14,
+            latency_ms=30,
+        )
+
+    if intent_hint == "takeover":
+        payload = {
+            "intent": "takeover",
+            "reply_text": (
+                "已为你准备人工接管确认。点击确认后将立即终止当前 AI 草稿并标记为人工接管："
+            ),
+            "confirm_title": "转为人工接管处理",
+            "confirm_description": "确认后将终止 AI 草稿并切换为人工接管状态，由你线下跟进联系。",
+            "confirm_label": "确认人工接管",
+        }
+        return ScriptedResponse(
+            content=json.dumps(payload, ensure_ascii=False),
+            usage=TokenUsage(input_tokens=240, output_tokens=80),
+            ttft_ms=14,
+            latency_ms=30,
+        )
+
+    # amend
+    clean_correction = user_query
+    amend_prefixes = (
+        "刚才算错了，",
+        "刚才算错了",
+        "补发更正说明：",
+        "补发更正说明:",
+        "补发更正说明",
+        "更正：",
+        "更正:",
+        "更正",
+    )
+    for prefix in amend_prefixes:
+        if clean_correction.startswith(prefix):
+            clean_correction = clean_correction[len(prefix) :].strip(" ：:,，")
+    amended = (
+        f"【更正说明】非常抱歉，经复核此前答复有误，现更正如下："
+        f"{clean_correction or '请以本次最新核定结果为准。'}"
+    )
+    payload = {
+        "intent": "amend",
+        "reply_text": (
+            "已拟好追加更正说明，原已发记录将完整保留不被覆盖；"
+            "确认后以 Append-Only 方式追加发出："
+        ),
+        "confirm_title": "追加发出更正说明（Append-Only）",
+        "confirm_description": f"拟追加发送：{amended}",
+        "confirm_label": "确认追加更正说明",
+        "amended_reply": amended,
+        "amend_reason": user_query,
+    }
+    _ = current_draft
+    return ScriptedResponse(
+        content=json.dumps(payload, ensure_ascii=False),
+        usage=TokenUsage(input_tokens=250, output_tokens=95),
+        ttft_ms=14,
+        latency_ms=32,
+    )
+
+
 def build_deterministic_demo_fake_handler() -> FakeHandler:
-    """Create a deterministic FakeHandler supporting Ticket, ComplianceReview & Copilot."""
+    """Create a deterministic FakeHandler for Ticket, ComplianceReview, Copilot & ThreadCommand."""
 
     def _handler(invocation: ProviderInvocation) -> ScriptedResponse:
         entity_type = invocation.metadata.get("entity_type")
@@ -925,6 +1135,8 @@ def build_deterministic_demo_fake_handler() -> FakeHandler:
             return _handle_compliance_invocation(invocation)
         if entity_type == "Copilot":
             return _handle_copilot_invocation(invocation)
+        if entity_type == "ThreadCommand":
+            return _handle_thread_command_invocation(invocation)
         return ScriptedResponse(content="deterministic-fake-response")
 
     return _handler

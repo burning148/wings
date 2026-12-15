@@ -1996,6 +1996,154 @@
         "title": "ComplianceViolation",
         "type": "object"
       },
+      "ConfirmWorkThreadRequest": {
+        "additionalProperties": false,
+        "description": "Payload for single primary CTA confirmation on a pending WorkThread.",
+        "properties": {
+          "decision_note": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Note"
+          },
+          "edited_content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edited Content"
+          }
+        },
+        "title": "ConfirmWorkThreadRequest",
+        "type": "object"
+      },
+      "CopilotDiffItem": {
+        "additionalProperties": false,
+        "description": "Before/after compliance rewrite comparison row for ad-hoc pre-review.",
+        "properties": {
+          "original": {
+            "title": "Original",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "rewritten": {
+            "title": "Rewritten",
+            "type": "string"
+          }
+        },
+        "required": [
+          "original",
+          "rewritten",
+          "reason"
+        ],
+        "title": "CopilotDiffItem",
+        "type": "object"
+      },
+      "CopilotDraftPayload": {
+        "additionalProperties": false,
+        "description": "Copyable and editable ad-hoc compliance rewrite card (zero DB write side effects).",
+        "properties": {
+          "diffs": {
+            "items": {
+              "$ref": "#/components/schemas/CopilotDiffItem"
+            },
+            "title": "Diffs",
+            "type": "array"
+          },
+          "guardrail_note": {
+            "title": "Guardrail Note",
+            "type": "string"
+          },
+          "rewritten_text": {
+            "title": "Rewritten Text",
+            "type": "string"
+          },
+          "risk_level": {
+            "$ref": "#/components/schemas/RiskLevel"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "pass",
+              "pass_with_edits",
+              "block"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          },
+          "verdict_label": {
+            "title": "Verdict Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "verdict",
+          "verdict_label",
+          "risk_level",
+          "rewritten_text",
+          "guardrail_note"
+        ],
+        "title": "CopilotDraftPayload",
+        "type": "object"
+      },
+      "CopilotMessageRequest": {
+        "additionalProperties": false,
+        "description": "User message submitted inside a Copilot WorkThread.",
+        "properties": {
+          "content": {
+            "maxLength": 6000,
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "title": "CopilotMessageRequest",
+        "type": "object"
+      },
+      "CopilotMessageResponse": {
+        "additionalProperties": false,
+        "description": "Updated WorkThreadDetail plus optional copyable ad-hoc compliance draft.",
+        "properties": {
+          "copilot_draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CopilotDraftPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "thread": {
+            "$ref": "#/components/schemas/WorkThreadDetail"
+          }
+        },
+        "required": [
+          "thread"
+        ],
+        "title": "CopilotMessageResponse",
+        "type": "object"
+      },
       "CreateWorkThreadRequest": {
         "additionalProperties": false,
         "description": "Optional payload to create a new Copilot WorkThread.",
@@ -3192,6 +3340,23 @@
           "items"
         ],
         "title": "SandboxScenariosResponse",
+        "type": "object"
+      },
+      "SendThreadMessageRequest": {
+        "additionalProperties": false,
+        "description": "Natural-language conversational action command on a Ticket or ComplianceReview thread.",
+        "properties": {
+          "content": {
+            "maxLength": 6000,
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "title": "SendThreadMessageRequest",
         "type": "object"
       },
       "StaffLoginRequest": {
@@ -4392,6 +4557,20 @@
         ],
         "title": "WorkspaceFactPair",
         "type": "object"
+      },
+      "WorkspaceThreadMutationResponse": {
+        "additionalProperties": false,
+        "description": "Unified thread mutation response returning refreshed WorkThreadDetail.",
+        "properties": {
+          "thread": {
+            "$ref": "#/components/schemas/WorkThreadDetail"
+          }
+        },
+        "required": [
+          "thread"
+        ],
+        "title": "WorkspaceThreadMutationResponse",
+        "type": "object"
       }
     }
   },
@@ -5517,6 +5696,58 @@
         ]
       }
     },
+    "/api/v1/workspace/copilot/{thread_id}/messages": {
+      "post": {
+        "operationId": "sendCopilotMessage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopilotMessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopilotMessageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send a read-only lookup or ad-hoc compliance check message in Copilot",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
     "/api/v1/workspace/threads": {
       "get": {
         "operationId": "listWorkspaceThreads",
@@ -5651,6 +5882,209 @@
           }
         },
         "summary": "Get unified WorkThreadDetail with clean evidence, messages, and draft",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/api/v1/workspace/threads/{thread_id}/confirm": {
+      "post": {
+        "operationId": "confirmWorkspaceThreadDraft",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ConfirmWorkThreadRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkThreadDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm pending WorkThread draft (with optional inline edits) via HITL service",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/api/v1/workspace/threads/{thread_id}/confirm-action/{confirm_id}": {
+      "post": {
+        "operationId": "confirmWorkspaceThreadAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "confirm_id",
+            "required": true,
+            "schema": {
+              "title": "Confirm Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceThreadMutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Execute a pending inline action confirmation card (escalate / takeover / amend)",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/api/v1/workspace/threads/{thread_id}/messages": {
+      "post": {
+        "operationId": "sendWorkspaceThreadMessage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendThreadMessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceThreadMutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send natural-language chat-as-action command on Ticket or ComplianceReview thread",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/api/v1/workspace/threads/{thread_id}/stream": {
+      "get": {
+        "operationId": "streamWorkspaceThreadProgress",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {}
+            },
+            "description": "Calm business-readable progress frames followed by final detail."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stream human-readable progress events and final WorkThreadDetail via SSE",
         "tags": [
           "workspace"
         ]

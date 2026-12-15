@@ -117,6 +117,45 @@ export async function confirmWorkspaceThread(
   };
 }
 
+export async function sendThreadMessage(
+  threadId: string,
+  content: string,
+): Promise<ApiResult<WorkThreadDetail>> {
+  const { data, error, response } = await apiClient.POST(
+    "/api/v1/workspace/threads/{thread_id}/messages",
+    {
+      credentials: "include",
+      params: { path: { thread_id: threadId } },
+      body: { content },
+    },
+  );
+  return {
+    ok: response.ok && Boolean(data?.thread),
+    status: response.status,
+    data: data?.thread ?? null,
+    errorDetail: response.ok ? null : extractErrorDetail(error, response.status),
+  };
+}
+
+export async function confirmThreadAction(
+  threadId: string,
+  confirmId: string,
+): Promise<ApiResult<WorkThreadDetail>> {
+  const { data, error, response } = await apiClient.POST(
+    "/api/v1/workspace/threads/{thread_id}/confirm-action/{confirm_id}",
+    {
+      credentials: "include",
+      params: { path: { thread_id: threadId, confirm_id: confirmId } },
+    },
+  );
+  return {
+    ok: response.ok && Boolean(data?.thread),
+    status: response.status,
+    data: data?.thread ?? null,
+    errorDetail: response.ok ? null : extractErrorDetail(error, response.status),
+  };
+}
+
 export interface ThreadStreamHandlers {
   onProgress?: (text: string) => void;
   onDone?: (thread: WorkThreadDetail) => void;

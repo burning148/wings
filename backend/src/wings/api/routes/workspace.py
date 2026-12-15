@@ -18,7 +18,9 @@ from wings.api.services.workspace import (
 )
 from wings.api.services.workspace_actions import (
     ConfirmWorkThreadRequest,
+    SendThreadMessageRequest,
     WorkspaceActionService,
+    WorkspaceThreadMutationResponse,
 )
 
 
@@ -126,6 +128,40 @@ def build_workspace_router(
             staff=staff,
             thread_id=thread_id,
             payload=payload,
+        )
+
+    @router.post(
+        "/threads/{thread_id}/messages",
+        response_model=WorkspaceThreadMutationResponse,
+        operation_id="sendWorkspaceThreadMessage",
+        summary="Send natural-language chat-as-action command on Ticket or ComplianceReview thread",
+    )
+    async def send_workspace_thread_message(
+        thread_id: str,
+        payload: SendThreadMessageRequest,
+        staff: AuthenticatedStaff = Depends(require_staff),
+    ) -> WorkspaceThreadMutationResponse:
+        return await _action_service().send_thread_message(
+            staff=staff,
+            thread_id=thread_id,
+            payload=payload,
+        )
+
+    @router.post(
+        "/threads/{thread_id}/confirm-action/{confirm_id}",
+        response_model=WorkspaceThreadMutationResponse,
+        operation_id="confirmWorkspaceThreadAction",
+        summary="Execute a pending inline action confirmation card (escalate / takeover / amend)",
+    )
+    async def confirm_workspace_thread_action(
+        thread_id: str,
+        confirm_id: str,
+        staff: AuthenticatedStaff = Depends(require_staff),
+    ) -> WorkspaceThreadMutationResponse:
+        return await _action_service().confirm_thread_action(
+            staff=staff,
+            thread_id=thread_id,
+            confirm_id=confirm_id,
         )
 
     return router

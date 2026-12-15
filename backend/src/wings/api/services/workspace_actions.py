@@ -6,8 +6,8 @@ import asyncio
 import contextlib
 import uuid
 from collections.abc import AsyncIterator, Callable, Mapping
-from datetime import UTC, datetime
-from typing import Any, Literal
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal, cast
 
 from fastapi import HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -17,15 +17,21 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from wings.agent_workflow import (
     DEFAULT_KEEPALIVE_SECONDS,
     ComplianceReviewRunInput,
+    ThreadCommandGuardError,
     TicketTurnInput,
     TicketWorkflowDependencies,
     format_sse_frame,
     run_compliance_review_turn,
+    run_thread_command,
     run_ticket_turn,
     stream_ag_ui_sse,
 )
 from wings.api.auth import AuthenticatedStaff
-from wings.api.services.hitl import ApprovalActionRequest, HitlApprovalService
+from wings.api.services.hitl import (
+    ApprovalActionRequest,
+    HitlApprovalService,
+    ReopenAmendRequest,
+)
 from wings.api.services.workspace import (
     WorkspaceService,
     WorkThreadDetail,
@@ -33,6 +39,7 @@ from wings.api.services.workspace import (
     _parse_entity_thread_id,
     _truncate,
 )
+from wings.delivery_and_audit import OutboundMessageRecord
 from wings.domain_ledger import (
     ApprovalRequest,
     Client,
@@ -48,6 +55,8 @@ from wings.shared import (
     ApprovalAction,
     ApprovalStatus,
     ComplianceReviewStatus,
+    EvidenceCitation,
+    RiskLevel,
     TicketStatus,
 )
 
@@ -75,6 +84,22 @@ class ConfirmWorkThreadRequest(BaseModel):
 
     edited_content: str | None = Field(default=None)
     decision_note: str | None = Field(default=None, max_length=1000)
+
+
+class SendThreadMessageRequest(BaseModel):
+    """Natural-language conversational action command on a Ticket or ComplianceReview thread."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    content: str = Field(min_length=1, max_length=6000)
+
+
+class WorkspaceThreadMutationResponse(BaseModel):
+    """Unified thread mutation response returning refreshed WorkThreadDetail."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    thread: WorkThreadDetail
 
 
 def translate_ag_ui_event_to_progress(
@@ -342,6 +367,542 @@ class WorkspaceActionService:
             staff=staff,
             thread_id=canonical_thread_id,
         )
+
+    async def send_thread_message(
+        self,
+        *,
+        staff: AuthenticatedStaff,
+        thread_id: str,
+        payload: SendThreadMessageRequest,
+    ) -> WorkspaceThreadMutationResponse:
+        """Orchestrate natural-language chat-as-action commands on Ticket/ComplianceReview."""
+        cleaned_content = payload.content.strip()
+        if not cleaned_content:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="消息内容不能为空",
+            )
+        if self._get_workflow_deps is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Workflow dependencies unavailable",
+            )
+
+        workspace_service = WorkspaceService(session_factory=self._session_factory)
+        current_detail = await workspace_service.get_thread_detail(staff=staff, thread_id=thread_id)
+        if (
+            current_detail.category == "Copilot"
+            or current_detail.entity_type not in ("Ticket", "ComplianceReview")
+            or not current_detail.entity_id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="仅服务工单或合规预审会话支持对话操作指令",
+            )
+
+        entity_type: Literal["Ticket", "ComplianceReview"] = (
+            "Ticket" if current_detail.entity_type == "Ticket" else "ComplianceReview"
+        )
+        entity_id = current_detail.entity_id
+        canonical_thread_id = current_detail.id
+
+        async with self._session_factory() as session:
+            title_hint, subtitle_hint = await self._load_entity_summary_hints(
+                session,
+                entity_type=entity_type,
+                entity_id=entity_id,
+            )
+            worker_id: str | None = None
+            client_id: str | None = None
+            city_code: str | None = None
+            settlement_batch_code: str | None = None
+            known_names: list[str] = []
+
+            if entity_type == "Ticket":
+                t_row = (
+                    await session.execute(
+                        select(Ticket, Worker)
+                        .join(Worker, Ticket.worker_id == Worker.id)
+                        .where(Ticket.id == entity_id)
+                    )
+                ).first()
+                if t_row is not None:
+                    tkt, worker = t_row
+                    worker_id = tkt.worker_id
+                    client_id = tkt.client_id
+                    city_code = tkt.city_code
+                    known_names.append(worker.real_name)
+            else:
+                cr_row = (
+                    await session.execute(
+                        select(ComplianceReview).where(ComplianceReview.id == entity_id)
+                    )
+                ).scalar_one_or_none()
+                if cr_row is not None:
+                    client_id = cr_row.client_id
+                    city_code = cr_row.city_code
+                    settlement_batch_code = cr_row.settlement_batch_code
+
+            latest_appr = (
+                (
+                    await session.execute(
+                        select(ApprovalRequest)
+                        .where(
+                            ApprovalRequest.entity_type == entity_type,
+                            ApprovalRequest.entity_id == entity_id,
+                        )
+                        .order_by(ApprovalRequest.turn_no.desc(), ApprovalRequest.created_at.desc())
+                        .limit(1)
+                    )
+                )
+                .scalars()
+                .first()
+            )
+            latest_plan = (
+                (
+                    await session.execute(
+                        select(DispositionPlan)
+                        .where(
+                            DispositionPlan.entity_type == entity_type,
+                            DispositionPlan.entity_id == entity_id,
+                        )
+                        .order_by(DispositionPlan.turn_no.desc(), DispositionPlan.created_at.desc())
+                        .limit(1)
+                    )
+                )
+                .scalars()
+                .first()
+            )
+            latest_outbound = (
+                (
+                    await session.execute(
+                        select(OutboundMessageRecord)
+                        .where(
+                            OutboundMessageRecord.entity_type == entity_type,
+                            OutboundMessageRecord.entity_id == entity_id,
+                        )
+                        .order_by(OutboundMessageRecord.created_at.desc())
+                        .limit(1)
+                    )
+                )
+                .scalars()
+                .first()
+            )
+
+        has_pending_approval = (
+            current_detail.status == "pending"
+            and latest_appr is not None
+            and latest_appr.status == ApprovalStatus.PENDING.value
+            and latest_appr.assigned_role == staff.role.value
+        )
+        is_closed = current_detail.status in ("resolved", "auto_closed")
+        current_draft = current_detail.draft.content if current_detail.draft is not None else None
+        existing_citations = (
+            [EvidenceCitation.model_validate(c) for c in latest_plan.evidence_citations or []]
+            if latest_plan is not None
+            else []
+        )
+        history = [
+            {"sender_type": m.sender, "content": m.text}
+            for m in current_detail.messages
+            if m.sender in ("user", "ai", "incoming")
+        ]
+
+        deps = self._get_workflow_deps()
+        try:
+            cmd_result = await run_thread_command(
+                session_factory=self._session_factory,
+                model_gateway=deps.model_gateway,
+                prompt_registry=deps.prompt_registry,
+                staff_role=staff.role,
+                entity_type=entity_type,
+                entity_id=entity_id,
+                thread_status=current_detail.status,
+                risk_level=RiskLevel(
+                    current_detail.risk_level
+                    if current_detail.risk_level in ("low", "medium", "high")
+                    else "medium"
+                ),
+                read_only_reason=current_detail.read_only_reason,
+                has_pending_approval=has_pending_approval,
+                is_closed=is_closed,
+                current_draft=current_draft,
+                existing_citations=existing_citations,
+                known_names=known_names,
+                user_message=cleaned_content,
+                history=history,
+                worker_id=worker_id,
+                client_id=client_id,
+                city_code=city_code,
+                settlement_batch_code=settlement_batch_code,
+                sent_summary=(
+                    latest_outbound.content if latest_outbound else current_detail.sent_summary
+                ),
+            )
+        except ThreadCommandGuardError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+        now = datetime.now(tz=UTC)
+        ai_created_at = now + timedelta(milliseconds=1)
+
+        async with self._session_factory() as session, session.begin():
+            wt = (
+                await session.execute(
+                    select(WorkThread)
+                    .where(
+                        WorkThread.entity_type == entity_type,
+                        WorkThread.entity_id == entity_id,
+                    )
+                    .with_for_update()
+                )
+            ).scalar_one_or_none()
+            if wt is None:
+                wt = WorkThread(
+                    id=canonical_thread_id,
+                    category=entity_type,
+                    entity_type=entity_type,
+                    entity_id=entity_id,
+                    owner_staff_id=None,
+                    assigned_role=(
+                        current_detail.assigned_role.value
+                        if current_detail.assigned_role is not None
+                        else staff.role.value
+                    ),
+                    title=current_detail.title or title_hint,
+                    subtitle=_truncate(current_detail.subtitle or subtitle_hint),
+                    status=current_detail.status,
+                    risk_level=(
+                        current_detail.risk_level
+                        if current_detail.risk_level in ("low", "medium", "high", "neutral")
+                        else "medium"
+                    ),
+                    created_at=now,
+                    updated_at=ai_created_at,
+                )
+                session.add(wt)
+                await session.flush()
+            else:
+                wt.updated_at = ai_created_at
+
+            if cmd_result.intent == "rewrite_draft" and cmd_result.rewritten_draft:
+                locked_appr = (
+                    (
+                        await session.execute(
+                            select(ApprovalRequest)
+                            .where(
+                                ApprovalRequest.entity_type == entity_type,
+                                ApprovalRequest.entity_id == entity_id,
+                            )
+                            .order_by(
+                                ApprovalRequest.turn_no.desc(),
+                                ApprovalRequest.created_at.desc(),
+                            )
+                            .limit(1)
+                            .with_for_update()
+                        )
+                    )
+                    .scalars()
+                    .first()
+                )
+                if (
+                    locked_appr is None
+                    or locked_appr.status != ApprovalStatus.PENDING.value
+                    or locked_appr.assigned_role != staff.role.value
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="审批单状态已变化，无法更新草稿",
+                    )
+                next_ed = (
+                    dict(locked_appr.edited_disposition)
+                    if isinstance(locked_appr.edited_disposition, dict)
+                    else {}
+                )
+                next_ed["proposed_reply"] = cmd_result.rewritten_draft
+                next_ed["rewritten_by_command"] = True
+                locked_appr.edited_disposition = next_ed
+                if cmd_result.pii_redacted:
+                    reasons = list(locked_appr.guardrail_reasons or [])
+                    if "outbound_pii_redacted" not in reasons:
+                        reasons.append("outbound_pii_redacted")
+                    locked_appr.guardrail_reasons = reasons
+                locked_appr.updated_at = ai_created_at
+
+            confirm_payload: dict[str, Any] | None = None
+            if cmd_result.action_confirm is not None:
+                confirm_payload = {
+                    "id": cmd_result.action_confirm.id,
+                    "kind": cmd_result.action_confirm.kind,
+                    "title": cmd_result.action_confirm.title,
+                    "description": cmd_result.action_confirm.description,
+                    "confirm_label": cmd_result.action_confirm.confirm_label,
+                    "resolved": False,
+                    "_meta": dict(cmd_result.action_confirm.meta),
+                }
+
+            session.add(
+                WorkThreadMessage(
+                    id=f"WTM-{uuid.uuid4().hex[:12]}",
+                    thread_id=wt.id,
+                    sender_type="user",
+                    sender_name=staff.display_name,
+                    content=cmd_result.redacted_user_message,
+                    fact_card_json=None,
+                    evidence_json=None,
+                    action_confirm_json=None,
+                    created_at=now,
+                )
+            )
+            session.add(
+                WorkThreadMessage(
+                    id=f"WTM-{uuid.uuid4().hex[:12]}",
+                    thread_id=wt.id,
+                    sender_type="ai",
+                    sender_name="Wings 助手",
+                    content=cmd_result.reply_text,
+                    fact_card_json=(
+                        cmd_result.fact_summary_card.model_dump(mode="json")
+                        if cmd_result.fact_summary_card is not None
+                        else None
+                    ),
+                    evidence_json=(
+                        [ev.model_dump(mode="json") for ev in cmd_result.evidence_items]
+                        if cmd_result.evidence_items
+                        else None
+                    ),
+                    action_confirm_json=confirm_payload,
+                    created_at=ai_created_at,
+                )
+            )
+
+        refreshed = await workspace_service.get_thread_detail(
+            staff=staff, thread_id=canonical_thread_id
+        )
+        return WorkspaceThreadMutationResponse(thread=refreshed)
+
+    async def confirm_thread_action(
+        self,
+        *,
+        staff: AuthenticatedStaff,
+        thread_id: str,
+        confirm_id: str,
+    ) -> WorkspaceThreadMutationResponse:
+        """Execute a pending escalate / takeover / amend confirmation card deterministically."""
+        workspace_service = WorkspaceService(session_factory=self._session_factory)
+        current_detail = await workspace_service.get_thread_detail(staff=staff, thread_id=thread_id)
+        if (
+            current_detail.category == "Copilot"
+            or current_detail.entity_type not in ("Ticket", "ComplianceReview")
+            or not current_detail.entity_id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="自由对话不支持确认卡片操作",
+            )
+        if current_detail.read_only_reason:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=current_detail.read_only_reason,
+            )
+
+        entity_type: Literal["Ticket", "ComplianceReview"] = (
+            "Ticket" if current_detail.entity_type == "Ticket" else "ComplianceReview"
+        )
+        entity_id = current_detail.entity_id
+        canonical_thread_id = current_detail.id
+
+        async with self._session_factory() as session:
+            wt = (
+                await session.execute(
+                    select(WorkThread).where(
+                        WorkThread.entity_type == entity_type,
+                        WorkThread.entity_id == entity_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if wt is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Confirmation action '{confirm_id}' not found",
+                )
+            wt_msgs = (
+                (
+                    await session.execute(
+                        select(WorkThreadMessage).where(WorkThreadMessage.thread_id == wt.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            target_msg: WorkThreadMessage | None = None
+            for msg in wt_msgs:
+                if (
+                    isinstance(msg.action_confirm_json, dict)
+                    and msg.action_confirm_json.get("id") == confirm_id
+                ):
+                    target_msg = msg
+                    break
+
+            if target_msg is None or not isinstance(target_msg.action_confirm_json, dict):
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Confirmation action '{confirm_id}' not found",
+                )
+            if bool(target_msg.action_confirm_json.get("resolved")):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="该操作已确认执行，请勿重复提交",
+                )
+
+            confirm_data = dict(target_msg.action_confirm_json)
+            kind = str(confirm_data.get("kind") or "")
+            meta = cast(
+                dict[str, Any],
+                confirm_data.get("_meta") if isinstance(confirm_data.get("_meta"), dict) else {},
+            )
+
+            latest_appr = (
+                (
+                    await session.execute(
+                        select(ApprovalRequest)
+                        .where(
+                            ApprovalRequest.entity_type == entity_type,
+                            ApprovalRequest.entity_id == entity_id,
+                        )
+                        .order_by(ApprovalRequest.turn_no.desc(), ApprovalRequest.created_at.desc())
+                        .limit(1)
+                    )
+                )
+                .scalars()
+                .first()
+            )
+
+        hitl_service = HitlApprovalService(session_factory=self._session_factory)
+        now = datetime.now(tz=UTC)
+        sys_msg_id: str
+        sys_msg_text: str
+        next_wt_status: str
+        next_assigned_role: str | None = None
+        next_risk_level: str | None = None
+
+        if kind == "escalate":
+            if latest_appr is None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="当前事项没有待确认的人工审批单",
+                )
+            appr_resp = await hitl_service.execute_approval_action(
+                approval_id=latest_appr.id,
+                actor_role=staff.role,
+                payload=ApprovalActionRequest(
+                    action=ApprovalAction.ESCALATE,
+                    decision_note=str(meta.get("decision_note") or "对话指令升级转交风控审核员"),
+                ),
+            )
+            now = appr_resp.decided_at or now
+            sys_msg_id = f"sys-{appr_resp.audit_event_id}"
+            sys_msg_text = "已升级转交风控审核员处理，专员侧已切换为只读跟进"
+            next_wt_status = "pending"
+            next_assigned_role = appr_resp.assigned_role.value
+            next_risk_level = appr_resp.risk_level.value
+        elif kind == "takeover":
+            if latest_appr is None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="当前事项没有待确认的人工审批单",
+                )
+            appr_resp = await hitl_service.execute_approval_action(
+                approval_id=latest_appr.id,
+                actor_role=staff.role,
+                payload=ApprovalActionRequest(
+                    action=ApprovalAction.REJECT_AND_TAKEOVER,
+                    decision_note=str(meta.get("decision_note") or "对话指令触发人工接管"),
+                    finalize_takeover=False,
+                ),
+            )
+            now = appr_resp.decided_at or now
+            sys_msg_id = f"sys-{appr_resp.audit_event_id}"
+            sys_msg_text = "已确认人工接管，AI 拟议草稿已终止，请由人工专员继续跟进"
+            next_wt_status = "human_takeover"
+            next_assigned_role = appr_resp.assigned_role.value
+            next_risk_level = appr_resp.risk_level.value
+        elif kind == "amend":
+            amended_reply = str(meta.get("amended_reply") or "").strip()
+            reason = str(meta.get("reason") or "对话指令追加更正说明").strip()
+            if not amended_reply:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="追加更正内容不能为空",
+                )
+            amend_resp = await hitl_service.reopen_and_amend(
+                raw_entity_type=entity_type,
+                entity_id=entity_id,
+                actor_role=staff.role,
+                payload=ReopenAmendRequest(
+                    reason=reason,
+                    amended_reply=amended_reply,
+                    finalize_after_amend=True,
+                ),
+            )
+            sys_msg_id = (
+                f"sys-{amend_resp.outbound_message_id}"
+                if amend_resp.outbound_message_id
+                else f"sys-{amend_resp.audit_event_id}"
+            )
+            sys_msg_text = "已追加发出更正说明并完成 Append-Only 存证留痕"
+            next_wt_status = "resolved"
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"不支持的确认动作类型: '{kind}'",
+            )
+
+        async with self._session_factory() as session, session.begin():
+            locked_wt = (
+                await session.execute(
+                    select(WorkThread).where(WorkThread.id == wt.id).with_for_update()
+                )
+            ).scalar_one()
+            locked_msg = (
+                await session.execute(
+                    select(WorkThreadMessage)
+                    .where(WorkThreadMessage.id == target_msg.id)
+                    .with_for_update()
+                )
+            ).scalar_one()
+
+            updated_confirm = dict(locked_msg.action_confirm_json or {})
+            updated_confirm["resolved"] = True
+            locked_msg.action_confirm_json = updated_confirm
+
+            locked_wt.status = next_wt_status
+            if next_assigned_role is not None:
+                locked_wt.assigned_role = next_assigned_role
+            if next_risk_level is not None:
+                locked_wt.risk_level = next_risk_level
+            locked_wt.updated_at = now
+
+            existing_sys = (
+                await session.execute(
+                    select(WorkThreadMessage).where(WorkThreadMessage.id == sys_msg_id)
+                )
+            ).scalar_one_or_none()
+            if existing_sys is None:
+                session.add(
+                    WorkThreadMessage(
+                        id=sys_msg_id,
+                        thread_id=locked_wt.id,
+                        sender_type="system",
+                        sender_name="系统",
+                        content=sys_msg_text,
+                        created_at=now,
+                    )
+                )
+
+        refreshed = await workspace_service.get_thread_detail(
+            staff=staff, thread_id=canonical_thread_id
+        )
+        return WorkspaceThreadMutationResponse(thread=refreshed)
 
     async def prepare_stream(
         self,

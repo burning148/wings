@@ -12,6 +12,7 @@ import {
   type WorkThreadDetail,
   type WorkspaceActionConfirm,
 } from "../api/workspace";
+import { ActionConfirmCard } from "./ActionConfirmCard";
 import { CopilotEmptyState } from "./CopilotEmptyState";
 import { EvidenceCollapse } from "./EvidenceCollapse";
 import { InlineDraftCard } from "./InlineDraftCard";
@@ -20,6 +21,7 @@ interface WorkspaceCanvasProps {
   activeThread: WorkThreadDetail | null;
   loadingThread: boolean;
   confirmingDraft?: boolean;
+  resolvingConfirmId?: string | null;
   pendingCount: number;
   evidenceExpanded: boolean;
   draftOverride: { content: string; editedByHuman: boolean } | null;
@@ -46,6 +48,7 @@ export function WorkspaceCanvas({
   activeThread,
   loadingThread,
   confirmingDraft = false,
+  resolvingConfirmId = null,
   pendingCount,
   evidenceExpanded,
   draftOverride,
@@ -191,29 +194,22 @@ export function WorkspaceCanvas({
                             )}
 
                             {msg.action_confirm && (
-                              <div className="ws-inline-confirm-card">
-                                <div>
-                                  <strong>{msg.action_confirm.title}</strong>
-                                  <p>{msg.action_confirm.description}</p>
-                                </div>
-                                {msg.action_confirm.resolved ? (
-                                  <span className="ws-resolved-note">已执行</span>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    className="ws-btn-primary"
-                                    onClick={() =>
-                                      onResolveConfirmCard(
-                                        activeThread.id,
-                                        msg.action_confirm!.id,
-                                        msg.action_confirm!.kind,
-                                      )
-                                    }
-                                  >
-                                    {msg.action_confirm.confirm_label}
-                                  </button>
-                                )}
-                              </div>
+                              <ActionConfirmCard
+                                confirm={msg.action_confirm}
+                                resolving={resolvingConfirmId === msg.action_confirm.id}
+                                disabled={
+                                  Boolean(activeThread.read_only_reason) ||
+                                  (resolvingConfirmId !== null &&
+                                    resolvingConfirmId !== msg.action_confirm.id)
+                                }
+                                onConfirm={() =>
+                                  onResolveConfirmCard(
+                                    activeThread.id,
+                                    msg.action_confirm!.id,
+                                    msg.action_confirm!.kind,
+                                  )
+                                }
+                              />
                             )}
                           </>
                         )}
