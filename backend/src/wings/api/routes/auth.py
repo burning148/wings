@@ -71,7 +71,10 @@ def build_auth_router(
         "/login",
         response_model=StaffProfileResponse,
         operation_id="loginStaffAccount",
-        summary="Authenticate a StaffAccount by email/phone + password and issue HttpOnly session cookie",
+        summary=(
+            "Authenticate a StaffAccount by email/phone + password "
+            "and issue HttpOnly session cookie"
+        ),
     )
     async def login_staff_account(
         payload: StaffLoginRequest,
@@ -90,7 +93,11 @@ def build_auth_router(
                 )
             )
 
-        if row is None or not row.is_active or not verify_password(payload.password, row.password_hash):
+        if (
+            row is None
+            or not row.is_active
+            or not verify_password(payload.password, row.password_hash)
+        ):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="账号或密码错误",

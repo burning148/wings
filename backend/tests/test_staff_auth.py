@@ -1,4 +1,4 @@
-"""HTTP API seam tests for T1 (#28): real StaffAccount authentication, signed cookies, and role lock."""
+"""HTTP API seam tests for T1 (#28): StaffAccount auth, signed cookies, and role lock."""
 
 from __future__ import annotations
 

@@ -208,6 +208,10 @@ class ComplianceKnowledgeService:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
+    async def get_active_rule_set_version(self) -> str:
+        """Return the active version hash of persisted ComplianceRules."""
+        return await self._resolve_rule_set_version()
+
     async def _resolve_rule_set_version(self) -> str:
         stmt = (
             select(ComplianceRuleRecord.rule_set_version)

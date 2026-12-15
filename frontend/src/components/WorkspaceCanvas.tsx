@@ -94,7 +94,7 @@ export function WorkspaceCanvas({
           data-testid="mobile-sidebar-toggle"
           onClick={onOpenMobileSidebar}
         >
-          会话列表 ({pendingCount})
+          工作会话列表 ({pendingCount})
         </button>
         <span className="ws-mobile-title">{activeThread?.title ?? "Wings"}</span>
       </div>
@@ -106,7 +106,7 @@ export function WorkspaceCanvas({
               <div className="ws-empty-mark">
                 <Sparkles size={20} />
               </div>
-              <p>正在加载会话内容...</p>
+              <p>正在加载工作会话内容...</p>
             </div>
           </div>
         </div>
@@ -255,9 +255,9 @@ export function WorkspaceCanvas({
                           </span>
                         </div>
 
-                        {copilotDraft.diffs.length > 0 && (
+                        {(copilotDraft.diffs ?? []).length > 0 && (
                           <div className="ws-diff-list">
-                            {copilotDraft.diffs.map((diff) => (
+                            {(copilotDraft.diffs ?? []).map((diff) => (
                               <div key={diff.original} className="ws-diff-item">
                                 <div className="ws-diff-old">原句：{diff.original}</div>
                                 <div className="ws-diff-new">建议：{diff.rewritten}</div>
@@ -311,12 +311,24 @@ export function WorkspaceCanvas({
                       </section>
                     )}
 
-                  {!activeThread.draft && activeThread.sent_summary && (
-                    <section className="ws-sent-card" data-testid="sent-summary-card">
-                      <div className="ws-sent-head">正式对外内容（已存证留痕）</div>
-                      <p>{activeThread.sent_summary}</p>
-                    </section>
-                  )}
+                  {!activeThread.draft &&
+                    ((activeThread.sent_messages && activeThread.sent_messages.length > 0) ||
+                      activeThread.sent_summary) && (
+                      <section className="ws-sent-card" data-testid="sent-summary-card">
+                        <div className="ws-sent-head">正式对外内容（已存证留痕）</div>
+                        {(activeThread.sent_messages && activeThread.sent_messages.length > 0
+                          ? activeThread.sent_messages
+                          : [activeThread.sent_summary!]
+                        ).map((sentItem, idx) => (
+                          <p
+                            key={`${idx}-${sentItem.slice(0, 24)}`}
+                            className={idx > 0 ? "ws-sent-amendment" : undefined}
+                          >
+                            {idx > 0 ? `追加更正 #${idx}：${sentItem}` : sentItem}
+                          </p>
+                        ))}
+                      </section>
+                    )}
                 </>
               )}
             </div>
@@ -332,7 +344,7 @@ export function WorkspaceCanvas({
                 onChange={(e) => setComposer(e.target.value)}
                 placeholder={
                   activeThread.read_only_reason
-                    ? "当前会话为只读状态，不可发起操作指令"
+                    ? "当前工作会话为只读状态，不可发起操作指令"
                     : activeThread.draft
                       ? "告诉 AI 怎么改（如“语气柔和点，加上明晚补发”），或继续追问历史记录…"
                       : "直接输入问题、粘贴招聘文案，或让 AI 追加更正说明…"

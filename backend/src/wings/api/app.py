@@ -25,7 +25,7 @@ from wings.agent_workflow import (
     resolve_git_sha,
 )
 from wings.api.auth import build_staff_auth_dependencies
-from wings.api.config import AppSettings
+from wings.api.config import DEFAULT_DEV_SESSION_SECRET, AppSettings
 from wings.api.probes import DatabaseReadinessProbe, ReadinessProbe
 from wings.api.routes.ag_ui import build_ag_ui_router
 from wings.api.routes.approvals import build_hitl_router
@@ -145,6 +145,14 @@ def create_app(
     if effective_settings.app_env != "local" and not effective_settings.auth_required:
         raise ConfigurationError(
             f"DEMO_ACCESS_TOKEN must be configured when APP_ENV={effective_settings.app_env}",
+            details={"app_env": effective_settings.app_env},
+        )
+    if (
+        effective_settings.app_env in ("staging", "production")
+        and effective_settings.effective_session_secret == DEFAULT_DEV_SESSION_SECRET
+    ):
+        raise ConfigurationError(
+            f"SESSION_SECRET must be overridden when APP_ENV={effective_settings.app_env}",
             details={"app_env": effective_settings.app_env},
         )
 

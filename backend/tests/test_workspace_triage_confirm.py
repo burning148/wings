@@ -740,6 +740,7 @@ async def test_compliance_settlement_batch_stream_confirm_and_copilot_guard(
         assert confirmed["status"] == "resolved"
         assert confirmed["draft"] is None
         assert confirmed["sent_summary"] is not None
+        assert len(confirmed["sent_messages"]) == 1
 
         # Copilot guard: cannot confirm Copilot thread (422) and other staff cannot stream (403)
         cp_create = await client.post("/api/v1/workspace/threads", json={"title": "自用查证"})

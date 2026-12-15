@@ -764,6 +764,12 @@
   white-space: pre-wrap;
 }
 
+.ws-sent-card p.ws-sent-amendment {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--ws-border);
+}
+
 .ws-composer-wrap {
   padding: 12px 24px 22px;
   background: linear-gradient(to top, var(--ws-bg) 72%, transparent);

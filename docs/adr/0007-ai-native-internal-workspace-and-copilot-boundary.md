@@ -4,7 +4,7 @@ status: accepted
 
 # 采用单一内部 AI-native 智能工作空间、真实员工账号鉴权与内外部只读查证分界
 
-面向人力服务商内部员工（`处置专员` 与 `风控审核员`）重构为单一纯净的 AI-native 智能工作空间：前端全面移除演示工具、10 剧本生成器、重置沙盒、Prompt 溯源、回归导出与 Token 预算监控等工程要素，且不保留隐藏运维路由（修订 [ADR-0006](./0006-postgres-audit-otel-and-layered-eval-loop.md) 的前端边界，使审计与评测回归能力纯粹下沉至后端数据库与 CLI）；采用标准 `StaffAccount`（邮箱/手机号 + 密码，基于 PostgreSQL `users` 表与 Session/JWT）完成真实登录并自动绑定岗位视野，彻底消除登录选角色与界面切身份控件。同时延伸 [ADR-0004](./0004-read-only-agent-tools-and-deterministic-guardrails.md) 的信任分界：外部接入事件（`Ticket` / `ComplianceReview`）继续执行严格的主体标识强绑域，而已鉴权的内部员工 `WorkThread` 对话副驾驶开放跨主体纯只读查证（零工、班次、结算、批次与即席合规预审），但任何对外写副作用（`OutboundMessage`、人工接管、升级转交与重开纠偏）仍仅能在员工显式一键确认后由确定性节点落盘执行；主界面采用极简双分区单侧栏、流式人话进度折叠摘要、内联微调草稿卡与底部自然语言指令替代传统多 Tab 与多按钮表单工作台。
+面向人力服务商内部员工（`处置专员` 与 `风控审核员`）重构为单一纯净的 AI-native 智能工作空间：前端全面移除演示工具、10 剧本生成器、重置沙盒、Prompt 溯源、回归导出与 Token 预算监控等工程要素，且不保留隐藏运维路由（修订 [ADR-0006](./0006-postgres-audit-otel-and-layered-eval-loop.md) 的前端边界，使审计与评测回归能力纯粹下沉至后端数据库与 CLI）；采用标准 `StaffAccount`（邮箱/手机号 + 密码，基于 PostgreSQL `staff_accounts` 表与签名 HttpOnly Cookie 会话）完成真实登录并自动绑定岗位视野，彻底消除登录选角色与界面切身份控件。同时延伸 [ADR-0004](./0004-read-only-agent-tools-and-deterministic-guardrails.md) 的信任分界：外部接入事件（`Ticket` / `ComplianceReview`）继续执行严格的主体标识强绑域，而已鉴权的内部员工 `WorkThread` 对话副驾驶开放跨主体纯只读查证（零工、班次、结算、批次与即席合规预审），但任何对外写副作用（`OutboundMessage`、人工接管、升级转交与重开纠偏）仍仅能在员工显式一键确认后由确定性节点落盘执行；主界面采用极简双分区单侧栏、流式人话进度折叠摘要、内联微调草稿卡与底部自然语言指令替代传统多 Tab 与多按钮表单工作台。
 
 ## Considered Options
 

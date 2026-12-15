@@ -523,6 +523,7 @@ class WorkspaceActionService:
                     if current_detail.risk_level in ("low", "medium", "high")
                     else "medium"
                 ),
+                is_read_only=bool(current_detail.read_only_reason),
                 read_only_reason=current_detail.read_only_reason,
                 has_pending_approval=has_pending_approval,
                 is_closed=is_closed,
@@ -538,6 +539,10 @@ class WorkspaceActionService:
                 sent_summary=(
                     latest_outbound.content if latest_outbound else current_detail.sent_summary
                 ),
+                thread_id=canonical_thread_id,
+                telemetry_exporter=deps.telemetry_exporter,
+                git_sha=deps.git_sha,
+                audit_repo=deps.audit_repo,
             )
         except ThreadCommandGuardError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
@@ -796,6 +801,7 @@ class WorkspaceActionService:
                 actor_role=staff.role,
                 payload=ApprovalActionRequest(
                     action=ApprovalAction.ESCALATE,
+                    risk_level=RiskLevel.HIGH,
                     decision_note=str(meta.get("decision_note") or "对话指令升级转交风控审核员"),
                 ),
             )

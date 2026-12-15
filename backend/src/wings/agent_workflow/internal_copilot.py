@@ -15,8 +15,11 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import time
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -26,6 +29,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from wings.agent_workflow.prompts import PromptRegistry
 from wings.agent_workflow.ticket_tools import SearchComplianceRulesInput
 from wings.compliance_knowledge import ComplianceKnowledgeService
+from wings.delivery_and_audit import (
+    DeliveryAuditRepository,
+    TelemetryExporter,
+    TelemetrySpan,
+    VersionAttribution,
+)
 from wings.domain_ledger import (
     InternalHighRiskPendingOverviewInput,
     InternalSearchWorkersInput,
@@ -54,6 +63,7 @@ from wings.shared import (
     AllowedEvidenceItem,
     ComplianceReviewType,
     EvidenceSourceType,
+    IdempotencyKey,
     PiiRedactor,
     RiskLevel,
 )
@@ -333,7 +343,7 @@ class CopilotReadOnlyToolExecutor:
             )
 
 
-def _trim_thread_title(text: str, limit: int = 26) -> str:
+def _trim_thread_title(text: str, limit: int = 36) -> str:
     cleaned = " ".join(text.strip().split())
     if not cleaned:
         return "新对话"
@@ -517,7 +527,7 @@ def _extract_adhoc_target_text(user_message: str) -> str:
 async def _collect_adhoc_compliance_findings(
     session: AsyncSession,
     redacted_message: str,
-) -> tuple[RiskLevel, list[dict[str, Any]], list[AllowedEvidenceItem]]:
+) -> tuple[RiskLevel, list[dict[str, Any]], list[AllowedEvidenceItem], str]:
     """Run prescreen + clause-level rule lookup for ad-hoc pasted recruitment/script texts."""
     knowledge = ComplianceKnowledgeService(session)
     target_text = _extract_adhoc_target_text(redacted_message)
@@ -600,7 +610,7 @@ async def _collect_adhoc_compliance_findings(
                 risk_floor = RiskLevel.escalate(risk_floor, hit.min_risk_level)
                 break
 
-    return risk_floor, rules_meta, evidence
+    return risk_floor, rules_meta, evidence, prescreen.rule_set_version
 
 
 def _build_adhoc_diffs_and_rewrite(
@@ -689,11 +699,13 @@ async def _deterministic_copilot_fallback(
     staff_role: ActorRole,
     redacted_message: str,
     mode_hint: Literal["factual_lookup", "ad_hoc_compliance"],
-    adhoc_findings: tuple[RiskLevel, list[dict[str, Any]], list[AllowedEvidenceItem]],
+    adhoc_findings: tuple[RiskLevel, list[dict[str, Any]], list[AllowedEvidenceItem], str],
+    lookup_query: str | None = None,
 ) -> tuple[CopilotAssistantDraft, list[AllowedEvidenceItem]]:
     """Zero-failure deterministic fallback using the exact same read-only PostgreSQL tools."""
+    effective_lookup = lookup_query or redacted_message
     if mode_hint == "ad_hoc_compliance":
-        risk_floor, rules_meta, evidence = adhoc_findings
+        risk_floor, rules_meta, evidence, _ = adhoc_findings
         target_text = _extract_adhoc_target_text(redacted_message)
         diffs, rewritten_text = _build_adhoc_diffs_and_rewrite(target_text, rules_meta)
         if diffs:
@@ -799,7 +811,7 @@ async def _deterministic_copilot_fallback(
         )
 
     if any(kw in redacted_message for kw in ("批次", "四流", "BATCH-", "SB-")):
-        env = await get_settlement_batch_summary(session, redacted_message)
+        env = await get_settlement_batch_summary(session, effective_lookup)
         rows = cast(list[dict[str, Any]], env.data or [])
         ev_list = [
             AllowedEvidenceItem(
@@ -857,7 +869,7 @@ async def _deterministic_copilot_fallback(
         )
 
     # Worker attendance & payout lookup
-    env = await get_worker_recent_shifts_and_payouts(session, redacted_message, days=7)
+    env = await get_worker_recent_shifts_and_payouts(session, effective_lookup, days=7)
     ev_list = [
         AllowedEvidenceItem(
             source_type=e.source_type,
@@ -969,34 +981,63 @@ async def run_internal_copilot_turn(
     staff_role: ActorRole,
     user_message: str,
     history: Sequence[Mapping[str, str]] = (),
+    thread_id: str | None = None,
+    telemetry_exporter: TelemetryExporter | None = None,
+    git_sha: str = "dev-local",
+    audit_repo: DeliveryAuditRepository | None = None,
 ) -> CopilotTurnResult:
     """Execute one pure read-only internal Copilot turn with zero write side effects."""
+    turn_started_mono = time.monotonic()
+    turn_started_ns = time.time_ns()
+    otel_trace_id = uuid.uuid4().hex
+    resolved_thread_id = thread_id or f"copilot-{uuid.uuid4().hex[:12]}"
+    trace_turn_no = max(sum(1 for h in history if h.get("sender_type") == "user") + 1, 1)
     redactor = PiiRedactor()
-    redacted_user = redactor.redact_text(user_message)
-    suggested_title = _trim_thread_title(redacted_user)
 
     async with session_factory() as read_session:
-        # Discover any real worker names mentioned in the query so we scrub them from AI outputs
-        all_worker_names = list(
-            (await read_session.execute(select(Worker.real_name))).scalars().all()
+        # Discover mentioned worker identities BEFORE redacting user_message/suggested_title
+        worker_rows = (
+            await read_session.execute(select(Worker.worker_code, Worker.real_name))
+        ).all()
+        mentioned_workers = [
+            (code, name) for code, name in worker_rows if name and name in user_message
+        ]
+        mentioned_real_names = [name for _, name in mentioned_workers]
+        redacted_user = redactor.redact_text(user_message, known_names=mentioned_real_names)
+        suggested_title = _trim_thread_title(redacted_user)
+        llm_query_raw = user_message
+        for code, name in sorted(mentioned_workers, key=lambda item: len(item[1]), reverse=True):
+            llm_query_raw = llm_query_raw.replace(name, f"{redactor.mask_name(name)} {code}")
+        llm_user_query = redactor.redact_text(llm_query_raw, known_names=mentioned_real_names)
+        lookup_query = (
+            " ".join([*(code for code, _ in mentioned_workers), redacted_user])
+            if mentioned_workers
+            else redacted_user
         )
-        mentioned_real_names = [name for name in all_worker_names if name and name in redacted_user]
 
         adhoc_findings = await _collect_adhoc_compliance_findings(read_session, redacted_user)
-        risk_floor, rules_meta, preinjected_evidence = adhoc_findings
+        risk_floor, rules_meta, preinjected_evidence, rule_set_version = adhoc_findings
 
     mode_hint = _detect_mode_hint(redacted_user, has_prescreen_rules=bool(rules_meta))
 
     system_prompt = _FALLBACK_SYSTEM_PROMPT
+    prompt_version = f"fallback-{COPILOT_PROMPT_KEY}"
     if prompt_registry is not None:
         with contextlib.suppress(Exception):
-            system_prompt = prompt_registry.get(COPILOT_PROMPT_KEY).system_prompt
+            prompt_tpl = prompt_registry.get(COPILOT_PROMPT_KEY)
+            system_prompt = prompt_tpl.system_prompt
+            prompt_version = prompt_tpl.prompt_version
 
     context_lines = [
         f"staff_role: {staff_role.value}",
         f"mode_hint: {mode_hint}",
         f"prescreen_risk_floor: {risk_floor.value}",
     ]
+    if mentioned_workers:
+        context_lines.append(
+            "matched_worker_hints: "
+            + ", ".join(f"{redactor.mask_name(n)}({c})" for c, n in mentioned_workers)
+        )
     if rules_meta:
         context_lines.append(
             "preinjected_compliance_rules: " + json.dumps(rules_meta, ensure_ascii=False)
@@ -1010,8 +1051,13 @@ async def run_internal_copilot_turn(
         if not text:
             continue
         role_mapped: Literal["user", "assistant"] = "assistant" if sender == "ai" else "user"
-        messages.append(GatewayMessage(role=role_mapped, content=redactor.redact_text(text)))
-    messages.append(GatewayMessage(role="user", content=f"{context_block}\n\n{redacted_user}"))
+        messages.append(
+            GatewayMessage(
+                role=role_mapped,
+                content=redactor.redact_text(text, known_names=mentioned_real_names),
+            )
+        )
+    messages.append(GatewayMessage(role="user", content=f"{context_block}\n\n{llm_user_query}"))
 
     allowed_evidence: list[AllowedEvidenceItem] = list(preinjected_evidence)
     draft: CopilotAssistantDraft | None = None
@@ -1021,21 +1067,56 @@ async def run_internal_copilot_turn(
         if risk_floor == RiskLevel.HIGH or mode_hint == "ad_hoc_compliance"
         else ModelTier.STANDARD
     )
+    turn_cost = Decimal("0")
+    total_input_tokens = 0
+    total_output_tokens = 0
+    total_cached_tokens = 0
+    first_ttft_ms = 0
+    last_provider = "none"
+    last_model_id = "deterministic"
+    step_spans: list[dict[str, Any]] = []
+    failure_reason: str | None = None
 
     try:
         for step_idx in range(1, MAX_COPILOT_STEPS + 1):
+            llm_start_ns = time.time_ns()
             gw_resp = await model_gateway.invoke(
                 GatewayRequest(
                     tier=active_tier,
                     messages=messages,
                     tools=list(COPILOT_TOOL_DEFINITIONS),
+                    turn_spent_cny=turn_cost,
                     metadata={
                         "entity_type": "Copilot",
+                        "entity_id": resolved_thread_id,
                         "staff_role": staff_role.value,
                         "mode_hint": mode_hint,
                         "step": step_idx,
                     },
                 )
+            )
+            llm_end_ns = time.time_ns()
+            if first_ttft_ms == 0 and gw_resp.ttft_ms > 0:
+                first_ttft_ms = gw_resp.ttft_ms
+            turn_cost += gw_resp.estimated_cost_cny
+            total_input_tokens += gw_resp.usage.input_tokens
+            total_output_tokens += gw_resp.usage.output_tokens
+            total_cached_tokens += gw_resp.usage.cached_input_tokens
+            last_provider = gw_resp.provider.value
+            last_model_id = gw_resp.model_id
+            step_spans.append(
+                {
+                    "name": f"copilot_llm_step_{step_idx}",
+                    "status": "ok",
+                    "start_time_ns": llm_start_ns,
+                    "end_time_ns": llm_end_ns,
+                    "provider": gw_resp.provider.value,
+                    "model_id": gw_resp.model_id,
+                    "tool_call_count": len(gw_resp.tool_calls),
+                    "input_tokens": gw_resp.usage.input_tokens,
+                    "output_tokens": gw_resp.usage.output_tokens,
+                    "estimated_cost_cny": str(gw_resp.estimated_cost_cny),
+                }
             )
 
             if gw_resp.tool_calls:
@@ -1066,8 +1147,20 @@ async def run_internal_copilot_turn(
                     )
                     for call in gw_resp.tool_calls:
                         tool_calls_used += 1
+                        t_start_ns = time.time_ns()
                         outcome = await executor.execute(call.name, dict(call.arguments))
+                        t_end_ns = time.time_ns()
                         allowed_evidence.extend(outcome.evidence_items)
+                        step_spans.append(
+                            {
+                                "name": f"tool:{call.name}",
+                                "status": "ok",
+                                "start_time_ns": t_start_ns,
+                                "end_time_ns": t_end_ns,
+                                "empty_reason": outcome.empty_reason,
+                                "evidence_count": len(outcome.evidence_items),
+                            }
+                        )
                         messages.append(
                             GatewayMessage(
                                 role="tool",
@@ -1092,21 +1185,67 @@ async def run_internal_copilot_turn(
                     content=redactor.redact_text(gw_resp.content, known_names=mentioned_real_names),
                 )
             )
+            struct_start_ns = time.time_ns()
             struct_resp = await model_gateway.invoke_structured(
                 GatewayRequest(
                     tier=active_tier,
                     messages=messages,
+                    turn_spent_cny=turn_cost,
                     metadata={
                         "entity_type": "Copilot",
+                        "entity_id": resolved_thread_id,
                         "staff_role": staff_role.value,
                         "stage": "structured_copilot_reply",
                     },
                 ),
                 CopilotAssistantDraft,
             )
+            struct_end_ns = time.time_ns()
             draft = struct_resp.parsed
+            turn_cost += struct_resp.total_estimated_cost_cny
+            for s_resp in struct_resp.stage_responses:
+                if first_ttft_ms == 0 and s_resp.ttft_ms > 0:
+                    first_ttft_ms = s_resp.ttft_ms
+                total_input_tokens += s_resp.usage.input_tokens
+                total_output_tokens += s_resp.usage.output_tokens
+                total_cached_tokens += s_resp.usage.cached_input_tokens
+                last_provider = s_resp.provider.value
+                last_model_id = s_resp.model_id
+            step_spans.append(
+                {
+                    "name": "copilot_structured_extract",
+                    "status": "ok",
+                    "start_time_ns": struct_start_ns,
+                    "end_time_ns": struct_end_ns,
+                    "degradation_stage": struct_resp.degradation_stage,
+                    "estimated_cost_cny": str(struct_resp.total_estimated_cost_cny),
+                }
+            )
             break
-    except (BudgetCircuitOpenError, ProviderCallError, StructuredOutputDegradationError):
+    except BudgetCircuitOpenError as exc:
+        failure_reason = exc.reason
+        step_spans.append(
+            {
+                "name": "budget_circuit_breaker",
+                "status": "error",
+                "start_time_ns": time.time_ns(),
+                "end_time_ns": time.time_ns(),
+                "reason": exc.reason,
+                "scope": exc.scope,
+            }
+        )
+        draft = None
+    except (ProviderCallError, StructuredOutputDegradationError) as exc:
+        failure_reason = exc.code
+        step_spans.append(
+            {
+                "name": "copilot_llm_error",
+                "status": "error",
+                "start_time_ns": time.time_ns(),
+                "end_time_ns": time.time_ns(),
+                "reason": exc.code,
+            }
+        )
         draft = None
 
     if draft is None:
@@ -1117,6 +1256,7 @@ async def run_internal_copilot_turn(
                 redacted_message=redacted_user,
                 mode_hint=mode_hint,
                 adhoc_findings=adhoc_findings,
+                lookup_query=lookup_query,
             )
             allowed_evidence.extend(fallback_ev)
 
@@ -1136,14 +1276,16 @@ async def run_internal_copilot_turn(
     ev_summary, ev_items = _humanize_copilot_evidence(allowed_evidence)
 
     copilot_draft: CopilotDraftPayload | None = None
+    effective_risk = RiskLevel.escalate(draft.risk_level, risk_floor)
     if draft.mode == "ad_hoc_compliance":
-        effective_risk = (
-            RiskLevel.escalate(draft.risk_level, risk_floor) if draft.diffs else draft.risk_level
-        )
         verdict: Literal["pass", "pass_with_edits", "block"] = (
             "block"
-            if (draft.diffs and effective_risk == RiskLevel.HIGH)
-            else ("pass_with_edits" if draft.diffs else "pass")
+            if effective_risk == RiskLevel.HIGH
+            else (
+                "pass_with_edits"
+                if (draft.diffs or effective_risk == RiskLevel.MEDIUM)
+                else "pass"
+            )
         )
         clean_diffs = [
             CopilotDiffItem(
@@ -1166,6 +1308,101 @@ async def run_internal_copilot_turn(
             rewritten_text=clean_rewritten,
             guardrail_note="仅即席合规体检 · 未写入正式预审单或对外发送",
         )
+
+    # Persist Append-Only AgentRunTraceRecord + OTel TelemetrySpans (ADR-0006 / ADR-0007)
+    total_ms = max(int((time.monotonic() - turn_started_mono) * 1000), 1)
+    attribution = VersionAttribution(
+        git_sha=git_sha,
+        prompt_version=prompt_version,
+        rule_set_version=rule_set_version,
+        model_provider=last_provider,
+        model_id=last_model_id,
+    )
+    resolved_audit_repo = audit_repo or DeliveryAuditRepository()
+    trace_key = IdempotencyKey(
+        "Copilot",
+        resolved_thread_id,
+        trace_turn_no,
+        f"copilot_turn_{uuid.uuid4().hex[:12]}",
+    )
+    async with session_factory() as trace_session, trace_session.begin():
+        await resolved_audit_repo.append_agent_run_trace_with_status(
+            trace_session,
+            thread_id=resolved_thread_id,
+            session_id=resolved_thread_id[:64],
+            entity_type="Copilot",
+            entity_id=resolved_thread_id[:64],
+            turn_no=trace_turn_no,
+            status="completed",
+            failure_reason=failure_reason,
+            step_spans=step_spans,
+            ttft_ms=first_ttft_ms,
+            total_ms=total_ms,
+            input_tokens=total_input_tokens,
+            output_tokens=total_output_tokens,
+            cached_input_tokens=total_cached_tokens,
+            estimated_cost_cny=turn_cost,
+            attribution=attribution,
+            idempotency_key=trace_key,
+            known_names=mentioned_real_names,
+        )
+
+    if telemetry_exporter is not None:
+        root_span_id = uuid.uuid4().hex[:16]
+        otel_spans: list[TelemetrySpan] = [
+            TelemetrySpan.create_redacted(
+                trace_id=otel_trace_id,
+                span_id=root_span_id,
+                parent_span_id=None,
+                name="wings.copilot.turn",
+                start_time_ns=turn_started_ns,
+                end_time_ns=time.time_ns(),
+                status="error" if failure_reason else "ok",
+                attributes={
+                    "wings.entity_type": "Copilot",
+                    "wings.entity_id": resolved_thread_id,
+                    "wings.thread_id": resolved_thread_id,
+                    "wings.turn_no": trace_turn_no,
+                    "wings.mode": draft.mode,
+                    "wings.risk_level": effective_risk.value,
+                    "wings.git_sha": attribution.git_sha,
+                    "wings.prompt_version": attribution.prompt_version,
+                    "wings.rule_set_version": attribution.rule_set_version,
+                    "wings.model_provider": attribution.model_provider,
+                    "wings.model_id": attribution.model_id,
+                    "wings.estimated_cost_cny": str(turn_cost),
+                },
+                known_names=mentioned_real_names,
+            )
+        ]
+        for span in step_spans:
+            step_attrs: dict[str, Any] = {
+                "wings.entity_id": resolved_thread_id,
+                "wings.git_sha": attribution.git_sha,
+                "wings.prompt_version": attribution.prompt_version,
+                "wings.rule_set_version": attribution.rule_set_version,
+                "wings.model_provider": attribution.model_provider,
+                "wings.model_id": attribution.model_id,
+            }
+            for k, v in span.items():
+                if k not in ("name", "status", "start_time_ns", "end_time_ns"):
+                    step_attrs[f"wings.step.{k}"] = (
+                        json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else v
+                    )
+            otel_spans.append(
+                TelemetrySpan.create_redacted(
+                    trace_id=otel_trace_id,
+                    span_id=uuid.uuid4().hex[:16],
+                    parent_span_id=root_span_id,
+                    name=f"wings.copilot.{span.get('name', 'step')}",
+                    start_time_ns=int(span.get("start_time_ns", turn_started_ns)),
+                    end_time_ns=int(span.get("end_time_ns", time.time_ns())),
+                    status="error" if span.get("status") == "error" else "ok",
+                    attributes=step_attrs,
+                    known_names=mentioned_real_names,
+                )
+            )
+        await telemetry_exporter.export_spans(otel_spans)
 
     return CopilotTurnResult(
         mode=draft.mode,

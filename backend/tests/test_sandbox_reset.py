@@ -81,6 +81,7 @@ async def test_sandbox_reset_returns_403_unless_dual_gate_passes(
         app_env=app_env,  # type: ignore[arg-type]
         allow_sandbox_reset=allow_reset,
         demo_access_token=SecretStr(token) if token else None,
+        session_secret=SecretStr(f"test-session-secret-{app_env}"),
         frontend_dist_dir=None,
     )
     app = create_app(settings, readiness_probe=_HealthyProbe())

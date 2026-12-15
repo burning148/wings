@@ -78,7 +78,7 @@ export function App() {
         return null;
       }
       if (!res.ok || !res.data) {
-        showToast(res.errorDetail ?? "会话列表加载失败", "warn");
+        showToast(res.errorDetail ?? "工作会话列表加载失败", "warn");
         return null;
       }
       setPendingThreads(res.data.pending);
@@ -131,7 +131,7 @@ export function App() {
           }
           return;
         }
-        showToast(res.errorDetail ?? "无法加载会话详情", "warn");
+        showToast(res.errorDetail ?? "无法加载工作会话详情", "warn");
       } finally {
         setLoadingThread(false);
       }
@@ -325,7 +325,7 @@ export function App() {
 
         const successText =
           kind === "escalate"
-            ? "已升级转交风控审核员，当前会话切换为只读跟进"
+            ? "已升级转交风控审核员，当前工作会话切换为只读跟进"
             : kind === "takeover"
               ? "已确认转为人工接管"
               : "已追加发出更正说明并完成存证留痕";
@@ -407,7 +407,7 @@ export function App() {
               [threadId]: nextDraft.rewritten_text,
             }));
           }
-          await loadThreads(searchQuery, threadId);
+          await refreshThreadLists(searchQuery);
           return;
         }
 
@@ -445,7 +445,6 @@ export function App() {
       activeThread,
       currentStaff?.display_name,
       loadThreadDetail,
-      loadThreads,
       refreshThreadLists,
       searchQuery,
       sendingMessage,
@@ -491,7 +490,11 @@ export function App() {
   }
 
   const activeDraftOverride = activeThread ? (draftOverrides[activeThread.id] ?? null) : null;
-  const activeCopilotDraft = activeThread ? (copilotDrafts[activeThread.id] ?? null) : null;
+  const activeCopilotDraft = activeThread
+    ? copilotDrafts[activeThread.id] !== undefined
+      ? copilotDrafts[activeThread.id]
+      : (activeThread.copilot_draft ?? null)
+    : null;
   const activeCopilotDraftText = activeThread
     ? copilotDraftTexts[activeThread.id]
     : undefined;

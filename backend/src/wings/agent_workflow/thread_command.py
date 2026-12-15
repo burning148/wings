@@ -16,10 +16,12 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import time
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -41,7 +43,15 @@ from wings.agent_workflow.prompts import PromptRegistry
 from wings.agent_workflow.ticket_tools import (
     ALLOWED_TICKET_TOOL_NAMES,
     TICKET_TOOL_DEFINITIONS,
+    SearchComplianceRulesInput,
     TicketReadOnlyToolExecutor,
+)
+from wings.compliance_knowledge import ComplianceKnowledgeService
+from wings.delivery_and_audit import (
+    DeliveryAuditRepository,
+    TelemetryExporter,
+    TelemetrySpan,
+    VersionAttribution,
 )
 from wings.domain_ledger import (
     ClientBoundContext,
@@ -71,6 +81,8 @@ from wings.shared import (
     ActorRole,
     AllowedEvidenceItem,
     EvidenceCitation,
+    EvidenceSourceType,
+    IdempotencyKey,
     PiiRedactor,
     RiskLevel,
 )
@@ -111,10 +123,29 @@ _INTERNAL_CROSS_ENTITY_TOOLS: tuple[ToolDefinition, ...] = (
     ),
 )
 
-THREAD_COMMAND_TOOL_DEFINITIONS: tuple[ToolDefinition, ...] = (
-    *TICKET_TOOL_DEFINITIONS,
-    *(t for t in COMPLIANCE_TOOL_DEFINITIONS if t.name != "search_compliance_rules"),
-    *_INTERNAL_CROSS_ENTITY_TOOLS,
+_CLIENT_RISK_TIER_LABELS: dict[str, str] = {
+    "low": "低风险",
+    "medium": "中风险",
+    "standard": "中风险",
+    "high": "高风险",
+}
+
+
+def _dedupe_tool_definitions(*groups: tuple[ToolDefinition, ...]) -> tuple[ToolDefinition, ...]:
+    seen: set[str] = set()
+    ordered: list[ToolDefinition] = []
+    for group in groups:
+        for tool in group:
+            if tool.name not in seen:
+                seen.add(tool.name)
+                ordered.append(tool)
+    return tuple(ordered)
+
+
+THREAD_COMMAND_TOOL_DEFINITIONS: tuple[ToolDefinition, ...] = _dedupe_tool_definitions(
+    TICKET_TOOL_DEFINITIONS,
+    COMPLIANCE_TOOL_DEFINITIONS,
+    _INTERNAL_CROSS_ENTITY_TOOLS,
 )
 ALLOWED_THREAD_COMMAND_TOOL_NAMES: frozenset[str] = frozenset(
     t.name for t in THREAD_COMMAND_TOOL_DEFINITIONS
@@ -207,6 +238,7 @@ class _ThreadReadOnlyToolExecutor:
             if client_id
             else None
         )
+        self._knowledge = ComplianceKnowledgeService(session)
         self._redactor = PiiRedactor()
 
     async def execute(self, tool_name: str, arguments: dict[str, Any]) -> _CommandToolOutcome:
@@ -217,6 +249,35 @@ class _ThreadReadOnlyToolExecutor:
                     ensure_ascii=False,
                 ),
                 evidence_items=[],
+            )
+
+        if tool_name == "search_compliance_rules":
+            try:
+                parsed_rule = SearchComplianceRulesInput.model_validate(arguments)
+            except ValidationError as exc:
+                err_msg = self._redactor.redact_text(str(exc))
+                return _CommandToolOutcome(
+                    content_json=json.dumps(
+                        {"error": "invalid_tool_arguments", "detail": err_msg},
+                        ensure_ascii=False,
+                    ),
+                    evidence_items=[],
+                )
+            rule_result = await self._knowledge.search_compliance_rules(
+                parsed_rule.query,
+                category=parsed_rule.category,
+                city_code=parsed_rule.city_code,
+            )
+            return _CommandToolOutcome(
+                content_json=json.dumps(rule_result.model_dump(mode="json"), ensure_ascii=False),
+                evidence_items=[
+                    AllowedEvidenceItem(
+                        source_type=EvidenceSourceType.COMPLIANCE_RULE,
+                        record_id=entry.record_id,
+                        verified_facts=dict(entry.verified_facts),
+                    )
+                    for entry in rule_result.evidence_index
+                ],
             )
 
         if tool_name in ALLOWED_TICKET_TOOL_NAMES and self._ticket_exec is not None:
@@ -396,15 +457,16 @@ def enforce_intent_guardrails(
     staff_role: ActorRole,
     thread_status: str,
     risk_level: RiskLevel,
-    read_only_reason: str | None,
+    is_read_only: bool,
+    read_only_reason: str | None = None,
     has_pending_approval: bool,
     is_closed: bool,
 ) -> None:
     """Enforce read-only, lifecycle, and role-gate invariants before mutation or confirmation."""
-    if read_only_reason and intent != "read_only_followup":
+    if is_read_only and intent != "read_only_followup":
         raise ThreadCommandGuardError(
             status_code=403,
-            detail=read_only_reason,
+            detail=read_only_reason or "当前工作会话为只读状态，不可发起操作指令。",
         )
 
     if intent == "escalate":
@@ -707,6 +769,7 @@ async def _deterministic_followup_lookup(
         prof = cast(dict[str, Any], prof_env.data if isinstance(prof_env.data, dict) else {})
         hist_v = int(prof.get("historical_violation_count", 0))
         risk_tier = str(prof.get("risk_tier") or "standard")
+        risk_tier_zh = _CLIENT_RISK_TIER_LABELS.get(risk_tier.lower(), "中风险")
         if settlement_batch_code:
             b_env = await c_tools.get_settlement_batch_audit(batch_id=settlement_batch_code)
             evidence.extend(
@@ -718,13 +781,15 @@ async def _deterministic_followup_lookup(
                 for e in b_env.evidence_index
             )
         reply = (
-            f"已只读查阅用工企业合规档案：风险等级 `{risk_tier}`，"
+            f"已只读查阅用工企业合规档案：风险等级{risk_tier_zh}，"
             f"历史合规违规记录 {hist_v} 次。本次查证未对当前草稿做任何改动。"
         )
         card = CopilotFactCard(
             title="用工企业合规档案补充核查",
             items=[
-                CopilotFactPair(label="企业风险分层", value=risk_tier, emphasis=risk_tier != "low"),
+                CopilotFactPair(
+                    label="企业风险分层", value=risk_tier_zh, emphasis=risk_tier != "low"
+                ),
                 CopilotFactPair(label="历史违规次数", value=f"{hist_v} 次", emphasis=hist_v > 0),
             ],
         )
@@ -818,7 +883,8 @@ async def run_thread_command(
     entity_id: str,
     thread_status: str,
     risk_level: RiskLevel,
-    read_only_reason: str | None,
+    is_read_only: bool = False,
+    read_only_reason: str | None = None,
     has_pending_approval: bool,
     is_closed: bool,
     current_draft: str | None,
@@ -831,13 +897,27 @@ async def run_thread_command(
     city_code: str | None = None,
     settlement_batch_code: str | None = None,
     sent_summary: str | None = None,
+    thread_id: str | None = None,
+    telemetry_exporter: TelemetryExporter | None = None,
+    git_sha: str = "dev-local",
+    audit_repo: DeliveryAuditRepository | None = None,
 ) -> ThreadCommandResult:
     """Orchestrate a conversational command on a Ticket / ComplianceReview WorkThread."""
+    turn_started_mono = time.monotonic()
+    turn_started_ns = time.time_ns()
+    otel_trace_id = uuid.uuid4().hex
+    resolved_thread_id = thread_id or f"{entity_type.lower()}:{entity_id}"
+    trace_turn_no = max(sum(1 for h in history if h.get("sender_type") == "user") + 1, 1)
+    effective_is_read_only = is_read_only or bool(read_only_reason)
+
     redactor = PiiRedactor()
     async with session_factory() as read_session:
         all_worker_names = list(
             (await read_session.execute(select(Worker.real_name))).scalars().all()
         )
+        rule_set_version = await ComplianceKnowledgeService(
+            read_session
+        ).get_active_rule_set_version()
     scrub_names = list(
         dict.fromkeys([*known_names, *(n for n in all_worker_names if n and n in user_message)])
     )
@@ -854,18 +934,22 @@ async def run_thread_command(
         staff_role=staff_role,
         thread_status=thread_status,
         risk_level=risk_level,
+        is_read_only=effective_is_read_only,
         read_only_reason=read_only_reason,
         has_pending_approval=has_pending_approval,
         is_closed=is_closed,
     )
 
     system_prompt = (
-        "你是 Wings 灵活用工智能工作空间的会话指令助手。"
+        "你是 Wings 灵活用工智能工作空间的工作会话指令助手。"
         "仅输出单个合法 JSON 对象，严禁泄露真实 PII 或工程调试字段。"
     )
+    prompt_version = f"fallback-{THREAD_COMMAND_PROMPT_KEY}"
     if prompt_registry is not None:
         with contextlib.suppress(Exception):
-            system_prompt = prompt_registry.get(THREAD_COMMAND_PROMPT_KEY).system_prompt
+            prompt_tpl = prompt_registry.get(THREAD_COMMAND_PROMPT_KEY)
+            system_prompt = prompt_tpl.system_prompt
+            prompt_version = prompt_tpl.prompt_version
 
     context_lines = [
         f"staff_role: {staff_role.value}",
@@ -906,17 +990,29 @@ async def run_thread_command(
         if risk_level == RiskLevel.HIGH or intent_hint in ("rewrite_draft", "amend")
         else ModelTier.STANDARD
     )
+    turn_cost = Decimal("0")
+    total_input_tokens = 0
+    total_output_tokens = 0
+    total_cached_tokens = 0
+    first_ttft_ms = 0
+    last_provider = "none"
+    last_model_id = "deterministic"
+    step_spans: list[dict[str, Any]] = []
+    failure_reason: str | None = None
 
     try:
         for step_idx in range(1, MAX_COMMAND_STEPS + 1):
+            llm_start_ns = time.time_ns()
             gw_resp = await model_gateway.invoke(
                 GatewayRequest(
                     tier=active_tier,
                     messages=messages,
                     tools=list(THREAD_COMMAND_TOOL_DEFINITIONS),
+                    turn_spent_cny=turn_cost,
                     metadata={
                         "entity_type": "ThreadCommand",
                         "thread_entity_type": entity_type,
+                        "entity_id": entity_id,
                         "staff_role": staff_role.value,
                         "intent_hint": intent_hint,
                         "thread_status": thread_status,
@@ -924,6 +1020,29 @@ async def run_thread_command(
                         "step": step_idx,
                     },
                 )
+            )
+            llm_end_ns = time.time_ns()
+            if first_ttft_ms == 0 and gw_resp.ttft_ms > 0:
+                first_ttft_ms = gw_resp.ttft_ms
+            turn_cost += gw_resp.estimated_cost_cny
+            total_input_tokens += gw_resp.usage.input_tokens
+            total_output_tokens += gw_resp.usage.output_tokens
+            total_cached_tokens += gw_resp.usage.cached_input_tokens
+            last_provider = gw_resp.provider.value
+            last_model_id = gw_resp.model_id
+            step_spans.append(
+                {
+                    "name": f"thread_cmd_llm_step_{step_idx}",
+                    "status": "ok",
+                    "start_time_ns": llm_start_ns,
+                    "end_time_ns": llm_end_ns,
+                    "provider": gw_resp.provider.value,
+                    "model_id": gw_resp.model_id,
+                    "tool_call_count": len(gw_resp.tool_calls),
+                    "input_tokens": gw_resp.usage.input_tokens,
+                    "output_tokens": gw_resp.usage.output_tokens,
+                    "estimated_cost_cny": str(gw_resp.estimated_cost_cny),
+                }
             )
             if gw_resp.tool_calls:
                 if tool_calls_used + len(gw_resp.tool_calls) > MAX_COMMAND_TOOL_CALLS:
@@ -950,8 +1069,19 @@ async def run_thread_command(
                     )
                     for call in gw_resp.tool_calls:
                         tool_calls_used += 1
+                        t_start_ns = time.time_ns()
                         outcome = await executor.execute(call.name, dict(call.arguments))
+                        t_end_ns = time.time_ns()
                         allowed_evidence.extend(outcome.evidence_items)
+                        step_spans.append(
+                            {
+                                "name": f"tool:{call.name}",
+                                "status": "ok",
+                                "start_time_ns": t_start_ns,
+                                "end_time_ns": t_end_ns,
+                                "evidence_count": len(outcome.evidence_items),
+                            }
+                        )
                         messages.append(
                             GatewayMessage(
                                 role="tool",
@@ -975,13 +1105,16 @@ async def run_thread_command(
                     content=redactor.redact_text(gw_resp.content, known_names=scrub_names),
                 )
             )
+            struct_start_ns = time.time_ns()
             struct_resp = await model_gateway.invoke_structured(
                 GatewayRequest(
                     tier=active_tier,
                     messages=messages,
+                    turn_spent_cny=turn_cost,
                     metadata={
                         "entity_type": "ThreadCommand",
                         "thread_entity_type": entity_type,
+                        "entity_id": entity_id,
                         "staff_role": staff_role.value,
                         "intent_hint": intent_hint,
                         "stage": "structured_thread_command",
@@ -989,17 +1122,159 @@ async def run_thread_command(
                 ),
                 ThreadCommandAssistantDraft,
             )
+            struct_end_ns = time.time_ns()
             parsed_draft = struct_resp.parsed
+            turn_cost += struct_resp.total_estimated_cost_cny
+            for s_resp in struct_resp.stage_responses:
+                if first_ttft_ms == 0 and s_resp.ttft_ms > 0:
+                    first_ttft_ms = s_resp.ttft_ms
+                total_input_tokens += s_resp.usage.input_tokens
+                total_output_tokens += s_resp.usage.output_tokens
+                total_cached_tokens += s_resp.usage.cached_input_tokens
+                last_provider = s_resp.provider.value
+                last_model_id = s_resp.model_id
+            step_spans.append(
+                {
+                    "name": "thread_cmd_structured_extract",
+                    "status": "ok",
+                    "start_time_ns": struct_start_ns,
+                    "end_time_ns": struct_end_ns,
+                    "degradation_stage": struct_resp.degradation_stage,
+                    "estimated_cost_cny": str(struct_resp.total_estimated_cost_cny),
+                }
+            )
             break
-    except (BudgetCircuitOpenError, ProviderCallError, StructuredOutputDegradationError):
+    except BudgetCircuitOpenError as exc:
+        failure_reason = exc.reason
+        step_spans.append(
+            {
+                "name": "budget_circuit_breaker",
+                "status": "error",
+                "start_time_ns": time.time_ns(),
+                "end_time_ns": time.time_ns(),
+                "reason": exc.reason,
+                "scope": exc.scope,
+            }
+        )
+        parsed_draft = None
+    except (ProviderCallError, StructuredOutputDegradationError) as exc:
+        failure_reason = exc.code
+        step_spans.append(
+            {
+                "name": "thread_cmd_llm_error",
+                "status": "error",
+                "start_time_ns": time.time_ns(),
+                "end_time_ns": time.time_ns(),
+                "reason": exc.code,
+            }
+        )
         parsed_draft = None
 
     effective_intent = parsed_draft.intent if parsed_draft is not None else intent_hint
+
+    # Persist Append-Only AgentRunTraceRecord + OTel TelemetrySpans BEFORE post-LLM guardrail
+    # so spend & audit attribution are never dropped even if a post-LLM guardrail rejects.
+    total_ms = max(int((time.monotonic() - turn_started_mono) * 1000), 1)
+    attribution = VersionAttribution(
+        git_sha=git_sha,
+        prompt_version=prompt_version,
+        rule_set_version=rule_set_version,
+        model_provider=last_provider,
+        model_id=last_model_id,
+    )
+    resolved_audit_repo = audit_repo or DeliveryAuditRepository()
+    trace_key = IdempotencyKey(
+        "ThreadCommand",
+        entity_id,
+        trace_turn_no,
+        f"cmd_{uuid.uuid4().hex[:12]}",
+    )
+    async with session_factory() as trace_session, trace_session.begin():
+        await resolved_audit_repo.append_agent_run_trace_with_status(
+            trace_session,
+            thread_id=resolved_thread_id,
+            session_id=entity_id[:64],
+            entity_type="ThreadCommand",
+            entity_id=entity_id[:64],
+            turn_no=trace_turn_no,
+            status="completed",
+            failure_reason=failure_reason,
+            step_spans=step_spans,
+            ttft_ms=first_ttft_ms,
+            total_ms=total_ms,
+            input_tokens=total_input_tokens,
+            output_tokens=total_output_tokens,
+            cached_input_tokens=total_cached_tokens,
+            estimated_cost_cny=turn_cost,
+            attribution=attribution,
+            idempotency_key=trace_key,
+            known_names=scrub_names,
+        )
+
+    if telemetry_exporter is not None:
+        root_span_id = uuid.uuid4().hex[:16]
+        otel_spans: list[TelemetrySpan] = [
+            TelemetrySpan.create_redacted(
+                trace_id=otel_trace_id,
+                span_id=root_span_id,
+                parent_span_id=None,
+                name="wings.thread_command.turn",
+                start_time_ns=turn_started_ns,
+                end_time_ns=time.time_ns(),
+                status="error" if failure_reason else "ok",
+                attributes={
+                    "wings.entity_type": "ThreadCommand",
+                    "wings.target_entity_type": entity_type,
+                    "wings.entity_id": entity_id,
+                    "wings.thread_id": resolved_thread_id,
+                    "wings.turn_no": trace_turn_no,
+                    "wings.intent": effective_intent,
+                    "wings.risk_level": risk_level.value,
+                    "wings.git_sha": attribution.git_sha,
+                    "wings.prompt_version": attribution.prompt_version,
+                    "wings.rule_set_version": attribution.rule_set_version,
+                    "wings.model_provider": attribution.model_provider,
+                    "wings.model_id": attribution.model_id,
+                    "wings.estimated_cost_cny": str(turn_cost),
+                },
+                known_names=scrub_names,
+            )
+        ]
+        for span in step_spans:
+            step_attrs: dict[str, Any] = {
+                "wings.entity_id": entity_id,
+                "wings.git_sha": attribution.git_sha,
+                "wings.prompt_version": attribution.prompt_version,
+                "wings.rule_set_version": attribution.rule_set_version,
+                "wings.model_provider": attribution.model_provider,
+                "wings.model_id": attribution.model_id,
+            }
+            for k, v in span.items():
+                if k not in ("name", "status", "start_time_ns", "end_time_ns"):
+                    step_attrs[f"wings.step.{k}"] = (
+                        json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else v
+                    )
+            otel_spans.append(
+                TelemetrySpan.create_redacted(
+                    trace_id=otel_trace_id,
+                    span_id=uuid.uuid4().hex[:16],
+                    parent_span_id=root_span_id,
+                    name=f"wings.thread_command.{span.get('name', 'step')}",
+                    start_time_ns=int(span.get("start_time_ns", turn_started_ns)),
+                    end_time_ns=int(span.get("end_time_ns", time.time_ns())),
+                    status="error" if span.get("status") == "error" else "ok",
+                    attributes=step_attrs,
+                    known_names=scrub_names,
+                )
+            )
+        await telemetry_exporter.export_spans(otel_spans)
+
     enforce_intent_guardrails(
         intent=effective_intent,
         staff_role=staff_role,
         thread_status=thread_status,
         risk_level=risk_level,
+        is_read_only=effective_is_read_only,
         read_only_reason=read_only_reason,
         has_pending_approval=has_pending_approval,
         is_closed=is_closed,

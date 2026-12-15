@@ -1,26 +1,9 @@
 import { extractErrorDetail, type ApiResult } from "./client";
-import type { WorkThreadDetail } from "./workspace";
+import type { components } from "./schema";
 
-export interface CopilotDiffItem {
-  original: string;
-  rewritten: string;
-  reason: string;
-}
-
-export interface CopilotDraftPayload {
-  title: string;
-  verdict: "pass" | "pass_with_edits" | "block";
-  verdict_label: string;
-  risk_level: "low" | "medium" | "high";
-  diffs: CopilotDiffItem[];
-  rewritten_text: string;
-  guardrail_note: string;
-}
-
-export interface CopilotMessageResponse {
-  thread: WorkThreadDetail;
-  copilot_draft?: CopilotDraftPayload | null;
-}
+export type CopilotDiffItem = components["schemas"]["CopilotDiffItem"];
+export type CopilotDraftPayload = components["schemas"]["CopilotDraftPayload"];
+export type CopilotMessageResponse = components["schemas"]["CopilotMessageResponse"];
 
 export async function sendCopilotMessage(
   threadId: string,

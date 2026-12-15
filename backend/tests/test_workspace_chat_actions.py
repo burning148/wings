@@ -25,7 +25,9 @@ from wings.compliance_knowledge import sync_compliance_rules
 from wings.delivery_and_audit import (
     AgentRunTraceRecord,
     AuditEventRecord,
+    InMemoryTelemetryExporter,
     OutboundMessageRecord,
+    PostgresSpendReader,
 )
 from wings.domain_ledger import (
     ApprovalRequest,
@@ -128,6 +130,7 @@ def _make_app(
     db_url: str,
     *,
     adapter: FakeLLMProviderAdapter | None = None,
+    telemetry_exporter: InMemoryTelemetryExporter | None = None,
 ) -> Any:
     effective_adapter = adapter or FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
@@ -146,6 +149,7 @@ def _make_app(
             ProviderName.DOUBAO_ARK: effective_adapter,
             ProviderName.GOOGLE_GEMINI: effective_adapter,
         },
+        telemetry_exporter=telemetry_exporter,
         validate_gateway_on_startup=False,
     )
 
@@ -430,9 +434,15 @@ async def test_escalate_confirm_card_transfers_to_compliance_reviewer_and_locks_
             it["id"] == thread_id and it["status"] == "escalated" for it in cs_list["recent"]
         )
 
-        # Switch to ComplianceReviewer -> appears in pending & cannot escalate again (403)
+        # Switch to ComplianceReviewer -> pending, upgraded HIGH, cannot escalate again
         await client.post("/api/v1/auth/logout")
         await _login(client, account="chen.mo@wings-hr.cn", password="wings-risk-123")
+
+        async with session_factory() as session:
+            appr_esc = (
+                await session.execute(select(ApprovalRequest).where(ApprovalRequest.id == appr_id))
+            ).scalar_one()
+            assert appr_esc.risk_level == RiskLevel.HIGH.value
 
         cr_list = (await client.get("/api/v1/workspace/threads")).json()
         assert any(it["id"] == thread_id and it["status"] == "pending" for it in cr_list["pending"])
@@ -442,6 +452,24 @@ async def test_escalate_confirm_card_transfers_to_compliance_reviewer_and_locks_
             json={"content": "转交风控"},
         )
         assert cr_esc.status_code == 403
+
+        # ComplianceReviewer resolves the escalated ticket
+        cr_confirm = await client.post(f"/api/v1/workspace/threads/{thread_id}/confirm", json={})
+        assert cr_confirm.status_code == 200
+        assert cr_confirm.json()["status"] == "resolved"
+
+        # CaseSpecialist must STILL remain read-only even after ComplianceReviewer resolves it!
+        await client.post("/api/v1/auth/logout")
+        await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
+        cs_after_resolve = await client.get(f"/api/v1/workspace/threads/{thread_id}")
+        assert cs_after_resolve.status_code == 200
+        assert cs_after_resolve.json()["status"] == "resolved"
+        assert cs_after_resolve.json()["read_only_reason"]
+        cs_blocked_amend = await client.post(
+            f"/api/v1/workspace/threads/{thread_id}/messages",
+            json={"content": "刚才算错了，补发更正说明"},
+        )
+        assert cs_blocked_amend.status_code == 403
 
 
 async def test_takeover_confirm_card_terminates_draft_without_sending(
@@ -566,6 +594,9 @@ async def test_post_send_amend_confirm_card_performs_append_only_reopen_and_amen
         assert exec_resp.status_code == 200
         detail2 = exec_resp.json()["thread"]
         assert detail2["status"] == "resolved"
+        assert len(detail2["sent_messages"]) == 2
+        assert detail2["sent_messages"][0] == orig_out_content
+        assert "56元" in detail2["sent_messages"][1]
         assert "56元" in (detail2["sent_summary"] or "")
         assert "【由人工专员回复】" in (detail2["sent_summary"] or "")
         resolved_card = next(
@@ -655,10 +686,11 @@ async def test_scripted_adapter_and_resilient_fallback_on_compliance_review(
         )
         session.add_all([cr, plan, appr])
 
+    exporter = InMemoryTelemetryExporter()
     scripted_adapter = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
-            # Turn 1: scripted read_only_followup with tool call -> structured JSON
+            # Turn 1: scripted read_only_followup with Compliance + search_compliance_rules tools
             ScriptedResponse(
                 content="",
                 tool_calls=[
@@ -666,7 +698,12 @@ async def test_scripted_adapter_and_resilient_fallback_on_compliance_review(
                         id="tc_cr_profile",
                         name="get_client_compliance_profile",
                         arguments={},
-                    )
+                    ),
+                    ToolCall(
+                        id="tc_cr_rules",
+                        name="search_compliance_rules",
+                        arguments={"query": "押金 性别歧视"},
+                    ),
                 ],
                 usage=TokenUsage(input_tokens=150, output_tokens=40),
             ),
@@ -675,7 +712,7 @@ async def test_scripted_adapter_and_resilient_fallback_on_compliance_review(
                     {
                         "intent": "read_only_followup",
                         "reply_text": (
-                            "已核查用工企业合规档案，当前属于重点关注主体，"
+                            "已核查用工企业合规档案并对照合规规则，当前属于重点关注主体，"
                             "建议维持高危合规改写标准。"
                         ),
                         "fact_summary_card": {
@@ -691,23 +728,24 @@ async def test_scripted_adapter_and_resilient_fallback_on_compliance_review(
             ),
         ],
     )
-    app = _make_app(db_url, adapter=scripted_adapter)
+    app = _make_app(db_url, adapter=scripted_adapter, telemetry_exporter=exporter)
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
         await _login(client, account="chen.mo@wings-hr.cn", password="wings-risk-123")
 
-        # 1. Scripted read_only_followup
+        # 1. Scripted read_only_followup calling profile + search_compliance_rules
         r1 = await client.post(
             "/api/v1/workspace/threads/cr-CR-CHAT-SCRIPT-1/messages",
-            json={"content": "再查一下这个用工企业的历史合规档案"},
+            json={"content": "再查一下这个用工企业的历史合规档案和对应规则"},
         )
         assert r1.status_code == 200
         d1 = r1.json()["thread"]
         assert d1["draft"]["content"] == (
             "建议调整为：年满18周岁，身体健康即可接单，按核定工时足额结算。"
         )
+        assert any(ev["label"] == "合规规则" for ev in d1["evidence_items"])
         assert len(scripted_adapter.recorded_invocations) >= 1
 
         # 2. Script queue exhausted -> deterministic fallback handles rewrite_draft cleanly
@@ -719,6 +757,42 @@ async def test_scripted_adapter_and_resilient_fallback_on_compliance_review(
         d2 = r2.json()["thread"]
         assert d2["draft"]["content"] != d1["draft"]["content"]
         assert "押金" in d2["draft"]["content"] or "证件" in d2["draft"]["content"]
+
+        # 3. Deterministic client profile followup -> zero English risk_tier / backticks
+        r3 = await client.post(
+            "/api/v1/workspace/threads/cr-CR-CHAT-SCRIPT-1/messages",
+            json={"content": "再查一下历史合规档案"},
+        )
+        assert r3.status_code == 200
+        d3 = r3.json()["thread"]
+        last_ai = [m for m in d3["messages"] if m["sender"] == "ai"][-1]
+        assert "`" not in last_ai["text"]
+        assert "high" not in last_ai["text"].lower()
+        assert "高风险" in last_ai["text"]
+
+    async with session_factory() as session:
+        cmd_traces = (
+            (
+                await session.execute(
+                    select(AgentRunTraceRecord).where(
+                        AgentRunTraceRecord.entity_type == "ThreadCommand",
+                        AgentRunTraceRecord.entity_id == "CR-CHAT-SCRIPT-1",
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(cmd_traces) == 3
+        assert cmd_traces[0].input_tokens == 350
+        assert cmd_traces[0].output_tokens == 120
+        assert cmd_traces[0].estimated_cost_cny > 0
+
+    daily_spend = await PostgresSpendReader(session_factory=session_factory).get_daily_spend_cny(
+        datetime.now(tz=UTC)
+    )
+    assert daily_spend > 0
+    assert any(span.name == "wings.thread_command.turn" for span in exporter.exported_spans)
 
 
 async def test_guardrails_block_hallucinated_payout_high_risk_amend_and_bad_targets(

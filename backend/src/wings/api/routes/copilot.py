@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -78,7 +79,7 @@ def build_copilot_router(
             if thread.category != "Copilot":
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="仅自由 Copilot 会话支持此对话接口",
+                    detail="仅自由 Copilot 工作会话支持此对话接口",
                 )
             if thread.owner_staff_id != staff.id:
                 raise HTTPException(
@@ -112,6 +113,10 @@ def build_copilot_router(
             staff_role=staff.role,
             user_message=cleaned_content,
             history=history,
+            thread_id=thread_id,
+            telemetry_exporter=deps.telemetry_exporter,
+            git_sha=deps.git_sha,
+            audit_repo=deps.audit_repo,
         )
 
         now = datetime.now(tz=UTC)
@@ -147,6 +152,17 @@ def build_copilot_router(
                     created_at=now,
                 )
             )
+            fact_card_payload: dict[str, Any] | None = (
+                turn_result.fact_summary_card.model_dump(mode="json")
+                if turn_result.fact_summary_card is not None
+                else None
+            )
+            if turn_result.copilot_draft is not None:
+                fact_card_payload = dict(fact_card_payload or {})
+                fact_card_payload["_copilot_draft"] = turn_result.copilot_draft.model_dump(
+                    mode="json"
+                )
+
             session.add(
                 WorkThreadMessage(
                     id=f"WTM-{uuid.uuid4().hex[:12]}",
@@ -154,11 +170,7 @@ def build_copilot_router(
                     sender_type="ai",
                     sender_name="Wings 助手",
                     content=turn_result.reply_text,
-                    fact_card_json=(
-                        turn_result.fact_summary_card.model_dump(mode="json")
-                        if turn_result.fact_summary_card is not None
-                        else None
-                    ),
+                    fact_card_json=fact_card_payload,
                     evidence_json=(
                         [ev.model_dump(mode="json") for ev in turn_result.evidence_items]
                         if turn_result.evidence_items

@@ -3973,6 +3973,16 @@
             "title": "Category",
             "type": "string"
           },
+          "copilot_draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CopilotDraftPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -4072,6 +4082,13 @@
             ],
             "title": "Risk Level",
             "type": "string"
+          },
+          "sent_messages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sent Messages",
+            "type": "array"
           },
           "sent_summary": {
             "anyOf": [

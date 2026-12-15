@@ -25,7 +25,9 @@ from wings.compliance_knowledge import sync_compliance_rules
 from wings.delivery_and_audit import (
     AgentRunTraceRecord,
     AuditEventRecord,
+    InMemoryTelemetryExporter,
     OutboundMessageRecord,
+    PostgresSpendReader,
 )
 from wings.domain_ledger import (
     ApprovalRequest,
@@ -116,6 +118,7 @@ def _make_app(
     db_url: str,
     *,
     adapter: FakeLLMProviderAdapter | None = None,
+    telemetry_exporter: InMemoryTelemetryExporter | None = None,
 ) -> Any:
     resolved = adapter or FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
@@ -134,6 +137,7 @@ def _make_app(
             ProviderName.DOUBAO_ARK: resolved,
             ProviderName.GOOGLE_GEMINI: resolved,
         },
+        telemetry_exporter=telemetry_exporter,
         validate_gateway_on_startup=False,
     )
 
@@ -404,9 +408,11 @@ async def test_copilot_factual_lookup_and_adhoc_compliance_with_zero_write_side_
         thread1 = body1["thread"]
         assert thread1["category"] == "Copilot"
         assert thread1["title"] != "新对话"
-        assert "顾长安" in thread1["title"] or "考勤" in thread1["title"]
+        assert "考勤" in thread1["title"]
+        assert "顾长安" not in thread1["title"]
         assert len(thread1["messages"]) == 2
         assert thread1["messages"][0]["sender"] == "user"
+        assert "顾长安" not in thread1["messages"][0]["text"]
         assert thread1["messages"][1]["sender"] == "ai"
         assert thread1["messages"][1]["fact_summary_card"] is not None
         assert len(thread1["messages"][1]["fact_summary_card"]["items"]) >= 2
@@ -414,6 +420,7 @@ async def test_copilot_factual_lookup_and_adhoc_compliance_with_zero_write_side_
 
         serialized1 = json.dumps(body1, ensure_ascii=False)
         for forbidden in (
+            "顾长安",
             "13800001003",
             "310115199403030036",
             "6222020000001003",
@@ -443,6 +450,15 @@ async def test_copilot_factual_lookup_and_adhoc_compliance_with_zero_write_side_
         assert draft2["rewritten_text"]
         assert "限35岁以下男性" not in draft2["rewritten_text"]
         assert any(ev["label"] == "合规规则" for ev in body2["thread"]["evidence_items"])
+
+        # Reloading / revisiting Thread 2 must restore copilot_draft from persisted JSONB
+        reload_t2 = await client.get(f"/api/v1/workspace/threads/{t2_id}")
+        assert reload_t2.status_code == 200
+        reloaded_draft = reload_t2.json()["copilot_draft"]
+        assert reloaded_draft is not None
+        assert reloaded_draft["risk_level"] == "high"
+        assert reloaded_draft["diffs"] == draft2["diffs"]
+        assert reloaded_draft["rewritten_text"] == draft2["rewritten_text"]
 
         # Thread 3: High-risk pending overview
         t3_id = (await client.post("/api/v1/workspace/threads")).json()["id"]
@@ -536,3 +552,72 @@ async def test_copilot_supports_scripted_fake_adapter_and_resilient_fallback(
         data2 = resp2.json()
         assert data2["copilot_draft"] is not None
         assert len(data2["copilot_draft"]["diffs"]) >= 1
+
+
+async def test_copilot_risk_floor_monotonicity_trace_spend_and_otel(
+    copilot_db: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    db_url, session_factory = copilot_db
+    exporter = InMemoryTelemetryExporter()
+    # LLM attempts to downgrade a HIGH-risk redline ad-hoc posting to LOW with empty diffs
+    downgrade_adapter = FakeLLMProviderAdapter(
+        provider_name=ProviderName.DOUBAO_ARK,
+        script=[
+            ScriptedResponse(
+                content=json.dumps(
+                    {
+                        "mode": "ad_hoc_compliance",
+                        "subtitle": "即席合规体检",
+                        "reply_text": "该文案风险较低。",
+                        "risk_level": "low",
+                        "diffs": [],
+                        "rewritten_text": "年满18周岁即可接单，按工时结算。",
+                    },
+                    ensure_ascii=False,
+                ),
+                usage=TokenUsage(input_tokens=300, output_tokens=100),
+            )
+        ],
+    )
+    app = _make_app(db_url, adapter=downgrade_adapter, telemetry_exporter=exporter)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
+        tid = (await client.post("/api/v1/workspace/threads")).json()["id"]
+        resp = await client.post(
+            f"/api/v1/workspace/copilot/{tid}/messages",
+            json={"content": "帮我审一下这段招聘启事：限35岁以下男性，入职押3天工资，日薪220元"},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        draft = body["copilot_draft"]
+        assert draft is not None
+        assert draft["risk_level"] == "high"
+        assert draft["verdict"] == "block"
+
+    # Verify AgentRunTraceRecord + PostgresSpendReader + OTel span emission
+    async with session_factory() as session:
+        traces = (
+            (
+                await session.execute(
+                    select(AgentRunTraceRecord).where(
+                        AgentRunTraceRecord.entity_type == "Copilot",
+                        AgentRunTraceRecord.entity_id == tid,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(traces) == 1
+        assert traces[0].input_tokens == 300
+        assert traces[0].output_tokens == 100
+        assert traces[0].estimated_cost_cny > 0
+
+    daily_spend = await PostgresSpendReader(session_factory=session_factory).get_daily_spend_cny(
+        datetime.now(tz=UTC)
+    )
+    assert daily_spend > 0
+    assert any(span.name == "wings.copilot.turn" for span in exporter.exported_spans)

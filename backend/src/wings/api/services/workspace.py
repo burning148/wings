@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from wings.agent_workflow import CopilotDraftPayload
 from wings.api.auth import AuthenticatedStaff
 from wings.delivery_and_audit import AuditEventRecord, OutboundMessageRecord
 from wings.domain_ledger import (
@@ -151,6 +152,10 @@ def _empty_fact_pairs() -> list[WorkspaceFactPair]:
     return []
 
 
+def _empty_sent_messages() -> list[str]:
+    return []
+
+
 class WorkspaceFactPair(BaseModel):
     """Single key-value pair displayed inside a conversation fact card."""
 
@@ -286,6 +291,8 @@ class WorkThreadDetail(BaseModel):
     evidence_summary: str = ""
     evidence_items: list[WorkspaceEvidenceItem] = Field(default_factory=_empty_evidence)
     draft: WorkspaceDraftView | None = None
+    copilot_draft: CopilotDraftPayload | None = None
+    sent_messages: list[str] = Field(default_factory=_empty_sent_messages)
     sent_summary: str | None = None
     read_only_reason: str | None = None
 
@@ -626,7 +633,12 @@ def _resolve_entity_lifecycle(
             or latest_appr.decided_by_role == staff_role.value
             or was_escalated_by_me
         )
-        return "resolved", risk_val, assigned_done, None, relevant
+        escalated_ro = (
+            "该事项已升级转交风控审核员处理，当前仅可只读跟进。"
+            if was_escalated_by_me and assigned_done != staff_role
+            else None
+        )
+        return "resolved", risk_val, assigned_done, escalated_ro, relevant
 
     if raw_status == TicketStatus.HUMAN_TAKEOVER.value:
         if latest_appr is not None:
@@ -636,7 +648,12 @@ def _resolve_entity_lifecycle(
                 or latest_appr.decided_by_role == staff_role.value
                 or was_escalated_by_me
             )
-            return "human_takeover", risk_val, assigned_tk, None, relevant
+            escalated_ro = (
+                "该事项已升级转交风控审核员处理，当前仅可只读跟进。"
+                if was_escalated_by_me and assigned_tk != staff_role
+                else None
+            )
+            return "human_takeover", risk_val, assigned_tk, escalated_ro, relevant
         assigned_tk = (
             ActorRole.COMPLIANCE_REVIEWER if risk_val == "high" else ActorRole.CASE_SPECIALIST
         )
@@ -654,7 +671,9 @@ def _resolve_entity_lifecycle(
 def _message_from_row(row: WorkThreadMessage) -> WorkThreadMessageView:
     fact_card: WorkspaceFactCard | None = None
     if isinstance(row.fact_card_json, dict):
-        fact_card = WorkspaceFactCard.model_validate(row.fact_card_json)
+        clean_fact = {k: v for k, v in row.fact_card_json.items() if k in ("title", "items")}
+        if "title" in clean_fact:
+            fact_card = WorkspaceFactCard.model_validate(clean_fact)
     action_confirm: WorkspaceActionConfirm | None = None
     if isinstance(row.action_confirm_json, dict):
         clean_confirm = {
@@ -1004,6 +1023,16 @@ class WorkspaceService:
                                 for item in m.evidence_json
                             ]
                             break
+                    copilot_draft: CopilotDraftPayload | None = None
+                    for m in reversed(msg_rows):
+                        if m.sender_type == "ai":
+                            if isinstance(m.fact_card_json, dict) and isinstance(
+                                m.fact_card_json.get("_copilot_draft"), dict
+                            ):
+                                copilot_draft = CopilotDraftPayload.model_validate(
+                                    m.fact_card_json["_copilot_draft"]
+                                )
+                            break
                     status_val = cast(ThreadStatus, explicit.status)
                     risk_val = cast(ThreadRiskLevel, explicit.risk_level)
                     return WorkThreadDetail(
@@ -1027,6 +1056,8 @@ class WorkspaceService:
                         ),
                         evidence_items=ev_items,
                         draft=None,
+                        copilot_draft=copilot_draft,
+                        sent_messages=[],
                         sent_summary=None,
                         read_only_reason=None,
                     )
@@ -1242,7 +1273,11 @@ class WorkspaceService:
                         OutboundMessageRecord.entity_type == "Ticket",
                         OutboundMessageRecord.entity_id == ticket.id,
                     )
-                    .order_by(OutboundMessageRecord.created_at.asc())
+                    .order_by(
+                        OutboundMessageRecord.created_at.asc(),
+                        OutboundMessageRecord.turn_no.asc(),
+                        OutboundMessageRecord.id.asc(),
+                    )
                 )
             )
             .scalars()
@@ -1381,9 +1416,8 @@ class WorkspaceService:
                 edited_by_human=edited_by_human,
             )
 
-        sent_summary = (
-            outbounds[-1].content if draft is None and outbounds else None
-        )
+        sent_messages = [out.content for out in outbounds] if draft is None and outbounds else []
+        sent_summary = sent_messages[-1] if sent_messages else None
         site_label = site.name if site is not None else "服务工单"
         title = (
             explicit.title
@@ -1416,6 +1450,7 @@ class WorkspaceService:
             evidence_summary=evidence_summary,
             evidence_items=evidence_items,
             draft=draft,
+            sent_messages=sent_messages,
             sent_summary=sent_summary,
             read_only_reason=read_only_reason,
         )
@@ -1498,7 +1533,11 @@ class WorkspaceService:
                         OutboundMessageRecord.entity_type == "ComplianceReview",
                         OutboundMessageRecord.entity_id == review_id,
                     )
-                    .order_by(OutboundMessageRecord.created_at.asc())
+                    .order_by(
+                        OutboundMessageRecord.created_at.asc(),
+                        OutboundMessageRecord.turn_no.asc(),
+                        OutboundMessageRecord.id.asc(),
+                    )
                 )
             )
             .scalars()
@@ -1668,7 +1707,8 @@ class WorkspaceService:
                 edited_by_human=edited_by_human,
             )
 
-        sent_summary = outbounds[-1].content if draft is None and outbounds else None
+        sent_messages = [out.content for out in outbounds] if draft is None and outbounds else []
+        sent_summary = sent_messages[-1] if sent_messages else None
         site_suffix = f" · {site_obj.name}" if site_obj is not None else ""
         title = (
             explicit.title
@@ -1706,6 +1746,7 @@ class WorkspaceService:
             evidence_summary=evidence_summary,
             evidence_items=evidence_items,
             draft=draft,
+            sent_messages=sent_messages,
             sent_summary=sent_summary,
             read_only_reason=read_only_reason,
         )

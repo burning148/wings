@@ -83,6 +83,32 @@ def test_non_local_env_requires_demo_access_token_fail_fast() -> None:
             create_app(AppSettings(app_env=env, demo_access_token=None))
 
 
+def test_staging_and_production_require_non_default_session_secret() -> None:
+    for env in ("staging", "production"):
+        with pytest.raises(ConfigurationError) as exc_info:
+            create_app(
+                AppSettings(
+                    app_env=env,
+                    demo_access_token=SecretStr("secret-token-123"),
+                    use_fake_provider=True,
+                    frontend_dist_dir=None,
+                )
+            )
+        assert "SESSION_SECRET" in exc_info.value.message
+
+        app = create_app(
+            AppSettings(
+                app_env=env,
+                demo_access_token=SecretStr("secret-token-123"),
+                session_secret=SecretStr("prod-hmac-secret-override-999"),
+                use_fake_provider=True,
+                frontend_dist_dir=None,
+            ),
+            readiness_probe=_StubReadinessProbe(ready=True),
+        )
+        assert app is not None
+
+
 async def test_demo_access_token_gate_protects_api_but_exempts_probes() -> None:
     probe = _StubReadinessProbe(ready=True)
     settings = AppSettings(

@@ -74,7 +74,8 @@ def build_hitl_router(
             default=None,
             alias="X-Wings-Actor-Role",
             description=(
-                "Legacy operator role header; rejected with 403 if conflicting with StaffAccount session"
+                "Legacy operator role header; rejected with 403 if conflicting with "
+                "StaffAccount session"
             ),
         ),
         staff: AuthenticatedStaff | None = Depends(_optional_staff_dep),
@@ -100,7 +101,10 @@ def build_hitl_router(
         x_wings_actor_role: ActorRole | None = Header(
             default=None,
             alias="X-Wings-Actor-Role",
-            description="Legacy operator role header; rejected with 403 if conflicting with StaffAccount session",
+            description=(
+                "Legacy operator role header; rejected with 403 if conflicting with "
+                "StaffAccount session"
+            ),
         ),
         staff: AuthenticatedStaff | None = Depends(_optional_staff_dep),
     ) -> TakeoverReplyResponse:
@@ -129,7 +133,10 @@ def build_hitl_router(
         x_wings_actor_role: ActorRole | None = Header(
             default=None,
             alias="X-Wings-Actor-Role",
-            description="Legacy operator role header; rejected with 403 if conflicting with StaffAccount session",
+            description=(
+                "Legacy operator role header; rejected with 403 if conflicting with "
+                "StaffAccount session"
+            ),
         ),
         staff: AuthenticatedStaff | None = Depends(_optional_staff_dep),
     ) -> ReopenAmendResponse:

@@ -16,6 +16,7 @@ AppEnv = Literal["local", "demo", "staging", "production"]
 
 DEFAULT_CONFIG_DIR = Path(__file__).resolve().parents[4] / "config"
 DEFAULT_FRONTEND_DIST_DIR = Path(__file__).resolve().parents[4] / "frontend" / "dist"
+DEFAULT_DEV_SESSION_SECRET = "wings-local-dev-session-secret-change-in-prod"
 
 
 class AppSettings(BaseSettings):
@@ -38,7 +39,7 @@ class AppSettings(BaseSettings):
     )
     demo_access_token: SecretStr | None = None
     session_secret: SecretStr = Field(
-        default=SecretStr("wings-local-dev-session-secret-change-in-prod")
+        default=SecretStr(DEFAULT_DEV_SESSION_SECRET)
     )
     session_ttl_hours: int = Field(default=24, ge=1, le=720)
     allow_sandbox_reset: bool = False
@@ -134,7 +135,7 @@ class AppSettings(BaseSettings):
     def effective_session_secret(self) -> str:
         """Resolved HMAC key for signing StaffAccount session cookies."""
         raw = self.session_secret.get_secret_value().strip()
-        return raw or "wings-local-dev-session-secret-change-in-prod"
+        return raw or DEFAULT_DEV_SESSION_SECRET
 
     def to_model_gateway_settings(self) -> ModelGatewaySettings:
         """Build ModelGatewaySettings from AppSettings without exposing raw secret values."""

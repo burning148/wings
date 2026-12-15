@@ -2060,6 +2060,7 @@ export interface components {
              * @enum {string}
              */
             category: "Ticket" | "ComplianceReview" | "Copilot";
+            copilot_draft?: components["schemas"]["CopilotDraftPayload"] | null;
             /**
              * Created At
              * Format: date-time
@@ -2092,6 +2093,8 @@ export interface components {
              * @enum {string}
              */
             risk_level: "low" | "medium" | "high" | "neutral";
+            /** Sent Messages */
+            sent_messages?: string[];
             /** Sent Summary */
             sent_summary?: string | null;
             /**

@@ -337,5 +337,15 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
     await expect(copyBtn).toContainText("复制合规文案");
     await copyBtn.click();
     await expect(copyBtn).toContainText("已复制合规文案");
+
+    // Reload browser -> persisted copilot_draft restores compliance rewrite card & diffs
+    await page.reload();
+    const recentGroup = page.locator(".ws-side-group", {
+      has: page.getByTestId("recent-section-heading"),
+    });
+    await recentGroup.locator('[data-testid^="thread-row-WT-"]').first().click();
+    await expect(page.getByTestId("copilot-draft-card")).toBeVisible();
+    await expect(page.getByTestId("copilot-draft-card").locator(".ws-diff-item").first()).toBeVisible();
+    await expect(page.getByTestId("copilot-draft-textarea")).toHaveValue(rewrittenText);
   });
 });
