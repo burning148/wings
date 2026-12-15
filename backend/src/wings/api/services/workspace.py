@@ -499,6 +499,68 @@ def _build_batch_metrics(
     return None
 
 
+def _build_fact_summary_card(
+    *,
+    citations: Sequence[EvidenceCitation],
+    batch: SettlementBatch | None = None,
+    diffs: Sequence[WorkspaceDiffItem] | None = None,
+) -> WorkspaceFactCard | None:
+    """Build a concise business-readable verification summary card without technical metadata."""
+    pairs: list[WorkspaceFactPair] = []
+    seen_labels: set[str] = set()
+
+    def _add_pair(label: str, value: str, *, emphasis: bool = False) -> None:
+        if label not in seen_labels and value:
+            seen_labels.add(label)
+            pairs.append(WorkspaceFactPair(label=label, value=value, emphasis=emphasis))
+
+    for cit in citations:
+        facts = cit.verified_facts or {}
+        if cit.source_type == EvidenceSourceType.SHIFT_RECORD:
+            approved = facts.get("approved_hours")
+            overtime = facts.get("overtime_hours")
+            att_raw = str(facts.get("attendance_status") or "")
+            if approved is not None:
+                _add_pair("核定工时", f"{approved} 小时")
+            if overtime is not None:
+                ov_num = float(overtime) if isinstance(overtime, (int, float)) else 0.0
+                _add_pair("加班工时", f"{overtime} 小时", emphasis=ov_num > 0)
+            if att_raw:
+                _add_pair(
+                    "考勤状态",
+                    _ATTENDANCE_LABELS.get(att_raw, "已核验"),
+                    emphasis=att_raw != "normal",
+                )
+        elif cit.source_type == EvidenceSourceType.PAYOUT_ITEM:
+            net_amt = facts.get("net_amount_cny")
+            ded_amt = facts.get("deduction_amount_cny")
+            unlawful = bool(facts.get("has_unlawful_deduction", False))
+            if net_amt is not None:
+                _add_pair("实发金额", f"¥{net_amt}")
+            if ded_amt is not None:
+                _add_pair(
+                    "扣款核查",
+                    f"¥{ded_amt}（异常扣款）" if unlawful else f"¥{ded_amt}",
+                    emphasis=unlawful,
+                )
+
+    batch_metrics = _build_batch_metrics(batch=batch, citations=citations)
+    if batch_metrics:
+        for metric in batch_metrics:
+            _add_pair(metric.label, metric.value, emphasis=metric.emphasis)
+
+    if diffs:
+        _add_pair("待调整条款", f"{len(diffs)} 处", emphasis=True)
+
+    rule_count = sum(1 for c in citations if c.source_type == EvidenceSourceType.COMPLIANCE_RULE)
+    if rule_count > 0:
+        _add_pair("对照法规", f"{rule_count} 条")
+
+    if not pairs:
+        return None
+    return WorkspaceFactCard(title="关键核实对照", items=pairs[:6])
+
+
 def _resolve_entity_lifecycle(
     *,
     raw_status: str,
@@ -1216,6 +1278,7 @@ class WorkspaceService:
             ai_text = latest_plan.summary
             if thread_status == "pending":
                 ai_text = f"{ai_text}\n\n已为你拟好对外答复，确认内容妥当后点击确认按钮即可发出。"
+            fact_card = _build_fact_summary_card(citations=citations)
             messages.append(
                 WorkThreadMessageView(
                     id=f"ai-{latest_plan.id}",
@@ -1223,6 +1286,7 @@ class WorkspaceService:
                     sender_name="Wings 助手",
                     timestamp=_format_hhmm(latest_plan.created_at),
                     text=ai_text,
+                    fact_summary_card=fact_card,
                     created_at=latest_plan.created_at,
                 )
             )
@@ -1244,27 +1308,31 @@ class WorkspaceService:
             messages.extend(_message_from_row(m) for m in wt_msgs)
 
         if thread_status == "auto_closed" and outbounds:
-            messages.append(
-                WorkThreadMessageView(
-                    id=f"sys-{outbounds[-1].id}",
-                    sender="system",
-                    sender_name="系统",
-                    timestamp=_format_hhmm(outbounds[-1].created_at),
-                    text="已由 AI 自动闭环并发送答复",
-                    created_at=outbounds[-1].created_at,
+            sys_id = f"sys-{outbounds[-1].id}"
+            if not any(m.id == sys_id for m in messages):
+                messages.append(
+                    WorkThreadMessageView(
+                        id=sys_id,
+                        sender="system",
+                        sender_name="系统",
+                        timestamp=_format_hhmm(outbounds[-1].created_at),
+                        text="已由 AI 自动闭环并发送答复",
+                        created_at=outbounds[-1].created_at,
+                    )
                 )
-            )
         elif thread_status == "resolved" and outbounds:
-            messages.append(
-                WorkThreadMessageView(
-                    id=f"sys-{outbounds[-1].id}",
-                    sender="system",
-                    sender_name="系统",
-                    timestamp=_format_hhmm(outbounds[-1].created_at),
-                    text="已确认发出对外答复并完成存证留痕",
-                    created_at=outbounds[-1].created_at,
+            sys_id = f"sys-{outbounds[-1].id}"
+            if not any(m.id == sys_id for m in messages):
+                messages.append(
+                    WorkThreadMessageView(
+                        id=sys_id,
+                        sender="system",
+                        sender_name="系统",
+                        timestamp=_format_hhmm(outbounds[-1].created_at),
+                        text="已确认发出对外答复并完成存证留痕",
+                        created_at=outbounds[-1].created_at,
+                    )
                 )
-            )
 
         draft: WorkspaceDraftView | None = None
         if (
@@ -1452,10 +1520,31 @@ class WorkspaceService:
             )
         ]
 
+        batch_obj: SettlementBatch | None = None
+        if review_type_val == "settlement_batch" and cr.settlement_batch_code:
+            batch_obj = (
+                await session.execute(
+                    select(SettlementBatch).where(
+                        SettlementBatch.batch_code == cr.settlement_batch_code
+                    )
+                )
+            ).scalar_one_or_none()
+
+        diffs_preview = (
+            None
+            if review_type_val == "settlement_batch"
+            else _extract_diffs(cr_violations=list(cr.violations_json or []), plan=latest_plan)
+        )
+
         if latest_plan is not None:
             ai_text = latest_plan.summary
             if thread_status == "pending":
                 ai_text = f"{ai_text}\n\n已为你拟好对用工企业的合规建议，请把关确认后发出。"
+            fact_card = _build_fact_summary_card(
+                citations=citations,
+                batch=batch_obj,
+                diffs=diffs_preview,
+            )
             messages.append(
                 WorkThreadMessageView(
                     id=f"ai-{latest_plan.id}",
@@ -1463,6 +1552,7 @@ class WorkspaceService:
                     sender_name="Wings 助手",
                     timestamp=_format_hhmm(latest_plan.created_at),
                     text=ai_text,
+                    fact_summary_card=fact_card,
                     created_at=latest_plan.created_at,
                 )
             )
@@ -1484,30 +1574,22 @@ class WorkspaceService:
             messages.extend(_message_from_row(m) for m in wt_msgs)
 
         if thread_status in ("auto_closed", "resolved") and outbounds:
-            messages.append(
-                WorkThreadMessageView(
-                    id=f"sys-{outbounds[-1].id}",
-                    sender="system",
-                    sender_name="系统",
-                    timestamp=_format_hhmm(outbounds[-1].created_at),
-                    text=(
-                        "已由 AI 自动闭环并留档"
-                        if thread_status == "auto_closed"
-                        else "已确认发出合规建议并完成存证留痕"
-                    ),
-                    created_at=outbounds[-1].created_at,
-                )
-            )
-
-        batch_obj: SettlementBatch | None = None
-        if review_type_val == "settlement_batch" and cr.settlement_batch_code:
-            batch_obj = (
-                await session.execute(
-                    select(SettlementBatch).where(
-                        SettlementBatch.batch_code == cr.settlement_batch_code
+            sys_id = f"sys-{outbounds[-1].id}"
+            if not any(m.id == sys_id for m in messages):
+                messages.append(
+                    WorkThreadMessageView(
+                        id=sys_id,
+                        sender="system",
+                        sender_name="系统",
+                        timestamp=_format_hhmm(outbounds[-1].created_at),
+                        text=(
+                            "已由 AI 自动闭环并留档"
+                            if thread_status == "auto_closed"
+                            else "已确认发出合规建议并完成存证留痕"
+                        ),
+                        created_at=outbounds[-1].created_at,
                     )
                 )
-            ).scalar_one_or_none()
 
         draft: WorkspaceDraftView | None = None
         if (

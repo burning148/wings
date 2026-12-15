@@ -315,6 +315,8 @@ def create_app(
         build_workspace_router(
             get_session_factory=get_session_factory,
             require_staff=require_staff,
+            get_workflow_deps=get_workflow_deps,
+            keepalive_seconds=ag_ui_keepalive_seconds,
         )
     )
     app.include_router(

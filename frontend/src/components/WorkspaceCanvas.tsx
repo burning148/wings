@@ -1,26 +1,21 @@
 import { useState, type FormEvent } from "react";
-import {
-  ArrowUp,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Info,
-  ShieldCheck,
-  Sparkles,
-} from "lucide-react";
+import { ArrowUp, Check, ChevronRight, Info, Sparkles } from "lucide-react";
 import {
   COPILOT_STARTERS,
   type WorkThreadDetail,
   type WorkspaceActionConfirm,
 } from "../api/workspace";
+import { EvidenceCollapse } from "./EvidenceCollapse";
+import { InlineDraftCard } from "./InlineDraftCard";
 
 interface WorkspaceCanvasProps {
   activeThread: WorkThreadDetail | null;
   loadingThread: boolean;
+  confirmingDraft?: boolean;
   pendingCount: number;
   evidenceExpanded: boolean;
   draftOverride: { content: string; editedByHuman: boolean } | null;
-  thinkingText?: string;
+  thinkingText?: string | null;
   onOpenMobileSidebar: () => void;
   onToggleEvidence: (threadId: string) => void;
   onUpdateDraftText: (threadId: string, content: string) => void;
@@ -37,6 +32,7 @@ interface WorkspaceCanvasProps {
 export function WorkspaceCanvas({
   activeThread,
   loadingThread,
+  confirmingDraft = false,
   pendingCount,
   evidenceExpanded,
   draftOverride,
@@ -224,95 +220,31 @@ export function WorkspaceCanvas({
                     ))}
 
                     {thinkingText && (
-                      <div className="ws-thinking-line">
+                      <div className="ws-thinking-line" data-testid="workspace-thinking-line">
                         <span className="ws-thinking-dot" aria-hidden="true" />
                         <span>{thinkingText}</span>
                       </div>
                     )}
                   </div>
 
-                  {evidenceItems.length > 0 && (
-                    <div className="ws-evidence-collapse">
-                      <button
-                        type="button"
-                        className="ws-evidence-trigger"
-                        data-testid="evidence-toggle-btn"
-                        onClick={() => onToggleEvidence(activeThread.id)}
-                      >
-                        <span>{evidenceSummary}</span>
-                        {evidenceExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                      </button>
-
-                      {evidenceExpanded && (
-                        <div className="ws-evidence-drawer" data-testid="evidence-drawer">
-                          {evidenceItems.map((ev) => (
-                            <div key={ev.id} className="ws-evidence-item">
-                              <span className="ws-evidence-kicker">{ev.label}</span>
-                              <strong>{ev.title}</strong>
-                              <p>{ev.detail}</p>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
+                  <EvidenceCollapse
+                    summary={evidenceSummary}
+                    items={evidenceItems}
+                    expanded={evidenceExpanded}
+                    onToggle={() => onToggleEvidence(activeThread.id)}
+                  />
 
                   {activeThread.draft && !activeThread.read_only_reason && (
-                    <section className="ws-draft-card" data-testid="workspace-draft-card">
-                      <div className="ws-draft-top">
-                        <span>{activeThread.draft.recipient_label}</span>
-                        <span className="ws-draft-hint">
-                          {draftEditedByHuman ? "已微调 · 可直接确认" : "点击文字即可直接微调"}
-                        </span>
-                      </div>
-
-                      {activeThread.draft.diffs && activeThread.draft.diffs.length > 0 && (
-                        <div className="ws-diff-list">
-                          {activeThread.draft.diffs.map((diff) => (
-                            <div key={diff.original} className="ws-diff-item">
-                              <div className="ws-diff-old">原句：{diff.original}</div>
-                              <div className="ws-diff-new">建议：{diff.rewritten}</div>
-                              {diff.reason && <div className="ws-diff-why">{diff.reason}</div>}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {activeThread.draft.batch_metrics && (
-                        <div className="ws-fact-grid is-compact">
-                          {activeThread.draft.batch_metrics.map((m) => (
-                            <div key={m.label} className="ws-fact-cell">
-                              <span>{m.label}</span>
-                              <strong className={m.emphasis ? "is-emphasis" : ""}>{m.value}</strong>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      <textarea
-                        className="ws-inline-textarea"
-                        data-testid="draft-textarea"
-                        value={draftContent}
-                        onChange={(e) => onUpdateDraftText(activeThread.id, e.target.value)}
-                        rows={6}
-                        aria-label={activeThread.draft.recipient_label}
-                      />
-
-                      <div className="ws-draft-footer">
-                        <span className="ws-guardrail-note">
-                          <ShieldCheck size={14} />
-                          <span>{activeThread.draft.guardrail_note}</span>
-                        </span>
-                        <button
-                          type="button"
-                          className="ws-btn-primary"
-                          data-testid="draft-confirm-btn"
-                          onClick={() => onConfirmPrimary(activeThread.id)}
-                        >
-                          {activeThread.draft.primary_action_label}
-                        </button>
-                      </div>
-                    </section>
+                    <InlineDraftCard
+                      draft={activeThread.draft}
+                      content={draftContent}
+                      editedByHuman={draftEditedByHuman}
+                      confirming={confirmingDraft}
+                      onChangeContent={(nextText) =>
+                        onUpdateDraftText(activeThread.id, nextText)
+                      }
+                      onConfirm={() => onConfirmPrimary(activeThread.id)}
+                    />
                   )}
 
                   {!activeThread.draft && activeThread.sent_summary && (
