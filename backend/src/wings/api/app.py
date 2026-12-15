@@ -35,6 +35,7 @@ from wings.api.routes.events import build_events_router
 from wings.api.routes.prompts import build_prompts_router
 from wings.api.routes.sandbox import build_sandbox_router
 from wings.api.routes.workbench import build_workbench_router
+from wings.api.routes.workspace import build_workspace_router
 from wings.api.schemas import HealthzResponse, ReadyzResponse, SystemInfoResponse
 from wings.delivery_and_audit import (
     NoOpTelemetryExporter,
@@ -306,6 +307,12 @@ def create_app(
     app.include_router(
         build_auth_router(
             settings=effective_settings,
+            get_session_factory=get_session_factory,
+            require_staff=require_staff,
+        )
+    )
+    app.include_router(
+        build_workspace_router(
             get_session_factory=get_session_factory,
             require_staff=require_staff,
         )

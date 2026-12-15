@@ -604,3 +604,88 @@ class StaffAccount(DomainLedgerBase):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class WorkThread(DomainLedgerBase):
+    """Unified internal workspace conversation ledger (`WorkThread` / 工作会话)."""
+
+    __tablename__ = "work_threads"
+    __table_args__ = (
+        CheckConstraint(
+            "category IN ('Ticket', 'ComplianceReview', 'Copilot')",
+            name="ck_work_threads_category",
+        ),
+        CheckConstraint(
+            "assigned_role IS NULL OR assigned_role IN ('CaseSpecialist', 'ComplianceReviewer')",
+            name="ck_work_threads_assigned_role",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'resolved', 'auto_closed', 'escalated', "
+            "'human_takeover', 'chatting')",
+            name="ck_work_threads_status",
+        ),
+        CheckConstraint(
+            "risk_level IN ('low', 'medium', 'high', 'neutral')",
+            name="ck_work_threads_risk_level",
+        ),
+        Index("ix_work_threads_entity_type_id", "entity_type", "entity_id"),
+        Index("ix_work_threads_status_role", "status", "assigned_role"),
+        Index("ix_work_threads_updated_at", "updated_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    category: Mapped[str] = mapped_column(String(32), nullable=False)
+    entity_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    entity_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    owner_staff_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("staff_accounts.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    assigned_role: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    title: Mapped[str] = mapped_column(String(256), nullable=False)
+    subtitle: Mapped[str] = mapped_column(String(256), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="chatting")
+    risk_level: Mapped[str] = mapped_column(String(16), nullable=False, default="neutral")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    messages: Mapped[list[WorkThreadMessage]] = relationship(
+        back_populates="thread",
+        cascade="all, delete-orphan",
+    )
+
+
+class WorkThreadMessage(DomainLedgerBase):
+    """Single message turn inside a WorkThread conversation."""
+
+    __tablename__ = "work_thread_messages"
+    __table_args__ = (
+        CheckConstraint(
+            "sender_type IN ('user', 'ai', 'incoming', 'system')",
+            name="ck_work_thread_messages_sender_type",
+        ),
+        Index("ix_work_thread_messages_thread_created", "thread_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    thread_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("work_threads.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    sender_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    sender_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    fact_card_json: Mapped[dict[str, Any] | None] = mapped_column(_JSONB_VARIANT, nullable=True)
+    evidence_json: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        _JSONB_VARIANT, nullable=True
+    )
+    action_confirm_json: Mapped[dict[str, Any] | None] = mapped_column(
+        _JSONB_VARIANT, nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    thread: Mapped[WorkThread] = relationship(back_populates="messages")
