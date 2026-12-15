@@ -18,6 +18,7 @@ from alembic.config import Config
 from wings.api.app import create_app
 from wings.api.config import AppSettings
 from wings.compliance_knowledge import sync_compliance_rules_sync
+from wings.domain_ledger import ensure_default_staff_accounts_sync
 
 ALEMBIC_MIGRATION_LOCK_ID: int = 7_914_623_001
 
@@ -77,6 +78,7 @@ def run_serialized_migrations(
     alembic_ini_path: Path | None = None,
     config_dir: Path | None = None,
     sync_rules: bool = True,
+    seed_staff: bool = True,
     lock_id: int = ALEMBIC_MIGRATION_LOCK_ID,
 ) -> None:
     """Acquire a PostgreSQL advisory lock, run `alembic upgrade head`, sync rules, and release."""
@@ -92,6 +94,8 @@ def run_serialized_migrations(
             command.upgrade(alembic_cfg, "head")
             if sync_rules:
                 sync_compliance_rules_sync(alembic_url, config_dir=config_dir)
+            if seed_staff:
+                ensure_default_staff_accounts_sync(alembic_url)
         finally:
             conn.execute("SELECT pg_advisory_unlock(%s)", (lock_id,))
 

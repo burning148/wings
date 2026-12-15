@@ -217,6 +217,7 @@ tiers:
             AppSettings(
                 app_env="local",
                 config_dir=tmp_path,
+                ark_model_override=None,
                 use_fake_provider=True,
                 frontend_dist_dir=None,
             )

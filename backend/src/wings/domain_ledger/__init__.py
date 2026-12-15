@@ -21,9 +21,18 @@ from wings.domain_ledger.models import (
     SettlementBatch,
     ShiftRecord,
     Site,
+    StaffAccount,
     Ticket,
     TicketMessage,
     Worker,
+)
+from wings.domain_ledger.staff_auth import (
+    DEFAULT_STAFF_SEED,
+    StaffSeedAccount,
+    ensure_default_staff_accounts,
+    ensure_default_staff_accounts_sync,
+    hash_password,
+    verify_password,
 )
 from wings.domain_ledger.sandbox_seed import (
     ANCHOR_DATE,
@@ -74,6 +83,9 @@ __all__ = [
     "SettlementBatchAuditInput",
     "ShiftRecord",
     "Site",
+    "StaffAccount",
+    "StaffSeedAccount",
+    "DEFAULT_STAFF_SEED",
     "Ticket",
     "TicketMessage",
     "ToolEnvelope",
@@ -85,8 +97,12 @@ __all__ = [
     "WorkerShiftAttendanceInput",
     "build_demo_seed_objects",
     "compute_identity_match_key",
+    "ensure_default_staff_accounts",
+    "ensure_default_staff_accounts_sync",
+    "hash_password",
     "mask_bank_card",
     "mask_name",
     "mask_phone",
     "reset_sandbox_ledger",
+    "verify_password",
 ]

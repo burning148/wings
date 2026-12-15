@@ -22,3 +22,5 @@ status: accepted
 - **零额外基础设施即可全链路审计与门禁守门**：单容器 PostgreSQL 即可支撑完整单次模型/工具调用审计、成本归因、工作台只读 Prompt 溯源以及 L1 零费用 CI 硬阻断回归；需要深度 Span 瀑布图对比时再按需开启 OTLP 导出器对接 Phoenix/Langfuse。
 - **所有指标波动可按五元组精确归因**：每条 `agent_run_traces` 与离线 Eval 报告强制落盘 `(git_sha, prompt_version, rule_set_version, model_provider, model_id)`，配合版本化 Git 黄金集（60~80 条全量 + 15~20 条 `smoke`）与主备双厂商矩阵评测，可清晰对比 Prompt、规则或模型切换前后的收益与回归。
 - **合规红线与主业务数据严格零明文泄露**：`agent_run_traces`、`audit_events`、OTel Span 与导出回流的回归用例草稿均统一仅落脱敏文本，与 ADR-0004 的双侧脱敏与合成假 PII 机械断言保持 100% 一致。
+
+> **演进注记**：前端工作台的只读 Prompt 溯源与回归用例导出界面已由 [ADR-0007](./0007-ai-native-internal-workspace-and-copilot-boundary.md) 正式下线；后端同库 PostgreSQL 审计存证、OTel Span 导出以及 CLI 评测回流链路保持为唯一工程接口，继续全量有效。

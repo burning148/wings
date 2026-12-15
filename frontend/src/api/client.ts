@@ -58,6 +58,7 @@ export interface ApiResult<T> {
 
 export const apiClient = createClient<paths>({
   baseUrl: "",
+  credentials: "include",
 });
 
 const TOKEN_STORAGE_KEY = "wings.demo_access_token";

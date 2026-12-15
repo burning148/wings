@@ -582,3 +582,25 @@ class ComplianceReview(DomainLedgerBase):
 
     client: Mapped[Client] = relationship()
     site: Mapped[Site | None] = relationship()
+
+
+class StaffAccount(DomainLedgerBase):
+    """Authenticated internal staff credential bound to a fixed ActorRole."""
+
+    __tablename__ = "staff_accounts"
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('CaseSpecialist', 'ComplianceReviewer')",
+            name="ck_staff_accounts_role",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    email: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    phone: Mapped[str | None] = mapped_column(String(32), unique=True, nullable=True, index=True)
+    display_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    role: Mapped[str] = mapped_column(String(32), nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

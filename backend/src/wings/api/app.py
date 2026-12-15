@@ -24,10 +24,12 @@ from wings.agent_workflow import (
     TicketWorkflowDependencies,
     resolve_git_sha,
 )
+from wings.api.auth import build_staff_auth_dependencies
 from wings.api.config import AppSettings
 from wings.api.probes import DatabaseReadinessProbe, ReadinessProbe
 from wings.api.routes.ag_ui import build_ag_ui_router
 from wings.api.routes.approvals import build_hitl_router
+from wings.api.routes.auth import build_auth_router
 from wings.api.routes.compliance_rules import build_compliance_rules_router
 from wings.api.routes.events import build_events_router
 from wings.api.routes.prompts import build_prompts_router
@@ -251,6 +253,10 @@ def create_app(
     )
 
     verify_token = _build_token_dependency(effective_settings)
+    get_optional_staff, require_staff = build_staff_auth_dependencies(
+        settings=effective_settings,
+        get_session_factory=get_session_factory,
+    )
 
     @app.get(
         "/healthz",
@@ -298,6 +304,13 @@ def create_app(
         )
 
     app.include_router(
+        build_auth_router(
+            settings=effective_settings,
+            get_session_factory=get_session_factory,
+            require_staff=require_staff,
+        )
+    )
+    app.include_router(
         build_compliance_rules_router(
             get_session=get_db_session,
             verify_token=verify_token,
@@ -321,6 +334,7 @@ def create_app(
         build_hitl_router(
             get_session_factory=get_session_factory,
             verify_token=verify_token,
+            get_optional_staff=get_optional_staff,
         )
     )
     app.include_router(

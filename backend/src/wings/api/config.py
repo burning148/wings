@@ -22,7 +22,7 @@ class AppSettings(BaseSettings):
     """Runtime settings loaded from environment variables."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(str(DEFAULT_CONFIG_DIR.parent / ".env"), ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -37,6 +37,10 @@ class AppSettings(BaseSettings):
         default="postgresql+psycopg://wings:wings_dev_password_change_me@127.0.0.1:5432/wings_demo"
     )
     demo_access_token: SecretStr | None = None
+    session_secret: SecretStr = Field(
+        default=SecretStr("wings-local-dev-session-secret-change-in-prod")
+    )
+    session_ttl_hours: int = Field(default=24, ge=1, le=720)
     allow_sandbox_reset: bool = False
 
     config_dir: Path = DEFAULT_CONFIG_DIR
@@ -46,6 +50,7 @@ class AppSettings(BaseSettings):
     ark_api_key: SecretStr | None = None
     ark_base_url: str = DEFAULT_ARK_BASE_URL
     ark_proxy_url: str | None = None
+    ark_model_override: str | None = None
 
     gemini_api_key: SecretStr | None = None
     gemini_base_url: str | None = None
@@ -84,6 +89,7 @@ class AppSettings(BaseSettings):
         "demo_access_token",
         "ark_api_key",
         "ark_proxy_url",
+        "ark_model_override",
         "gemini_api_key",
         "gemini_base_url",
         "gemini_proxy_url",
@@ -124,6 +130,12 @@ class AppSettings(BaseSettings):
             self.demo_access_token.get_secret_value().strip()
         )
 
+    @property
+    def effective_session_secret(self) -> str:
+        """Resolved HMAC key for signing StaffAccount session cookies."""
+        raw = self.session_secret.get_secret_value().strip()
+        return raw or "wings-local-dev-session-secret-change-in-prod"
+
     def to_model_gateway_settings(self) -> ModelGatewaySettings:
         """Build ModelGatewaySettings from AppSettings without exposing raw secret values."""
         return ModelGatewaySettings(
@@ -131,6 +143,7 @@ class AppSettings(BaseSettings):
             ark_api_key=self.ark_api_key,
             ark_base_url=self.ark_base_url,
             ark_proxy_url=self.ark_proxy_url,
+            ark_model_override=self.ark_model_override,
             gemini_api_key=self.gemini_api_key,
             gemini_base_url=self.gemini_base_url,
             gemini_proxy_url=self.gemini_proxy_url,
