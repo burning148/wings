@@ -5,8 +5,10 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 
 from fastapi import APIRouter, Body, Depends, Query, Request, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from wings.agent_workflow import DEFAULT_KEEPALIVE_SECONDS, TicketWorkflowDependencies
 from wings.api.auth import AuthenticatedStaff
 from wings.api.services.workspace import (
     CreateWorkThreadRequest,
@@ -14,18 +16,31 @@ from wings.api.services.workspace import (
     WorkThreadDetail,
     WorkThreadListResponse,
 )
+from wings.api.services.workspace_actions import (
+    ConfirmWorkThreadRequest,
+    WorkspaceActionService,
+)
 
 
 def build_workspace_router(
     *,
     get_session_factory: Callable[[], async_sessionmaker[AsyncSession]],
     require_staff: Callable[[Request], Awaitable[AuthenticatedStaff]],
+    get_workflow_deps: Callable[[], TicketWorkflowDependencies] | None = None,
+    keepalive_seconds: float = DEFAULT_KEEPALIVE_SECONDS,
 ) -> APIRouter:
-    """Create StaffAccount-authenticated WorkThread list, create, and detail endpoints."""
+    """Create StaffAccount-authenticated WorkThread list, create, detail, stream, and confirm."""
     router = APIRouter(prefix="/api/v1/workspace", tags=["workspace"])
 
     def _service() -> WorkspaceService:
         return WorkspaceService(session_factory=get_session_factory())
+
+    def _action_service() -> WorkspaceActionService:
+        return WorkspaceActionService(
+            session_factory=get_session_factory(),
+            get_workflow_deps=get_workflow_deps,
+            keepalive_seconds=keepalive_seconds,
+        )
 
     @router.get(
         "/threads",
@@ -69,5 +84,48 @@ def build_workspace_router(
         staff: AuthenticatedStaff = Depends(require_staff),
     ) -> WorkThreadDetail:
         return await _service().get_thread_detail(staff=staff, thread_id=thread_id)
+
+    @router.get(
+        "/threads/{thread_id}/stream",
+        operation_id="streamWorkspaceThreadProgress",
+        summary="Stream human-readable progress events and final WorkThreadDetail via SSE",
+        responses={
+            200: {
+                "content": {"text/event-stream": {}},
+                "description": "Calm business-readable progress frames followed by final detail.",
+            },
+        },
+    )
+    async def stream_workspace_thread_progress(
+        thread_id: str,
+        staff: AuthenticatedStaff = Depends(require_staff),
+    ) -> StreamingResponse:
+        iterator = await _action_service().prepare_stream(staff=staff, thread_id=thread_id)
+        return StreamingResponse(
+            iterator,
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @router.post(
+        "/threads/{thread_id}/confirm",
+        response_model=WorkThreadDetail,
+        operation_id="confirmWorkspaceThreadDraft",
+        summary="Confirm pending WorkThread draft (with optional inline edits) via HITL service",
+    )
+    async def confirm_workspace_thread_draft(
+        thread_id: str,
+        payload: ConfirmWorkThreadRequest | None = Body(default=None),
+        staff: AuthenticatedStaff = Depends(require_staff),
+    ) -> WorkThreadDetail:
+        return await _action_service().confirm_thread(
+            staff=staff,
+            thread_id=thread_id,
+            payload=payload,
+        )
 
     return router

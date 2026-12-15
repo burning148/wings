@@ -737,6 +737,11 @@
   border-color: var(--ws-accent-hover);
 }
 
+.ws-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .ws-sent-card {
   margin-top: 16px;
   padding: 14px 16px;
