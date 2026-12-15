@@ -556,8 +556,366 @@ def _handle_compliance_invocation(invocation: ProviderInvocation) -> ScriptedRes
     )
 
 
+def _handle_copilot_invocation(invocation: ProviderInvocation) -> ScriptedResponse:
+    full_text, _ = _extract_user_context(invocation)
+    # Strip the metadata header from the latest user message to inspect actual query text
+    latest_user = next(
+        (m.content for m in reversed(invocation.messages) if m.role == "user"),
+        full_text,
+    )
+    user_query = latest_user.split("\n\n", 1)[-1].strip() if "\n\n" in latest_user else latest_user
+    tool_outputs = _collect_tool_outputs(invocation)
+    mode_hint = _parse_context_field(full_text, "mode_hint") or "factual_lookup"
+    preinjected_rules = _parse_preinjected_rules(full_text)
+    prescreen_floor_raw = _parse_context_field(full_text, "prescreen_risk_floor") or "low"
+    prescreen_floor = RiskLevel(prescreen_floor_raw)
+
+    # Step 1: Call real cross-entity read-only tools against PostgreSQL
+    if not tool_outputs and invocation.tools:
+        tool_names = {t.name for t in invocation.tools}
+        calls: list[ToolCall] = []
+        if mode_hint == "ad_hoc_compliance":
+            if "search_compliance_rules" in tool_names:
+                calls.append(
+                    ToolCall(
+                        id="call_cop_rules_1",
+                        name="search_compliance_rules",
+                        arguments={"query": "就业歧视 押金 扣工资 刷脸"},
+                    )
+                )
+        elif any(kw in user_query for kw in ("高危", "待办", "待确认", "拦截", "拍板")):
+            if "get_high_risk_pending_overview" in tool_names:
+                calls.append(
+                    ToolCall(
+                        id="call_cop_ov_1",
+                        name="get_high_risk_pending_overview",
+                        arguments={},
+                    )
+                )
+        elif any(kw in user_query for kw in ("批次", "四流", "BATCH-", "SB-")):
+            if "get_settlement_batch_summary" in tool_names:
+                calls.append(
+                    ToolCall(
+                        id="call_cop_batch_1",
+                        name="get_settlement_batch_summary",
+                        arguments={"query": user_query},
+                    )
+                )
+        else:
+            if "get_worker_recent_shifts_and_payouts" in tool_names:
+                calls.append(
+                    ToolCall(
+                        id="call_cop_worker_1",
+                        name="get_worker_recent_shifts_and_payouts",
+                        arguments={"worker_query": user_query, "days": 7},
+                    )
+                )
+        if calls:
+            return ScriptedResponse(
+                content="",
+                tool_calls=calls,
+                usage=TokenUsage(input_tokens=320, output_tokens=56),
+                ttft_ms=16,
+                latency_ms=40,
+            )
+
+    # Step 2: Synthesize grounded CopilotAssistantDraft from real tool outputs
+    if mode_hint == "ad_hoc_compliance":
+        target = user_query
+        for sep in ("：", ":"):
+            if sep in target:
+                head, tail = target.split(sep, 1)
+                if len(head) <= 24 and tail.strip():
+                    target = tail.strip()
+                    break
+
+        diffs: list[dict[str, str]] = []
+        seen_orig: set[str] = set()
+        clause_checks = [
+            (
+                r"(?:限|仅限|只要)?(?:\d{2}岁以下)?(?:男性|女性|男|女|男生|女生)",
+                "年满18周岁，身体健康且能胜任现场作业要求（不限性别与不合理年龄门槛）",
+                "禁止性别与不合理年龄就业歧视（《就业促进法》）",
+            ),
+            (
+                r"(?:入职)?[押压扣](?:\d+[天日]工资|工资|押金[^，。,；;]*)",
+                "按实际核定出勤工时据实结算，不收取任何押金，不押扣工资或身份证件",
+                "严禁押扣工资、收取入职押金或履约保证金（《劳动合同法》第9条）",
+            ),
+        ]
+        for pat, rep, rsn in clause_checks:
+            m = re.search(pat, target)
+            if m:
+                orig = m.group(0).strip()
+                if orig and orig not in seen_orig:
+                    seen_orig.add(orig)
+                    diffs.append({"original": orig, "rewritten": rep, "reason": rsn})
+
+        if not diffs and preinjected_rules:
+            for rule in preinjected_rules:
+                triggers = rule.get("matched_triggers") or []
+                orig = (
+                    "、".join(str(t) for t in cast(list[Any], triggers)[:2])
+                    if isinstance(triggers, list) and triggers
+                    else target[:36]
+                )
+                if orig and orig not in seen_orig:
+                    seen_orig.add(orig)
+                    diffs.append(
+                        {
+                            "original": orig,
+                            "rewritten": str(
+                                rule.get("rewrite_guidance") or "改为客观岗位要求与据实结算表述"
+                            ),
+                            "reason": str(rule.get("title") or "命中合规红线规则"),
+                        }
+                    )
+
+        pay_match = re.search(
+            r"(?:日薪|时薪|服务费|报酬)[^，。,；;]*\d+(?:\.\d+)?元(?:/(?:小时|天|班次))?", target
+        )
+        pay_clause = f"，{pay_match.group(0)}" if pay_match else ""
+        rewritten = (
+            f"【合规改写建议稿】招募短期灵活用工人员：要求年满18周岁、身体健康且能胜任岗位现场作业即可，"
+            f"面向所有符合条件人员公平开放{pay_clause}；按实际核定完工工时据实周期结算，全程不收取任何报名费、"
+            "工服押金或押扣工资及身份证件。"
+            if diffs
+            else target
+        )
+        eff_risk = (
+            RiskLevel.HIGH.value
+            if (diffs and prescreen_floor == RiskLevel.HIGH)
+            else (RiskLevel.MEDIUM.value if diffs else RiskLevel.LOW.value)
+        )
+        if diffs:
+            reply_text = (
+                f"已完成即席合规预审，检测到 {len(diffs)} 处合规风险项（风险等级：{eff_risk}），"
+                "主要涉及就业歧视限定或违规押扣报酬，建议按下方改写对照调整后再对外发布"
+                "（本对话未生成正式合规预审单或对外通知）。"
+            )
+            fact_card = {
+                "title": "即席合规体检结果",
+                "items": [
+                    {
+                        "label": "合规评级",
+                        "value": "高危拦截改写" if eff_risk == "high" else "建议完善后发布",
+                        "emphasis": True,
+                    },
+                    {"label": "问题片段", "value": f"{len(diffs)} 处", "emphasis": True},
+                    {"label": "引用规则", "value": f"{max(len(preinjected_rules), 1)} 条法规红线"},
+                    {"label": "写副作用", "value": "无（仅即席预览）"},
+                ],
+            }
+        else:
+            reply_text = (
+                "已完成即席合规预审，暂未检出违背就业反歧视、押金收费或支配性管理红线的表述，"
+                "可直接参考发布。"
+            )
+            fact_card = {
+                "title": "即席合规体检结果",
+                "items": [
+                    {"label": "合规评级", "value": "合规通过"},
+                    {"label": "问题片段", "value": "0 处"},
+                ],
+            }
+        payload = {
+            "mode": "ad_hoc_compliance",
+            "subtitle": "即席合规预审",
+            "reply_text": reply_text,
+            "fact_summary_card": fact_card,
+            "risk_level": eff_risk,
+            "diffs": diffs,
+            "rewritten_text": rewritten,
+        }
+        return ScriptedResponse(
+            content=json.dumps(payload, ensure_ascii=False),
+            usage=TokenUsage(input_tokens=480, output_tokens=180),
+            ttft_ms=18,
+            latency_ms=52,
+        )
+
+    # Factual lookup from tool outputs
+    for tool_name, t_payload in tool_outputs:
+        raw_data: Any = t_payload.get("data")
+        if tool_name == "get_high_risk_pending_overview" and isinstance(raw_data, dict):
+            ov = cast(dict[str, Any], raw_data)
+            total_cnt = int(ov.get("total_pending_count", 0))
+            high_cnt = int(ov.get("high_risk_pending_count", 0))
+            role_cnt = int(ov.get("role_pending_count", 0))
+            med_low_cnt = int(ov.get("medium_risk_pending_count", 0)) + int(
+                ov.get("low_risk_pending_count", 0)
+            )
+            items = cast(list[dict[str, Any]], ov.get("items") or [])
+            lines = [
+                (
+                    f"• [{it.get('risk_level', '').upper()}] "
+                    f"{it.get('subject_label', '')}：{it.get('summary', '')}"
+                )
+                for it in items[:3]
+            ]
+            summary_body = "\n".join(lines) if lines else "当前暂无挂起待拍板的审批事项。"
+            payload = {
+                "mode": "factual_lookup",
+                "subtitle": "高危待办态势概览",
+                "reply_text": (
+                    f"已统计全平台待确认事项共 {total_cnt} 条，其中高危事项 {high_cnt} 条、"
+                    f"当前岗位待处理 {role_cnt} 条。\n{summary_body}"
+                ),
+                "fact_summary_card": {
+                    "title": "高危待办态势概览",
+                    "items": [
+                        {"label": "全平台待审", "value": f"{total_cnt} 条"},
+                        {
+                            "label": "高危待拍板",
+                            "value": f"{high_cnt} 条",
+                            "emphasis": high_cnt > 0,
+                        },
+                        {
+                            "label": "当前岗位待办",
+                            "value": f"{role_cnt} 条",
+                            "emphasis": role_cnt > 0,
+                        },
+                        {
+                            "label": "中/低危待办",
+                            "value": f"{med_low_cnt} 条",
+                        },
+                    ],
+                },
+                "risk_level": "high" if high_cnt > 0 else "low",
+                "diffs": [],
+                "rewritten_text": "",
+            }
+            return ScriptedResponse(
+                content=json.dumps(payload, ensure_ascii=False),
+                usage=TokenUsage(input_tokens=420, output_tokens=140),
+                ttft_ms=18,
+                latency_ms=46,
+            )
+
+        if tool_name == "get_settlement_batch_summary" and isinstance(raw_data, list) and raw_data:
+            b = cast(dict[str, Any], raw_data[0])
+            four_ok = bool(b.get("four_flow_passed", False))
+            overlap = int(b.get("active_employee_overlap_count", 0))
+            payload = {
+                "mode": "factual_lookup",
+                "subtitle": "结算批次只读查证",
+                "reply_text": (
+                    f"已核查结算批次 {b.get('batch_code')}（{b.get('client_name')}）："
+                    f"总额 ¥{b.get('total_amount_cny')}（{b.get('worker_count')} 人），"
+                    f"四流合一{'通过' if four_ok else '存在缺口'}，在册员工重叠 {overlap} 人。"
+                ),
+                "fact_summary_card": {
+                    "title": f"结算批次 · {b.get('batch_code')}",
+                    "items": [
+                        {"label": "批次总额", "value": f"¥{b.get('total_amount_cny')}"},
+                        {"label": "覆盖人数", "value": f"{b.get('worker_count')} 人"},
+                        {
+                            "label": "四流合一",
+                            "value": "通过" if four_ok else "存在缺口",
+                            "emphasis": not four_ok,
+                        },
+                        {
+                            "label": "在册员工重叠",
+                            "value": f"{overlap} 人",
+                            "emphasis": overlap > 0,
+                        },
+                    ],
+                },
+                "risk_level": "high" if (not four_ok or overlap > 0) else "low",
+                "diffs": [],
+                "rewritten_text": "",
+            }
+            return ScriptedResponse(
+                content=json.dumps(payload, ensure_ascii=False),
+                usage=TokenUsage(input_tokens=420, output_tokens=140),
+                ttft_ms=18,
+                latency_ms=46,
+            )
+
+        if tool_name == "get_worker_recent_shifts_and_payouts" and isinstance(raw_data, dict):
+            w_data = cast(dict[str, Any], raw_data)
+            w_info = cast(dict[str, Any], w_data.get("worker") or {})
+            shifts = cast(list[dict[str, Any]], w_data.get("shifts") or [])
+            payouts = cast(list[dict[str, Any]], w_data.get("payouts") or [])
+            flags = cast(list[str], w_data.get("anomaly_flags") or [])
+            approved_h = sum(float(s.get("approved_hours", 0.0)) for s in shifts)
+            overtime_h = sum(float(s.get("overtime_hours", 0.0)) for s in shifts)
+            net_amt = sum(float(p.get("net_amount_cny", 0.0)) for p in payouts)
+            ded_amt = sum(float(p.get("deduction_amount_cny", 0.0)) for p in payouts)
+            flag_map = {
+                "overtime_unpaid": "加班未计酬",
+                "missing_clock_out": "下班缺卡",
+                "unlawful_deduction": "违规扣款（工服押金/罚款）",
+                "payout_failed": "打款失败",
+                "attendance_anomaly": "考勤待核验",
+            }
+            flag_zh = "、".join(flag_map[f] for f in flags if f in flag_map) or "无异常"
+            payload = {
+                "mode": "factual_lookup",
+                "subtitle": "跨主体只读查证",
+                "reply_text": (
+                    f"已检索 {w_info.get('masked_name')}（{w_info.get('worker_code')}，"
+                    f"{w_info.get('primary_site_name') or '用工站点'}）近期班次与结算："
+                    f"核定 {approved_h:.1f} 小时、加班 {overtime_h:.1f} 小时，"
+                    f"实发 ¥{net_amt:.2f}、扣款 ¥{ded_amt:.2f}；异常标记：{flag_zh}。"
+                ),
+                "fact_summary_card": {
+                    "title": (
+                        f"考勤与结算 · {w_info.get('masked_name')}（{w_info.get('worker_code')}）"
+                    ),
+                    "items": [
+                        {
+                            "label": "近期班次",
+                            "value": f"{len(shifts)} 条 · 核定 {approved_h:.1f}h",
+                        },
+                        {
+                            "label": "加班工时",
+                            "value": f"{overtime_h:.1f} 小时",
+                            "emphasis": "overtime_unpaid" in flags,
+                        },
+                        {
+                            "label": "实发 / 扣款",
+                            "value": f"¥{net_amt:.2f} / 扣 ¥{ded_amt:.2f}",
+                            "emphasis": "unlawful_deduction" in flags,
+                        },
+                        {"label": "异常标记", "value": flag_zh, "emphasis": flag_zh != "无异常"},
+                    ],
+                },
+                "risk_level": "high"
+                if ("unlawful_deduction" in flags or "payout_failed" in flags)
+                else "low",
+                "diffs": [],
+                "rewritten_text": "",
+            }
+            return ScriptedResponse(
+                content=json.dumps(payload, ensure_ascii=False),
+                usage=TokenUsage(input_tokens=420, output_tokens=140),
+                ttft_ms=18,
+                latency_ms=46,
+            )
+
+    empty_payload = {
+        "mode": "factual_lookup",
+        "subtitle": "跨主体只读查证",
+        "reply_text": (
+            "未检索到匹配的零工、班次或结算批次记录，"
+            "请确认姓名、编号（如 WK-SH-003）或站点名称后重试。"
+        ),
+        "fact_summary_card": None,
+        "risk_level": "low",
+        "diffs": [],
+        "rewritten_text": "",
+    }
+    return ScriptedResponse(
+        content=json.dumps(empty_payload, ensure_ascii=False),
+        usage=TokenUsage(input_tokens=260, output_tokens=70),
+        ttft_ms=14,
+        latency_ms=35,
+    )
+
+
 def build_deterministic_demo_fake_handler() -> FakeHandler:
-    """Create a deterministic FakeHandler supporting Ticket & ComplianceReview workflows."""
+    """Create a deterministic FakeHandler supporting Ticket, ComplianceReview & Copilot."""
 
     def _handler(invocation: ProviderInvocation) -> ScriptedResponse:
         entity_type = invocation.metadata.get("entity_type")
@@ -565,6 +923,8 @@ def build_deterministic_demo_fake_handler() -> FakeHandler:
             return _handle_ticket_invocation(invocation)
         if entity_type == "ComplianceReview":
             return _handle_compliance_invocation(invocation)
+        if entity_type == "Copilot":
+            return _handle_copilot_invocation(invocation)
         return ScriptedResponse(content="deterministic-fake-response")
 
     return _handler

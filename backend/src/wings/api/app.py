@@ -31,6 +31,7 @@ from wings.api.routes.ag_ui import build_ag_ui_router
 from wings.api.routes.approvals import build_hitl_router
 from wings.api.routes.auth import build_auth_router
 from wings.api.routes.compliance_rules import build_compliance_rules_router
+from wings.api.routes.copilot import build_copilot_router
 from wings.api.routes.events import build_events_router
 from wings.api.routes.prompts import build_prompts_router
 from wings.api.routes.sandbox import build_sandbox_router
@@ -314,6 +315,13 @@ def create_app(
     app.include_router(
         build_workspace_router(
             get_session_factory=get_session_factory,
+            require_staff=require_staff,
+        )
+    )
+    app.include_router(
+        build_copilot_router(
+            get_session_factory=get_session_factory,
+            get_workflow_deps=get_workflow_deps,
             require_staff=require_staff,
         )
     )

@@ -4,15 +4,17 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   Info,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
+import type { CopilotDraftPayload } from "../api/copilot";
 import {
-  COPILOT_STARTERS,
   type WorkThreadDetail,
   type WorkspaceActionConfirm,
 } from "../api/workspace";
+import { CopilotEmptyState } from "./CopilotEmptyState";
 
 interface WorkspaceCanvasProps {
   activeThread: WorkThreadDetail | null;
@@ -20,10 +22,15 @@ interface WorkspaceCanvasProps {
   pendingCount: number;
   evidenceExpanded: boolean;
   draftOverride: { content: string; editedByHuman: boolean } | null;
+  copilotDraft?: CopilotDraftPayload | null;
+  copilotDraftText?: string;
   thinkingText?: string;
+  sendingMessage?: boolean;
   onOpenMobileSidebar: () => void;
   onToggleEvidence: (threadId: string) => void;
   onUpdateDraftText: (threadId: string, content: string) => void;
+  onUpdateCopilotDraftText?: (threadId: string, content: string) => void;
+  onCopyCopilotDraft?: (content: string) => void;
   onConfirmPrimary: (threadId: string) => void;
   onResolveConfirmCard: (
     threadId: string,
@@ -40,20 +47,26 @@ export function WorkspaceCanvas({
   pendingCount,
   evidenceExpanded,
   draftOverride,
+  copilotDraft,
+  copilotDraftText,
   thinkingText,
+  sendingMessage = false,
   onOpenMobileSidebar,
   onToggleEvidence,
   onUpdateDraftText,
+  onUpdateCopilotDraftText,
+  onCopyCopilotDraft,
   onConfirmPrimary,
   onResolveConfirmCard,
   onSendMessage,
   onStartNewChat,
 }: WorkspaceCanvasProps) {
   const [composer, setComposer] = useState("");
+  const [copiedDraft, setCopiedDraft] = useState(false);
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (!activeThread || activeThread.read_only_reason || !composer.trim()) {
+    if (!activeThread || activeThread.read_only_reason || sendingMessage || !composer.trim()) {
       return;
     }
     onSendMessage(activeThread.id, composer.trim());
@@ -117,29 +130,11 @@ export function WorkspaceCanvas({
         <>
           <div className="ws-stream scroll-y">
             <div className="ws-column">
-              {activeThread.category === "Copilot" && messages.length === 0 ? (
-                <div className="ws-empty-copilot" data-testid="copilot-empty-state">
-                  <div className="ws-empty-mark">
-                    <Sparkles size={20} />
-                  </div>
-                  <h1>今天想核查什么，或发来一段文案让我把关？</h1>
-                  <p>
-                    你可以直接查询任意零工的班次与结算事实，粘贴用工企业招聘文案做合规体检，或查看今天的高危待办态势。
-                  </p>
-                  <div className="ws-starter-list">
-                    {COPILOT_STARTERS.map((starter) => (
-                      <button
-                        key={starter}
-                        type="button"
-                        className="ws-starter-item"
-                        onClick={() => onSendMessage(activeThread.id, starter)}
-                      >
-                        <span>{starter}</span>
-                        <ChevronRight size={14} />
-                      </button>
-                    ))}
-                  </div>
-                </div>
+              {activeThread.category === "Copilot" && messages.length === 0 && !thinkingText ? (
+                <CopilotEmptyState
+                  onSelectStarter={(starter) => onSendMessage(activeThread.id, starter)}
+                  disabled={sendingMessage}
+                />
               ) : (
                 <>
                   <header className="ws-thread-head">
@@ -315,6 +310,73 @@ export function WorkspaceCanvas({
                     </section>
                   )}
 
+                  {activeThread.category === "Copilot" &&
+                    copilotDraft &&
+                    !activeThread.read_only_reason && (
+                      <section className="ws-draft-card" data-testid="copilot-draft-card">
+                        <div className="ws-draft-top">
+                          <span>{copilotDraft.title}</span>
+                          <span className={`ws-status-tag tone-${copilotDraft.risk_level}`}>
+                            {copilotDraft.verdict_label}
+                          </span>
+                        </div>
+
+                        {copilotDraft.diffs.length > 0 && (
+                          <div className="ws-diff-list">
+                            {copilotDraft.diffs.map((diff) => (
+                              <div key={diff.original} className="ws-diff-item">
+                                <div className="ws-diff-old">原句：{diff.original}</div>
+                                <div className="ws-diff-new">建议：{diff.rewritten}</div>
+                                {diff.reason && <div className="ws-diff-why">{diff.reason}</div>}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        <textarea
+                          className="ws-inline-textarea"
+                          data-testid="copilot-draft-textarea"
+                          value={copilotDraftText ?? copilotDraft.rewritten_text}
+                          onChange={(e) =>
+                            onUpdateCopilotDraftText?.(activeThread.id, e.target.value)
+                          }
+                          rows={5}
+                          aria-label={copilotDraft.title}
+                        />
+
+                        <div className="ws-draft-footer">
+                          <span className="ws-guardrail-note">
+                            <ShieldCheck size={14} />
+                            <span>{copilotDraft.guardrail_note}</span>
+                          </span>
+                          <button
+                            type="button"
+                            className="ws-btn-primary"
+                            data-testid="copy-copilot-draft-btn"
+                            onClick={() => {
+                              const textToCopy =
+                                copilotDraftText ?? copilotDraft.rewritten_text;
+                              onCopyCopilotDraft?.(textToCopy);
+                              setCopiedDraft(true);
+                              window.setTimeout(() => setCopiedDraft(false), 1800);
+                            }}
+                          >
+                            {copiedDraft ? (
+                              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                                <Check size={14} />
+                                已复制合规文案
+                              </span>
+                            ) : (
+                              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                                <Copy size={14} />
+                                复制合规文案
+                              </span>
+                            )}
+                          </button>
+                        </div>
+                      </section>
+                    )}
+
                   {!activeThread.draft && activeThread.sent_summary && (
                     <section className="ws-sent-card" data-testid="sent-summary-card">
                       <div className="ws-sent-head">正式对外内容（已存证留痕）</div>
@@ -332,7 +394,7 @@ export function WorkspaceCanvas({
                 type="text"
                 data-testid="workspace-composer-input"
                 value={composer}
-                disabled={Boolean(activeThread.read_only_reason)}
+                disabled={Boolean(activeThread.read_only_reason) || sendingMessage}
                 onChange={(e) => setComposer(e.target.value)}
                 placeholder={
                   activeThread.read_only_reason
@@ -346,7 +408,9 @@ export function WorkspaceCanvas({
                 type="submit"
                 className="ws-send-circle"
                 data-testid="workspace-composer-send"
-                disabled={Boolean(activeThread.read_only_reason) || !composer.trim()}
+                disabled={
+                  Boolean(activeThread.read_only_reason) || sendingMessage || !composer.trim()
+                }
                 aria-label="发送指令"
               >
                 <ArrowUp size={16} />

@@ -5,6 +5,7 @@ import {
   logoutStaff,
   type StaffAccountProfile,
 } from "./api/auth";
+import { sendCopilotMessage, type CopilotDraftPayload } from "./api/copilot";
 import {
   createCopilotThread,
   fetchWorkspaceThreadDetail,
@@ -41,6 +42,12 @@ export function App() {
   const [draftOverrides, setDraftOverrides] = useState<
     Record<string, { content: string; editedByHuman: boolean }>
   >({});
+  const [copilotDrafts, setCopilotDrafts] = useState<
+    Record<string, CopilotDraftPayload | null>
+  >({});
+  const [copilotDraftTexts, setCopilotDraftTexts] = useState<Record<string, string>>({});
+  const [thinkingText, setThinkingText] = useState<string | undefined>(undefined);
+  const [sendingMessage, setSendingMessage] = useState(false);
 
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -182,6 +189,27 @@ export function App() {
     }));
   }, []);
 
+  const handleUpdateCopilotDraftText = useCallback((threadId: string, content: string) => {
+    setCopilotDraftTexts((prev) => ({
+      ...prev,
+      [threadId]: content,
+    }));
+  }, []);
+
+  const handleCopyCopilotDraft = useCallback(
+    async (text: string) => {
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          await navigator.clipboard.writeText(text);
+        }
+        showToast("已复制合规文案到剪贴板", "ok");
+      } catch {
+        showToast("已选中合规文案，请手动复制", "warn");
+      }
+    },
+    [showToast],
+  );
+
   const handleConfirmPrimary = useCallback(
     (threadId: string) => {
       void threadId;
@@ -201,12 +229,82 @@ export function App() {
   );
 
   const handleSendMessage = useCallback(
-    (threadId: string, text: string) => {
-      void threadId;
-      void text;
-      showToast("自由对话与自然语言改稿编排将在后续任务中接通", "warn");
+    async (threadId: string, text: string) => {
+      if (!activeThread || activeThread.id !== threadId) {
+        return;
+      }
+      if (activeThread.category !== "Copilot") {
+        showToast("自然语言改稿编排将在后续任务中接通", "warn");
+        return;
+      }
+
+      const trimmed = text.trim();
+      if (!trimmed || sendingMessage) {
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const optimisticUserMsg = {
+        id: `tmp-user-${Date.now()}`,
+        sender: "user" as const,
+        sender_name: currentStaff?.display_name ?? "我",
+        timestamp: "刚刚",
+        text: trimmed,
+        fact_summary_card: null,
+        action_confirm: null,
+        created_at: nowIso,
+      };
+
+      setSendingMessage(true);
+      setThinkingText("正在只读检索业务记录与合规口径…");
+      setActiveThread((prev) =>
+        prev && prev.id === threadId
+          ? {
+              ...prev,
+              messages: [...(prev.messages ?? []), optimisticUserMsg],
+            }
+          : prev,
+      );
+
+      try {
+        const res = await sendCopilotMessage(threadId, trimmed);
+        if (res.status === 401) {
+          setCurrentStaff(null);
+          return;
+        }
+        if (!res.ok || !res.data) {
+          showToast(res.errorDetail ?? "发送对话失败，请稍后重试", "danger");
+          await loadThreadDetail(threadId);
+          return;
+        }
+
+        const { thread: updatedThread, copilot_draft: nextDraft } = res.data;
+        setActiveThread(updatedThread);
+        setCopilotDrafts((prev) => ({
+          ...prev,
+          [threadId]: nextDraft ?? null,
+        }));
+        if (nextDraft) {
+          setCopilotDraftTexts((prev) => ({
+            ...prev,
+            [threadId]: nextDraft.rewritten_text,
+          }));
+        }
+        await loadThreads(searchQuery, threadId);
+      } finally {
+        setSendingMessage(false);
+        setThinkingText(undefined);
+      }
     },
-    [showToast],
+    [
+      activeThread,
+      currentStaff?.display_name,
+      loadThreadDetail,
+      loadThreads,
+      searchQuery,
+      sendingMessage,
+      showToast,
+    ],
   );
 
   const handleLogout = useCallback(async () => {
@@ -218,6 +316,9 @@ export function App() {
     setActiveThread(null);
     setSearchQuery("");
     setDraftOverrides({});
+    setCopilotDrafts({});
+    setCopilotDraftTexts({});
+    setThinkingText(undefined);
   }, []);
 
   if (staffChecking) {
@@ -241,6 +342,10 @@ export function App() {
   }
 
   const activeDraftOverride = activeThread ? (draftOverrides[activeThread.id] ?? null) : null;
+  const activeCopilotDraft = activeThread ? (copilotDrafts[activeThread.id] ?? null) : null;
+  const activeCopilotDraftText = activeThread
+    ? copilotDraftTexts[activeThread.id]
+    : undefined;
   const evidenceExpanded = activeThread ? Boolean(expandedEvidenceIds[activeThread.id]) : false;
 
   return (
@@ -267,12 +372,18 @@ export function App() {
           pendingCount={pendingThreads.length}
           evidenceExpanded={evidenceExpanded}
           draftOverride={activeDraftOverride}
+          copilotDraft={activeCopilotDraft}
+          copilotDraftText={activeCopilotDraftText}
+          thinkingText={thinkingText}
+          sendingMessage={sendingMessage}
           onOpenMobileSidebar={() => setSidebarOpenMobile((v) => !v)}
           onToggleEvidence={handleToggleEvidence}
           onUpdateDraftText={handleUpdateDraftText}
+          onUpdateCopilotDraftText={handleUpdateCopilotDraftText}
+          onCopyCopilotDraft={(text) => void handleCopyCopilotDraft(text)}
           onConfirmPrimary={handleConfirmPrimary}
           onResolveConfirmCard={handleResolveConfirmCard}
-          onSendMessage={handleSendMessage}
+          onSendMessage={(threadId, text) => void handleSendMessage(threadId, text)}
           onStartNewChat={() => void handleStartNewChat()}
         />
       </div>
