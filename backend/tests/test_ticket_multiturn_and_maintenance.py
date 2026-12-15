@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import uuid
@@ -1242,9 +1243,12 @@ async def test_maintenance_prune_checkpoints_cli_deletes_only_old_terminal_langg
         ).fetchone()
         assert old_cnt_after_dry is not None and old_cnt_after_dry[0] > 0
 
-    # 2. Real CLI execution via installed `wings` console script entrypoint (`uv run wings ...`)
-    real_proc = subprocess.run(
-        [
+    # 2. Real CLI execution via installed `wings` console script entrypoint
+    wings_script = Path(sys.executable).with_name(
+        "wings.exe" if sys.platform == "win32" else "wings"
+    )
+    if shutil.which("uv"):
+        real_cmd = [
             "uv",
             "run",
             "wings",
@@ -1253,7 +1257,29 @@ async def test_maintenance_prune_checkpoints_cli_deletes_only_old_terminal_langg
             "--older-than-days",
             "7",
             "--json",
-        ],
+        ]
+    elif wings_script.is_file():
+        real_cmd = [
+            str(wings_script),
+            "maintenance",
+            "prune-checkpoints",
+            "--older-than-days",
+            "7",
+            "--json",
+        ]
+    else:
+        real_cmd = [
+            sys.executable,
+            "-m",
+            "wings.api.cli",
+            "maintenance",
+            "prune-checkpoints",
+            "--older-than-days",
+            "7",
+            "--json",
+        ]
+    real_proc = subprocess.run(
+        real_cmd,
         cwd=backend_dir,
         env=env,
         capture_output=True,
