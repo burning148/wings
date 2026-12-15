@@ -7,11 +7,13 @@ import {
 } from "./api/auth";
 import { sendCopilotMessage, type CopilotDraftPayload } from "./api/copilot";
 import {
+  confirmThreadAction,
   confirmWorkspaceThread,
   consumeThreadProgress,
   createCopilotThread,
   fetchWorkspaceThreadDetail,
   fetchWorkspaceThreads,
+  sendThreadMessage,
   type WorkThreadDetail,
   type WorkThreadSummary,
   type WorkspaceActionConfirm,
@@ -38,6 +40,7 @@ export function App() {
   const [activeThread, setActiveThread] = useState<WorkThreadDetail | null>(null);
   const [loadingThread, setLoadingThread] = useState(false);
   const [confirmingThreadId, setConfirmingThreadId] = useState<string | null>(null);
+  const [resolvingConfirmId, setResolvingConfirmId] = useState<string | null>(null);
   const [thinkingText, setThinkingText] = useState<string | null>(null);
   const [creatingChat, setCreatingChat] = useState(false);
 
@@ -293,13 +296,45 @@ export function App() {
   );
 
   const handleResolveConfirmCard = useCallback(
-    (threadId: string, confirmId: string, kind: WorkspaceActionConfirm["kind"]) => {
-      void threadId;
-      void confirmId;
-      void kind;
-      showToast("内联确认卡片将在后续对话流转任务中接通执行", "warn");
+    async (threadId: string, confirmId: string, kind: WorkspaceActionConfirm["kind"]) => {
+      if (resolvingConfirmId !== null) {
+        return;
+      }
+      setResolvingConfirmId(confirmId);
+      try {
+        const res = await confirmThreadAction(threadId, confirmId);
+        if (res.status === 401) {
+          setCurrentStaff(null);
+          return;
+        }
+        if (!res.ok || !res.data) {
+          showToast(res.errorDetail ?? "执行确认操作失败，请重试", "danger");
+          await loadThreadDetail(threadId);
+          return;
+        }
+
+        const updatedDetail = res.data;
+        setDraftOverrides((prev) => {
+          const next = { ...prev };
+          delete next[threadId];
+          return next;
+        });
+        setActiveThreadId(updatedDetail.id);
+        setActiveThread(updatedDetail);
+        await refreshThreadLists(searchQuery);
+
+        const successText =
+          kind === "escalate"
+            ? "已升级转交风控审核员，当前会话切换为只读跟进"
+            : kind === "takeover"
+              ? "已确认转为人工接管"
+              : "已追加发出更正说明并完成存证留痕";
+        showToast(successText, "ok");
+      } finally {
+        setResolvingConfirmId(null);
+      }
     },
-    [showToast],
+    [loadThreadDetail, refreshThreadLists, resolvingConfirmId, searchQuery, showToast],
   );
 
   const handleSendMessage = useCallback(
@@ -307,13 +342,13 @@ export function App() {
       if (!activeThread || activeThread.id !== threadId) {
         return;
       }
-      if (activeThread.category !== "Copilot") {
-        showToast("自然语言改稿编排将在后续任务中接通", "warn");
-        return;
-      }
 
       const trimmed = text.trim();
       if (!trimmed || sendingMessage) {
+        return;
+      }
+      if (activeThread.read_only_reason) {
+        showToast(activeThread.read_only_reason, "warn");
         return;
       }
 
@@ -329,8 +364,15 @@ export function App() {
         created_at: nowIso,
       };
 
+      const isCopilot = activeThread.category === "Copilot";
+      const previousDraftContent = activeThread.draft?.content ?? null;
+
       setSendingMessage(true);
-      setThinkingText("正在只读检索业务记录与合规口径…");
+      setThinkingText(
+        isCopilot
+          ? "正在只读检索业务记录与合规口径…"
+          : "正在处理你的指令并复检合规边界…",
+      );
       setActiveThread((prev) =>
         prev && prev.id === threadId
           ? {
@@ -341,30 +383,59 @@ export function App() {
       );
 
       try {
-        const res = await sendCopilotMessage(threadId, trimmed);
+        if (isCopilot) {
+          const res = await sendCopilotMessage(threadId, trimmed);
+          if (res.status === 401) {
+            setCurrentStaff(null);
+            return;
+          }
+          if (!res.ok || !res.data) {
+            showToast(res.errorDetail ?? "发送对话失败，请稍后重试", "danger");
+            await loadThreadDetail(threadId);
+            return;
+          }
+
+          const { thread: updatedThread, copilot_draft: nextDraft } = res.data;
+          setActiveThread(updatedThread);
+          setCopilotDrafts((prev) => ({
+            ...prev,
+            [threadId]: nextDraft ?? null,
+          }));
+          if (nextDraft) {
+            setCopilotDraftTexts((prev) => ({
+              ...prev,
+              [threadId]: nextDraft.rewritten_text,
+            }));
+          }
+          await loadThreads(searchQuery, threadId);
+          return;
+        }
+
+        const res = await sendThreadMessage(threadId, trimmed);
         if (res.status === 401) {
           setCurrentStaff(null);
           return;
         }
         if (!res.ok || !res.data) {
-          showToast(res.errorDetail ?? "发送对话失败，请稍后重试", "danger");
+          showToast(res.errorDetail ?? "处理指令失败，请稍后重试", "danger");
           await loadThreadDetail(threadId);
           return;
         }
 
-        const { thread: updatedThread, copilot_draft: nextDraft } = res.data;
-        setActiveThread(updatedThread);
-        setCopilotDrafts((prev) => ({
-          ...prev,
-          [threadId]: nextDraft ?? null,
-        }));
-        if (nextDraft) {
-          setCopilotDraftTexts((prev) => ({
-            ...prev,
-            [threadId]: nextDraft.rewritten_text,
-          }));
+        const updatedThread = res.data;
+        if (
+          updatedThread.draft &&
+          updatedThread.draft.content !== previousDraftContent
+        ) {
+          setDraftOverrides((prev) => {
+            const next = { ...prev };
+            delete next[threadId];
+            return next;
+          });
         }
-        await loadThreads(searchQuery, threadId);
+        setActiveThreadId(updatedThread.id);
+        setActiveThread(updatedThread);
+        await refreshThreadLists(searchQuery);
       } finally {
         setSendingMessage(false);
         setThinkingText(null);
@@ -375,6 +446,7 @@ export function App() {
       currentStaff?.display_name,
       loadThreadDetail,
       loadThreads,
+      refreshThreadLists,
       searchQuery,
       sendingMessage,
       showToast,
@@ -447,6 +519,7 @@ export function App() {
           activeThread={activeThread}
           loadingThread={loadingThread}
           confirmingDraft={Boolean(activeThread && confirmingThreadId === activeThread.id)}
+          resolvingConfirmId={resolvingConfirmId}
           pendingCount={pendingThreads.length}
           evidenceExpanded={evidenceExpanded}
           draftOverride={activeDraftOverride}
@@ -460,7 +533,9 @@ export function App() {
           onUpdateCopilotDraftText={handleUpdateCopilotDraftText}
           onCopyCopilotDraft={(text) => void handleCopyCopilotDraft(text)}
           onConfirmPrimary={(threadId) => void handleConfirmPrimary(threadId)}
-          onResolveConfirmCard={handleResolveConfirmCard}
+          onResolveConfirmCard={(threadId, confirmId, kind) =>
+            void handleResolveConfirmCard(threadId, confirmId, kind)
+          }
           onSendMessage={(threadId, text) => void handleSendMessage(threadId, text)}
           onStartNewChat={() => void handleStartNewChat()}
         />

@@ -344,6 +344,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspace/copilot/{thread_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send a read-only lookup or ad-hoc compliance check message in Copilot */
+        post: operations["sendCopilotMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspace/threads": {
         parameters: {
             query?: never;
@@ -371,6 +388,74 @@ export interface paths {
         };
         /** Get unified WorkThreadDetail with clean evidence, messages, and draft */
         get: operations["getWorkspaceThreadDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/threads/{thread_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm pending WorkThread draft (with optional inline edits) via HITL service */
+        post: operations["confirmWorkspaceThreadDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/threads/{thread_id}/confirm-action/{confirm_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Execute a pending inline action confirmation card (escalate / takeover / amend) */
+        post: operations["confirmWorkspaceThreadAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/threads/{thread_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send natural-language chat-as-action command on Ticket or ComplianceReview thread */
+        post: operations["sendWorkspaceThreadMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/threads/{thread_id}/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Stream human-readable progress events and final WorkThreadDetail via SSE */
+        get: operations["streamWorkspaceThreadProgress"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1144,6 +1229,66 @@ export interface components {
             severity: components["schemas"]["RiskLevel"];
         };
         /**
+         * ConfirmWorkThreadRequest
+         * @description Payload for single primary CTA confirmation on a pending WorkThread.
+         */
+        ConfirmWorkThreadRequest: {
+            /** Decision Note */
+            decision_note?: string | null;
+            /** Edited Content */
+            edited_content?: string | null;
+        };
+        /**
+         * CopilotDiffItem
+         * @description Before/after compliance rewrite comparison row for ad-hoc pre-review.
+         */
+        CopilotDiffItem: {
+            /** Original */
+            original: string;
+            /** Reason */
+            reason: string;
+            /** Rewritten */
+            rewritten: string;
+        };
+        /**
+         * CopilotDraftPayload
+         * @description Copyable and editable ad-hoc compliance rewrite card (zero DB write side effects).
+         */
+        CopilotDraftPayload: {
+            /** Diffs */
+            diffs?: components["schemas"]["CopilotDiffItem"][];
+            /** Guardrail Note */
+            guardrail_note: string;
+            /** Rewritten Text */
+            rewritten_text: string;
+            risk_level: components["schemas"]["RiskLevel"];
+            /** Title */
+            title: string;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "pass" | "pass_with_edits" | "block";
+            /** Verdict Label */
+            verdict_label: string;
+        };
+        /**
+         * CopilotMessageRequest
+         * @description User message submitted inside a Copilot WorkThread.
+         */
+        CopilotMessageRequest: {
+            /** Content */
+            content: string;
+        };
+        /**
+         * CopilotMessageResponse
+         * @description Updated WorkThreadDetail plus optional copyable ad-hoc compliance draft.
+         */
+        CopilotMessageResponse: {
+            copilot_draft?: components["schemas"]["CopilotDraftPayload"] | null;
+            thread: components["schemas"]["WorkThreadDetail"];
+        };
+        /**
          * CreateWorkThreadRequest
          * @description Optional payload to create a new Copilot WorkThread.
          */
@@ -1671,6 +1816,14 @@ export interface components {
             total: number;
         };
         /**
+         * SendThreadMessageRequest
+         * @description Natural-language conversational action command on a Ticket or ComplianceReview thread.
+         */
+        SendThreadMessageRequest: {
+            /** Content */
+            content: string;
+        };
+        /**
          * StaffLoginRequest
          * @description Email or phone + password login payload.
          */
@@ -2139,6 +2292,13 @@ export interface components {
             label: string;
             /** Value */
             value: string;
+        };
+        /**
+         * WorkspaceThreadMutationResponse
+         * @description Unified thread mutation response returning refreshed WorkThreadDetail.
+         */
+        WorkspaceThreadMutationResponse: {
+            thread: components["schemas"]["WorkThreadDetail"];
         };
     };
     responses: never;
@@ -2801,6 +2961,41 @@ export interface operations {
             };
         };
     };
+    sendCopilotMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CopilotMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CopilotMessageResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     listWorkspaceThreads: {
         parameters: {
             query?: {
@@ -2884,6 +3079,140 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkThreadDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirmWorkspaceThreadDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ConfirmWorkThreadRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkThreadDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirmWorkspaceThreadAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+                confirm_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceThreadMutationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sendWorkspaceThreadMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendThreadMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceThreadMutationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    streamWorkspaceThreadProgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Calm business-readable progress frames followed by final detail. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                    "text/event-stream": unknown;
                 };
             };
             /** @description Validation Error */
