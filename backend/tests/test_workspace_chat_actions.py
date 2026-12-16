@@ -774,10 +774,12 @@ async def test_scripted_adapter_and_resilient_fallback_on_compliance_review(
         cmd_traces = (
             (
                 await session.execute(
-                    select(AgentRunTraceRecord).where(
+                    select(AgentRunTraceRecord)
+                    .where(
                         AgentRunTraceRecord.entity_type == "ThreadCommand",
                         AgentRunTraceRecord.entity_id == "CR-CHAT-SCRIPT-1",
                     )
+                    .order_by(AgentRunTraceRecord.created_at.asc(), AgentRunTraceRecord.id.asc())
                 )
             )
             .scalars()

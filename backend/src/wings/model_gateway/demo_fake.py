@@ -653,7 +653,7 @@ def _handle_copilot_invocation(invocation: ProviderInvocation) -> ScriptedRespon
 
         if not diffs and preinjected_rules:
             for rule in preinjected_rules:
-                triggers = rule.get("matched_triggers") or []
+                triggers: Any = rule.get("matched_triggers") or []
                 orig = (
                     "、".join(str(t) for t in cast(list[Any], triggers)[:2])
                     if isinstance(triggers, list) and triggers
@@ -754,7 +754,7 @@ def _handle_copilot_invocation(invocation: ProviderInvocation) -> ScriptedRespon
                 for it in items[:3]
             ]
             summary_body = "\n".join(lines) if lines else "当前暂无挂起待拍板的审批事项。"
-            payload = {
+            payload: dict[str, Any] = {
                 "mode": "factual_lookup",
                 "subtitle": "高危待办态势概览",
                 "reply_text": (
@@ -796,7 +796,7 @@ def _handle_copilot_invocation(invocation: ProviderInvocation) -> ScriptedRespon
             b = cast(dict[str, Any], raw_data[0])
             four_ok = bool(b.get("four_flow_passed", False))
             overlap = int(b.get("active_employee_overlap_count", 0))
-            payload = {
+            payload: dict[str, Any] = {
                 "mode": "factual_lookup",
                 "subtitle": "结算批次只读查证",
                 "reply_text": (
@@ -850,7 +850,7 @@ def _handle_copilot_invocation(invocation: ProviderInvocation) -> ScriptedRespon
                 "attendance_anomaly": "考勤待核验",
             }
             flag_zh = "、".join(flag_map[f] for f in flags if f in flag_map) or "无异常"
-            payload = {
+            payload: dict[str, Any] = {
                 "mode": "factual_lookup",
                 "subtitle": "跨主体只读查证",
                 "reply_text": (
@@ -894,7 +894,7 @@ def _handle_copilot_invocation(invocation: ProviderInvocation) -> ScriptedRespon
                 latency_ms=46,
             )
 
-    empty_payload = {
+    empty_payload: dict[str, Any] = {
         "mode": "factual_lookup",
         "subtitle": "跨主体只读查证",
         "reply_text": (

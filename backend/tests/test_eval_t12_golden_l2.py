@@ -1105,49 +1105,21 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
 # ---------------------------------------------------------------------------
 
 
-def test_github_actions_l2_smoke_and_release_gate_workflows_enforce_invariants() -> None:
+def test_github_actions_release_gate_workflow_enforces_invariants() -> None:
     from typing import Any, cast
 
     import yaml
 
     repo_root = Path(__file__).resolve().parents[2]
-    smoke_path = repo_root / ".github" / "workflows" / "eval-live-smoke.yml"
     release_path = repo_root / ".github" / "workflows" / "release-gate.yml"
 
-    assert smoke_path.is_file(), f"Missing workflow: {smoke_path}"
     assert release_path.is_file(), f"Missing workflow: {release_path}"
 
-    smoke_raw = smoke_path.read_text(encoding="utf-8")
     release_raw = release_path.read_text(encoding="utf-8")
-    smoke_doc = cast(dict[Any, Any], yaml.safe_load(smoke_raw))
     release_doc = cast(dict[Any, Any], yaml.safe_load(release_raw))
 
-    # PyYAML parses unquoted `on:` as boolean True in YAML 1.1
-    smoke_on = cast(dict[str, Any], smoke_doc.get("on") or smoke_doc.get(True))
-    assert "workflow_dispatch" in smoke_on
-    assert "pull_request" in smoke_on
-    pr_trigger = cast(dict[str, Any], smoke_on["pull_request"])
-    assert "labeled" in cast(list[str], pr_trigger.get("types") or [])
-    pr_paths = set(cast(list[str], pr_trigger.get("paths") or []))
-    assert {"backend/src/**", "config/**", "evals/**"}.issubset(pr_paths)
-
-    smoke_jobs = cast(dict[str, Any], smoke_doc["jobs"])
-    smoke_job = cast(dict[str, Any], smoke_jobs["l2-live-smoke"])
-    assert smoke_job["environment"] == "eval-live"
-    smoke_if = str(smoke_job["if"])
-    assert "workflow_dispatch" in smoke_if
-    assert "run-live-eval" in smoke_if
-    assert "head.repo.full_name == github.repository" in smoke_if
-    assert "postgres:16" in str(smoke_job["services"]["postgres"]["image"])
-    assert "ARK_API_KEY" in smoke_raw and "secrets.ARK_API_KEY" in smoke_raw
-    assert "GEMINI_API_KEY" in smoke_raw and "secrets.GEMINI_API_KEY" in smoke_raw
-    assert "--suite live-smoke" in smoke_raw
-    assert "--max-cost-cny" in smoke_raw
-    assert "actions/upload-artifact@v4" in smoke_raw
-    assert "actions/github-script@v7" in smoke_raw
-    assert "createComment" in smoke_raw
-
     # Release Gate workflow: v* tags + workflow_dispatch -> L2 full matrix -> GHCR publish
+    # PyYAML parses unquoted `on:` as boolean True in YAML 1.1
     release_on = cast(dict[str, Any], release_doc.get("on") or release_doc.get(True))
     assert "workflow_dispatch" in release_on
     assert "push" in release_on

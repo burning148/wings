@@ -37,9 +37,9 @@ from wings.api.services.hitl import (
 from wings.api.services.workspace import (
     WorkspaceService,
     WorkThreadDetail,
-    _make_entity_thread_id,
-    _parse_entity_thread_id,
-    _truncate,
+    make_entity_thread_id,
+    parse_entity_thread_id,
+    truncate_text,
 )
 from wings.delivery_and_audit import OutboundMessageRecord
 from wings.domain_ledger import (
@@ -208,7 +208,7 @@ class WorkspaceActionService:
                 )
                 entity_id = explicit.entity_id
             else:
-                parsed = _parse_entity_thread_id(thread_id)
+                parsed = parse_entity_thread_id(thread_id)
                 if parsed is None:
                     raise HTTPException(
                         status_code=status.HTTP_404_NOT_FOUND,
@@ -296,7 +296,7 @@ class WorkspaceActionService:
 
         now = approval_resp.decided_at or datetime.now(tz=UTC)
         canonical_thread_id = (
-            explicit.id if explicit is not None else _make_entity_thread_id(entity_type, entity_id)
+            explicit.id if explicit is not None else make_entity_thread_id(entity_type, entity_id)
         )
         confirm_msg_text = (
             (
@@ -335,7 +335,7 @@ class WorkspaceActionService:
                     owner_staff_id=None,
                     assigned_role=approval_resp.assigned_role.value,
                     title=title_hint,
-                    subtitle=_truncate(plan.summary or subtitle_hint),
+                    subtitle=truncate_text(plan.summary or subtitle_hint),
                     status="resolved",
                     risk_level=approval_resp.risk_level.value,
                     created_at=now,
@@ -580,7 +580,7 @@ class WorkspaceActionService:
                         else staff.role.value
                     ),
                     title=current_detail.title or title_hint,
-                    subtitle=_truncate(current_detail.subtitle or subtitle_hint),
+                    subtitle=truncate_text(current_detail.subtitle or subtitle_hint),
                     status=current_detail.status,
                     risk_level=(
                         current_detail.risk_level
@@ -1179,7 +1179,8 @@ class WorkspaceActionService:
                     detail=f"Ticket '{entity_id}' not found",
                 )
             _, worker, site_raw = row
-            site_label = site_raw.name if isinstance(site_raw, Site) else "服务工单"
+            site_opt = cast(Site | None, site_raw)
+            site_label = site_opt.name if site_opt is not None else "服务工单"
             return f"{worker.masked_name} · {site_label}", "零工咨询"
 
         row = (
@@ -1196,5 +1197,6 @@ class WorkspaceActionService:
                 detail=f"ComplianceReview '{entity_id}' not found",
             )
         cr, client_obj, site_raw = row
-        site_suffix = f" · {site_raw.name}" if isinstance(site_raw, Site) else ""
+        site_opt = cast(Site | None, site_raw)
+        site_suffix = f" · {site_opt.name}" if site_opt is not None else ""
         return f"{client_obj.name}{site_suffix} · 合规预审", cr.target_text_redacted or "合规预审"

@@ -9,7 +9,7 @@ import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 from fastapi import HTTPException, Request, status
 from sqlalchemy import select
@@ -96,11 +96,12 @@ def parse_session_token(
     if raw_bytes is None:
         return None
     try:
-        payload = json.loads(raw_bytes.decode("utf-8"))
+        raw_payload: Any = json.loads(raw_bytes.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         return None
-    if not isinstance(payload, dict):
+    if not isinstance(raw_payload, dict):
         return None
+    payload = cast(dict[str, Any], raw_payload)
     sub = payload.get("sub")
     exp = payload.get("exp")
     if not isinstance(sub, str) or not sub or not isinstance(exp, int):

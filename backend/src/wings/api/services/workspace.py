@@ -100,6 +100,9 @@ def _truncate(text: str | None, limit: int = 44) -> str:
     return f"{cleaned[: limit - 1]}…"
 
 
+truncate_text = _truncate
+
+
 def _make_entity_thread_id(
     entity_type: Literal["Ticket", "ComplianceReview"],
     entity_id: str,
@@ -112,6 +115,9 @@ def _make_entity_thread_id(
     return f"{prefix}{digest}"
 
 
+make_entity_thread_id = _make_entity_thread_id
+
+
 def _parse_entity_thread_id(
     thread_id: str,
 ) -> tuple[Literal["Ticket", "ComplianceReview"], str] | None:
@@ -120,6 +126,9 @@ def _parse_entity_thread_id(
     if thread_id.startswith("cr-") and len(thread_id) > 3:
         return "ComplianceReview", thread_id[3:]
     return None
+
+
+parse_entity_thread_id = _parse_entity_thread_id
 
 
 def _resolve_risk_label(status_val: ThreadStatus, risk_level: ThreadRiskLevel) -> str:
@@ -431,11 +440,13 @@ def _extract_diffs(
 ) -> list[WorkspaceDiffItem] | None:
     raw_list: list[dict[str, Any]] = []
     if cr_violations:
-        raw_list.extend(v for v in cr_violations if isinstance(v, dict))
+        raw_list.extend(cr_violations)
     elif plan is not None and isinstance(plan.reconcile_action, dict):
         reconcile_v = plan.reconcile_action.get("violations")
         if isinstance(reconcile_v, list):
-            raw_list.extend(v for v in reconcile_v if isinstance(v, dict))
+            for v in cast(list[Any], reconcile_v):
+                if isinstance(v, dict):
+                    raw_list.append(cast(dict[str, Any], v))
 
     diffs: list[WorkspaceDiffItem] = []
     for item in raw_list:

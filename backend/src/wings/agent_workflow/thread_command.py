@@ -37,7 +37,7 @@ from wings.agent_workflow.internal_copilot import (
     CopilotEvidenceItem,
     CopilotFactCard,
     CopilotFactPair,
-    _humanize_copilot_evidence,
+    humanize_copilot_evidence,
 )
 from wings.agent_workflow.prompts import PromptRegistry
 from wings.agent_workflow.reply_stream import (
@@ -723,12 +723,10 @@ async def _deterministic_followup_lookup(
                 for e in env.evidence_index
             )
 
-        shifts = cast(
-            list[dict[str, Any]], shift_env.data if isinstance(shift_env.data, list) else []
-        )
-        payouts = cast(
-            list[dict[str, Any]], payout_env.data if isinstance(payout_env.data, list) else []
-        )
+        shift_data: Any = shift_env.data
+        payout_data: Any = payout_env.data
+        shifts = cast(list[dict[str, Any]], shift_data if isinstance(shift_data, list) else [])
+        payouts = cast(list[dict[str, Any]], payout_data if isinstance(payout_data, list) else [])
         anomaly_shifts = [
             s for s in shifts if str(s.get("attendance_status", "normal")) != "normal"
         ]
@@ -773,7 +771,8 @@ async def _deterministic_followup_lookup(
             )
             for e in prof_env.evidence_index
         )
-        prof = cast(dict[str, Any], prof_env.data if isinstance(prof_env.data, dict) else {})
+        prof_data: Any = prof_env.data
+        prof = cast(dict[str, Any], prof_data if isinstance(prof_data, dict) else {})
         hist_v = int(prof.get("historical_violation_count", 0))
         risk_tier = str(prof.get("risk_tier") or "standard")
         risk_tier_zh = _CLIENT_RISK_TIER_LABELS.get(risk_tier.lower(), "中风险")
@@ -1373,7 +1372,7 @@ async def run_thread_command(
         scrubbed_card = CopilotFactCard.model_validate(
             redactor.redact_payload(fact_card.model_dump(mode="json"), known_names=scrub_names)
         )
-        _, ev_items = _humanize_copilot_evidence(allowed_evidence)
+        _, ev_items = humanize_copilot_evidence(allowed_evidence)
         result = ThreadCommandResult(
             intent="read_only_followup",
             reply_text=clean_reply,

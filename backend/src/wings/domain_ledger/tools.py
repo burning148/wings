@@ -42,8 +42,14 @@ def _dec_to_float(value: Decimal) -> float:
     return float(value)
 
 
+dec_to_float = _dec_to_float
+
+
 def _iso_dt(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
+
+
+iso_dt = _iso_dt
 
 
 @dataclass(frozen=True)
@@ -197,6 +203,9 @@ def _scrub_envelope(
         empty_reason=empty_reason,
         evidence_index=clean_evidence,
     )
+
+
+scrub_envelope = _scrub_envelope
 
 
 # ---------------------------------------------------------------------------

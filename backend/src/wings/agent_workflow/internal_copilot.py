@@ -401,7 +401,7 @@ def _detect_mode_hint(
     return "factual_lookup"
 
 
-def _humanize_copilot_evidence(
+def humanize_copilot_evidence(
     items: Sequence[AllowedEvidenceItem],
 ) -> tuple[str, list[CopilotEvidenceItem]]:
     if not items:
@@ -665,12 +665,11 @@ def _build_adhoc_diffs_and_rewrite(
 
     if not diffs and rules_meta:
         for rule in rules_meta:
-            triggers = rule.get("matched_triggers") or []
-            orig = (
-                "、".join(str(t) for t in triggers[:2])
-                if isinstance(triggers, list) and triggers
-                else target_text[:36]
+            raw_triggers: Any = rule.get("matched_triggers")
+            triggers: list[Any] = (
+                cast(list[Any], raw_triggers) if isinstance(raw_triggers, list) else []
             )
+            orig = "、".join(str(t) for t in triggers[:2]) if triggers else target_text[:36]
             if orig and orig not in seen_orig:
                 seen_orig.add(orig)
                 diffs.append(
@@ -885,7 +884,8 @@ async def _deterministic_copilot_fallback(
         )
         for e in env.evidence_index
     ]
-    if env.empty_reason == "no_records_in_range" or not isinstance(env.data, dict):
+    raw_data: Any = env.data
+    if env.empty_reason == "no_records_in_range" or not isinstance(raw_data, dict):
         return (
             CopilotAssistantDraft(
                 mode="factual_lookup",
@@ -900,7 +900,7 @@ async def _deterministic_copilot_fallback(
             ev_list,
         )
 
-    payload = cast(dict[str, Any], env.data)
+    payload = cast(dict[str, Any], raw_data)
     w_info = cast(dict[str, Any], payload.get("worker") or {})
     shifts = cast(list[dict[str, Any]], payload.get("shifts") or [])
     payouts = cast(list[dict[str, Any]], payload.get("payouts") or [])
@@ -1314,7 +1314,7 @@ async def run_internal_copilot_turn(
         )
         clean_fact_card = CopilotFactCard.model_validate(scrubbed_card)
 
-    ev_summary, ev_items = _humanize_copilot_evidence(allowed_evidence)
+    ev_summary, ev_items = humanize_copilot_evidence(allowed_evidence)
 
     copilot_draft: CopilotDraftPayload | None = None
     effective_risk = RiskLevel.escalate(draft.risk_level, risk_floor)

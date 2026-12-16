@@ -130,7 +130,7 @@ class SafeReplyDeltaEmitter:
         self._known_names = list(known_names)
         self._on_delta = on_delta
         self._extractor = IncrementalJsonStringFieldExtractor(field_name=field_name)
-        self._pending = ""
+        self._pending: str = ""
         self.emitted_any = False
 
     async def handle_raw_chunk(self, raw_chunk: str) -> None:

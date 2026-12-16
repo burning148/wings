@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
@@ -35,9 +35,9 @@ from wings.domain_ledger.tools import (
     EvidenceIndexItem,
     ToolEnvelope,
     VerifiedFactValue,
-    _dec_to_float,
-    _iso_dt,
-    _scrub_envelope,
+    dec_to_float,
+    iso_dt,
+    scrub_envelope,
 )
 from wings.shared import EvidenceSourceType
 
@@ -112,6 +112,7 @@ async def _find_matching_workers(
         w_real = worker.real_name.lower()
         w_masked = worker.masked_name.lower()
 
+        site_opt = cast(Site | None, site)
         if q_lower in (w_code, w_id):
             score = 100
         elif w_code in q_lower or w_id in q_lower:
@@ -122,10 +123,10 @@ async def _find_matching_workers(
             score = 85
         elif q_lower in w_real or q_lower in w_code:
             score = 75
-        elif site is not None:
-            s_code = site.site_code.lower()
-            s_name = site.name.lower()
-            s_dist = site.district.lower()
+        elif site_opt is not None:
+            s_code = site_opt.site_code.lower()
+            s_name = site_opt.name.lower()
+            s_dist = site_opt.district.lower()
             s_dist_short = s_dist.rstrip("区")
             if q_lower == s_code or s_code in q_lower:
                 score = 65
@@ -254,12 +255,12 @@ async def search_workers_read_only(session: AsyncSession, query: str) -> ToolEnv
                 "primary_site_name": site.name if site else None,
                 "recent_shift_count": len(w_shifts),
                 "anomaly_shift_count": anomaly_shifts,
-                "total_approved_hours": _dec_to_float(approved_hours),
-                "total_overtime_hours": _dec_to_float(overtime_hours),
+                "total_approved_hours": dec_to_float(approved_hours),
+                "total_overtime_hours": dec_to_float(overtime_hours),
                 "payout_count": len(w_payouts),
                 "failed_payout_count": failed_count,
-                "total_paid_amount_cny": _dec_to_float(paid_total),
-                "total_pending_or_failed_amount_cny": _dec_to_float(pending_total),
+                "total_paid_amount_cny": dec_to_float(paid_total),
+                "total_pending_or_failed_amount_cny": dec_to_float(pending_total),
                 "latest_shift_date": latest_shift.shift_date.isoformat() if latest_shift else None,
                 "latest_payout_status": latest_payout.payout_status if latest_payout else None,
             }
@@ -274,11 +275,11 @@ async def search_workers_read_only(session: AsyncSession, query: str) -> ToolEnv
                         "worker_code": worker.worker_code,
                         "site_code": site.site_code if site else "",
                         "shift_date": latest_shift.shift_date.isoformat(),
-                        "scheduled_hours": _dec_to_float(latest_shift.scheduled_hours),
-                        "approved_hours": _dec_to_float(latest_shift.approved_hours),
-                        "overtime_hours": _dec_to_float(latest_shift.overtime_hours),
+                        "scheduled_hours": dec_to_float(latest_shift.scheduled_hours),
+                        "approved_hours": dec_to_float(latest_shift.approved_hours),
+                        "overtime_hours": dec_to_float(latest_shift.overtime_hours),
                         "attendance_status": latest_shift.attendance_status,
-                        "hourly_rate_cny": _dec_to_float(latest_shift.hourly_rate_cny),
+                        "hourly_rate_cny": dec_to_float(latest_shift.hourly_rate_cny),
                     },
                 )
             )
@@ -291,14 +292,14 @@ async def search_workers_read_only(session: AsyncSession, query: str) -> ToolEnv
                         "worker_code": worker.worker_code,
                         "period_start": latest_payout.period_start.isoformat(),
                         "period_end": latest_payout.period_end.isoformat(),
-                        "net_amount_cny": _dec_to_float(latest_payout.net_amount_cny),
-                        "deduction_amount_cny": _dec_to_float(latest_payout.deduction_amount_cny),
+                        "net_amount_cny": dec_to_float(latest_payout.net_amount_cny),
+                        "deduction_amount_cny": dec_to_float(latest_payout.deduction_amount_cny),
                         "payout_status": latest_payout.payout_status,
                     },
                 )
             )
 
-    return _scrub_envelope(
+    return scrub_envelope(
         tool="search_workers_read_only",
         as_of=as_of,
         data=results,
@@ -359,7 +360,7 @@ async def get_worker_recent_shifts_and_payouts(
     ]
 
     if not shift_rows and not payout_rows:
-        return _scrub_envelope(
+        return scrub_envelope(
             tool="get_worker_recent_shifts_and_payouts",
             as_of=as_of,
             data={
@@ -412,14 +413,14 @@ async def get_worker_recent_shifts_and_payouts(
                 "site_code": site.site_code,
                 "site_name": site.name,
                 "shift_date": shift.shift_date.isoformat(),
-                "actual_clock_in_at": _iso_dt(shift.actual_clock_in_at),
-                "actual_clock_out_at": _iso_dt(shift.actual_clock_out_at),
-                "scheduled_hours": _dec_to_float(shift.scheduled_hours),
-                "approved_hours": _dec_to_float(shift.approved_hours),
-                "overtime_hours": _dec_to_float(shift.overtime_hours),
+                "actual_clock_in_at": iso_dt(shift.actual_clock_in_at),
+                "actual_clock_out_at": iso_dt(shift.actual_clock_out_at),
+                "scheduled_hours": dec_to_float(shift.scheduled_hours),
+                "approved_hours": dec_to_float(shift.approved_hours),
+                "overtime_hours": dec_to_float(shift.overtime_hours),
                 "attendance_status": shift.attendance_status,
                 "anomaly_reason": shift.anomaly_reason,
-                "hourly_rate_cny": _dec_to_float(shift.hourly_rate_cny),
+                "hourly_rate_cny": dec_to_float(shift.hourly_rate_cny),
             }
         )
         evidence_index.append(
@@ -431,11 +432,11 @@ async def get_worker_recent_shifts_and_payouts(
                     "site_code": site.site_code,
                     "site_name": site.name,
                     "shift_date": shift.shift_date.isoformat(),
-                    "scheduled_hours": _dec_to_float(shift.scheduled_hours),
-                    "approved_hours": _dec_to_float(shift.approved_hours),
-                    "overtime_hours": _dec_to_float(shift.overtime_hours),
+                    "scheduled_hours": dec_to_float(shift.scheduled_hours),
+                    "approved_hours": dec_to_float(shift.approved_hours),
+                    "overtime_hours": dec_to_float(shift.overtime_hours),
                     "attendance_status": shift.attendance_status,
-                    "hourly_rate_cny": _dec_to_float(shift.hourly_rate_cny),
+                    "hourly_rate_cny": dec_to_float(shift.hourly_rate_cny),
                 },
             )
         )
@@ -463,13 +464,13 @@ async def get_worker_recent_shifts_and_payouts(
                 "site_name": site.name,
                 "period_start": payout.period_start.isoformat(),
                 "period_end": payout.period_end.isoformat(),
-                "base_pay_cny": _dec_to_float(payout.base_pay_cny),
-                "overtime_pay_cny": _dec_to_float(payout.overtime_pay_cny),
-                "gross_amount_cny": _dec_to_float(payout.gross_amount_cny),
-                "deduction_amount_cny": _dec_to_float(payout.deduction_amount_cny),
+                "base_pay_cny": dec_to_float(payout.base_pay_cny),
+                "overtime_pay_cny": dec_to_float(payout.overtime_pay_cny),
+                "gross_amount_cny": dec_to_float(payout.gross_amount_cny),
+                "deduction_amount_cny": dec_to_float(payout.deduction_amount_cny),
                 "deduction_details": deduction_details,
                 "has_unlawful_deduction": has_unlawful,
-                "net_amount_cny": _dec_to_float(payout.net_amount_cny),
+                "net_amount_cny": dec_to_float(payout.net_amount_cny),
                 "payout_status": payout.payout_status,
                 "failure_reason_code": payout.failure_reason_code,
                 "failure_reason_detail": payout.failure_reason_detail,
@@ -479,8 +480,8 @@ async def get_worker_recent_shifts_and_payouts(
             "worker_code": worker.worker_code,
             "period_start": payout.period_start.isoformat(),
             "period_end": payout.period_end.isoformat(),
-            "net_amount_cny": _dec_to_float(payout.net_amount_cny),
-            "deduction_amount_cny": _dec_to_float(payout.deduction_amount_cny),
+            "net_amount_cny": dec_to_float(payout.net_amount_cny),
+            "deduction_amount_cny": dec_to_float(payout.deduction_amount_cny),
             "payout_status": payout.payout_status,
             "has_unlawful_deduction": has_unlawful,
         }
@@ -515,7 +516,7 @@ async def get_worker_recent_shifts_and_payouts(
         "payouts": payouts_data,
         "anomaly_flags": anomaly_flags,
     }
-    return _scrub_envelope(
+    return scrub_envelope(
         tool="get_worker_recent_shifts_and_payouts",
         as_of=as_of,
         data=payload,
@@ -699,7 +700,7 @@ async def get_settlement_batch_summary(session: AsyncSession, query: str) -> Too
                 "site_name": site.name if site else None,
                 "period_start": batch.period_start.isoformat(),
                 "period_end": batch.period_end.isoformat(),
-                "total_amount_cny": _dec_to_float(batch.total_amount_cny),
+                "total_amount_cny": dec_to_float(batch.total_amount_cny),
                 "worker_count": batch.worker_count,
                 "batch_status": batch.batch_status,
                 "four_flow_passed": four_flow_passed,
@@ -715,7 +716,7 @@ async def get_settlement_batch_summary(session: AsyncSession, query: str) -> Too
                 record_id=batch.id,
                 verified_facts={
                     "batch_code": batch.batch_code,
-                    "total_amount_cny": _dec_to_float(batch.total_amount_cny),
+                    "total_amount_cny": dec_to_float(batch.total_amount_cny),
                     "worker_count": batch.worker_count,
                     "four_flow_passed": four_flow_passed,
                     "active_employee_overlap_count": len(active_overlaps),
@@ -724,7 +725,7 @@ async def get_settlement_batch_summary(session: AsyncSession, query: str) -> Too
             )
         )
 
-    return _scrub_envelope(
+    return scrub_envelope(
         tool="get_settlement_batch_summary",
         as_of=as_of,
         data=summaries,
@@ -852,20 +853,22 @@ async def get_high_risk_pending_overview(
         )
 
         # Carry over valid existing evidence citations from pending plans (up to 6)
-        if len(evidence_index) < 6 and isinstance(plan.evidence_citations, list):
-            for raw_cit in plan.evidence_citations:
+        raw_cits: Any = plan.evidence_citations
+        if len(evidence_index) < 6 and isinstance(raw_cits, list):
+            for raw_cit in cast(list[Any], raw_cits):
                 if not isinstance(raw_cit, dict) or len(evidence_index) >= 6:
                     continue
-                src = raw_cit.get("source_type")
-                rec_id = raw_cit.get("record_id")
-                facts = raw_cit.get("verified_facts")
+                cit_dict = cast(dict[str, Any], raw_cit)
+                src = cit_dict.get("source_type")
+                rec_id = cit_dict.get("record_id")
+                facts = cit_dict.get("verified_facts")
                 if isinstance(src, str) and isinstance(rec_id, str) and isinstance(facts, dict):
                     try:
                         evidence_index.append(
                             EvidenceIndexItem(
                                 source_type=EvidenceSourceType(src),
                                 record_id=rec_id,
-                                verified_facts=facts,
+                                verified_facts=cast(dict[str, VerifiedFactValue], facts),
                             )
                         )
                     except Exception:
@@ -882,7 +885,7 @@ async def get_high_risk_pending_overview(
         "items": items[:15],
     }
 
-    return _scrub_envelope(
+    return scrub_envelope(
         tool="get_high_risk_pending_overview",
         as_of=as_of,
         data=overview,

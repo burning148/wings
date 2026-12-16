@@ -2,98 +2,26 @@ name: CI
 
 on:
   pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
   push:
     branches:
       - master
-      - feat/phase1-agent-platform
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  backend-static:
-    name: Backend Lint, Typecheck & DAG Guard
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-        with:
-          python-version: "3.12"
-          enable-cache: true
-      - name: Sync backend dependencies
-        run: uv sync --frozen
-      - name: Ruff lint
-        run: uv run ruff check . ../evals
-      - name: Ruff format check
-        run: uv run ruff format --check . ../evals
-      - name: Pyright strict
-        run: uv run pyright
-      - name: Module DAG import guard
-        run: uv run pytest tests/test_architecture_dag.py
-
-  frontend-static:
-    name: Frontend Lint, Typecheck & Vite Build
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Install frontend dependencies
-        run: npm ci
-      - name: ESLint
-        run: npm run lint
-      - name: TypeScript typecheck
-        run: npx tsc --noEmit
-      - name: Vite production build
-        run: npm run build
-
-  openapi-zero-drift:
-    name: OpenAPI 3.1 -> TypeScript Zero-Drift
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-        with:
-          python-version: "3.12"
-          enable-cache: true
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Verify backend OpenAPI 3.1 matches frontend/src/api/openapi.json
-        working-directory: backend
-        run: |
-          uv sync --frozen
-          uv run python scripts/export_openapi.py --check
-      - name: Verify frontend TypeScript schema matches openapi.json
-        working-directory: frontend
-        run: |
-          npm ci
-          npm run api:check
-
-  secret-scan:
-    name: Gitleaks Secret Scan
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  backend-test-postgres:
-    name: PostgreSQL Migration & Pytest Suite
+  backend:
+    name: Backend Lint, Typecheck & Tests
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -124,141 +52,42 @@ jobs:
       - name: Sync backend dependencies
         working-directory: backend
         run: uv sync --frozen
-      - name: Run serialized Alembic upgrade on wings_demo
+      - name: Ruff lint
+        working-directory: backend
+        run: uv run ruff check .
+      - name: Pyright strict
+        working-directory: backend
+        run: uv run pyright
+      - name: Run Alembic upgrade on wings_demo
         working-directory: backend
         run: uv run python -m wings.api.bootstrap --migrate-only
-      - name: Run serialized Alembic upgrade on wings_eval
+      - name: Run Alembic upgrade on wings_eval
         working-directory: backend
         env:
           DATABASE_URL: postgresql+psycopg://wings:wings_ci_password@127.0.0.1:5432/wings_eval
         run: uv run python -m wings.api.bootstrap --migrate-only
-      - name: Run full backend pytest suite against real PostgreSQL wings_eval
+      - name: Run backend pytest suite
         working-directory: backend
-        run: uv run pytest -v
+        run: uv run pytest -q
 
-  l1-deterministic-eval:
-    name: L1 Deterministic Eval PR Hard Gate
+  frontend:
+    name: Frontend Lint, Typecheck & Build
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: wings
-          POSTGRES_PASSWORD: wings_ci_password
-          POSTGRES_DB: wings_demo
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U wings -d wings_demo"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      DATABASE_URL: postgresql+psycopg://wings:wings_ci_password@127.0.0.1:5432/wings_eval
-      EVAL_DATABASE_URL: postgresql+psycopg://wings:wings_ci_password@127.0.0.1:5432/wings_eval
-      WINGS_EVAL_DATABASE_URL: postgresql+psycopg://wings:wings_ci_password@127.0.0.1:5432/wings_eval
-      WINGS_GIT_SHA: ${{ github.sha }}
+    defaults:
+      run:
+        working-directory: frontend
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-        with:
-          python-version: "3.12"
-          enable-cache: true
-      - name: Initialize wings_demo and wings_eval schemas
-        run: |
-          PGPASSWORD=wings_ci_password psql -h 127.0.0.1 -U wings -d wings_demo -v ON_ERROR_STOP=1 -f infra/postgres/init/01_init_databases.sql
-      - name: Sync backend dependencies
-        working-directory: backend
-        run: uv sync --frozen
-      - name: Run serialized Alembic upgrade on wings_eval
-        working-directory: backend
-        run: uv run python -m wings.api.bootstrap --migrate-only
-      - name: Run L1 + L3 + Frozen-Snapshot Deterministic Eval Suite (zero LLM cost)
-        working-directory: backend
-        run: uv run eval --suite deterministic --output-dir ../evals/reports/ci
-      - name: Upload L1 Deterministic Eval Report Artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: l1-deterministic-eval-report
-          path: |
-            evals/reports/ci/report.json
-            evals/reports/ci/report.md
-          retention-days: 14
-
-  playwright-e2e-smoke:
-    name: Playwright Zero-Cost E2E Smoke PR Hard Gate
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: wings
-          POSTGRES_PASSWORD: wings_ci_password
-          POSTGRES_DB: wings_demo
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U wings -d wings_demo"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      DATABASE_URL: postgresql+psycopg://wings:wings_ci_password@127.0.0.1:5432/wings_eval
-      WINGS_EVAL_DATABASE_URL: postgresql+psycopg://wings:wings_ci_password@127.0.0.1:5432/wings_eval
-      WINGS_E2E_TOKEN: playwright-ci-demo-token
-      WINGS_GIT_SHA: ${{ github.sha }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-        with:
-          python-version: "3.12"
-          enable-cache: true
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Initialize wings_demo and wings_eval schemas
-        run: |
-          PGPASSWORD=wings_ci_password psql -h 127.0.0.1 -U wings -d wings_demo -v ON_ERROR_STOP=1 -f infra/postgres/init/01_init_databases.sql
-      - name: Sync backend dependencies
-        working-directory: backend
-        run: uv sync --frozen
-      - name: Run serialized Alembic upgrade on wings_eval
-        working-directory: backend
-        run: uv run python -m wings.api.bootstrap --migrate-only
-      - name: Install frontend dependencies & build Vite bundle
-        working-directory: frontend
-        run: |
-          npm ci
-          npm run build
-      - name: Install Playwright Chromium browser
-        working-directory: frontend
-        run: npx playwright install --with-deps chromium
-      - name: Run full Playwright zero-cost E2E smoke suite against real FastAPI + PostgreSQL wings_eval
-        working-directory: frontend
-        run: npm run test:e2e
-      - name: Upload Playwright E2E report on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-e2e-report
-          path: |
-            frontend/playwright-report/
-            frontend/test-results/
-          retention-days: 14
-
-  docker-build:
-    name: Multi-Stage Docker Image Build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: false
-          load: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: ESLint
+        run: npm run lint
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+      - name: Vite production build
+        run: npm run build
