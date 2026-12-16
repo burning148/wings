@@ -770,6 +770,31 @@
   border-top: 1px dashed var(--ws-border);
 }
 
+.ws-stream-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 3px;
+  vertical-align: -0.15em;
+  background: var(--ws-ink);
+  animation: wsCursorBlink 0.9s steps(2, start) infinite;
+}
+
+@keyframes wsCursorBlink {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-stream-cursor {
+    animation: none;
+  }
+}
+
 .ws-composer-wrap {
   padding: 12px 24px 22px;
   background: linear-gradient(to top, var(--ws-bg) 72%, transparent);

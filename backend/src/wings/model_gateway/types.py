@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Literal
@@ -142,6 +143,9 @@ class GatewayRequest(BaseModel):
     turn_spent_cny: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
     ticket_spent_cny: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
     metadata: dict[str, Any] = Field(default_factory=dict)
+    on_text_delta: Callable[[str], Awaitable[None] | None] | None = Field(
+        default=None, exclude=True
+    )
 
 
 class ProviderInvocation(BaseModel):
@@ -162,6 +166,9 @@ class ProviderInvocation(BaseModel):
     response_json_schema: dict[str, Any] | None = None
     timeout_policy: TimeoutPolicy = Field(default_factory=TimeoutPolicy)
     metadata: dict[str, Any] = Field(default_factory=dict)
+    on_text_delta: Callable[[str], Awaitable[None] | None] | None = Field(
+        default=None, exclude=True
+    )
 
 
 class ProviderResponse(BaseModel):

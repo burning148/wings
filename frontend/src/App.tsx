@@ -5,7 +5,7 @@ import {
   logoutStaff,
   type StaffAccountProfile,
 } from "./api/auth";
-import { sendCopilotMessage, type CopilotDraftPayload } from "./api/copilot";
+import { streamCopilotMessage, type CopilotDraftPayload } from "./api/copilot";
 import {
   confirmThreadAction,
   confirmWorkspaceThread,
@@ -13,7 +13,7 @@ import {
   createCopilotThread,
   fetchWorkspaceThreadDetail,
   fetchWorkspaceThreads,
-  sendThreadMessage,
+  streamThreadMessage,
   type WorkThreadDetail,
   type WorkThreadSummary,
   type WorkspaceActionConfirm,
@@ -42,6 +42,7 @@ export function App() {
   const [confirmingThreadId, setConfirmingThreadId] = useState<string | null>(null);
   const [resolvingConfirmId, setResolvingConfirmId] = useState<string | null>(null);
   const [thinkingText, setThinkingText] = useState<string | null>(null);
+  const [streamingReplyText, setStreamingReplyText] = useState<string>("");
   const [creatingChat, setCreatingChat] = useState(false);
 
   const [sidebarOpenMobile, setSidebarOpenMobile] = useState(false);
@@ -93,6 +94,7 @@ export function App() {
       streamAbortRef.current?.abort();
       streamAbortRef.current = null;
       setThinkingText(null);
+      setStreamingReplyText("");
       setLoadingThread(true);
       try {
         const res = await fetchWorkspaceThreadDetail(threadId);
@@ -367,7 +369,12 @@ export function App() {
       const isCopilot = activeThread.category === "Copilot";
       const previousDraftContent = activeThread.draft?.content ?? null;
 
+      streamAbortRef.current?.abort();
+      const controller = new AbortController();
+      streamAbortRef.current = controller;
+
       setSendingMessage(true);
+      setStreamingReplyText("");
       setThinkingText(
         isCopilot
           ? "正在只读检索业务记录与合规口径…"
@@ -382,47 +389,105 @@ export function App() {
           : prev,
       );
 
+      const streamOutcome: {
+        unauthorized: boolean;
+        error: string | null;
+        thread: WorkThreadDetail | null;
+        copilotDraft: CopilotDraftPayload | null;
+      } = {
+        unauthorized: false,
+        error: null,
+        thread: null,
+        copilotDraft: null,
+      };
+
       try {
         if (isCopilot) {
-          const res = await sendCopilotMessage(threadId, trimmed);
-          if (res.status === 401) {
+          await streamCopilotMessage(threadId, trimmed, {
+            signal: controller.signal,
+            onUnauthorized: () => {
+              streamOutcome.unauthorized = true;
+            },
+            onProgress: (stepText) => {
+              setThinkingText(stepText);
+            },
+            onDelta: (chunk) => {
+              setThinkingText(null);
+              setStreamingReplyText((prev) => prev + chunk);
+            },
+            onDone: (updatedThread, nextDraft) => {
+              streamOutcome.thread = updatedThread;
+              streamOutcome.copilotDraft = nextDraft;
+            },
+            onError: (msg) => {
+              streamOutcome.error = msg;
+            },
+          });
+
+          if (streamOutcome.unauthorized) {
             setCurrentStaff(null);
             return;
           }
-          if (!res.ok || !res.data) {
-            showToast(res.errorDetail ?? "发送对话失败，请稍后重试", "danger");
-            await loadThreadDetail(threadId);
+          if (!streamOutcome.thread) {
+            if (!controller.signal.aborted) {
+              showToast(streamOutcome.error ?? "发送对话失败，请稍后重试", "danger");
+              await loadThreadDetail(threadId);
+            }
             return;
           }
 
-          const { thread: updatedThread, copilot_draft: nextDraft } = res.data;
-          setActiveThread(updatedThread);
+          const finalThread = streamOutcome.thread;
+          const finalDraft = streamOutcome.copilotDraft;
+          setStreamingReplyText("");
+          setActiveThread(finalThread);
           setCopilotDrafts((prev) => ({
             ...prev,
-            [threadId]: nextDraft ?? null,
+            [threadId]: finalDraft,
           }));
-          if (nextDraft) {
+          if (finalDraft) {
             setCopilotDraftTexts((prev) => ({
               ...prev,
-              [threadId]: nextDraft.rewritten_text,
+              [threadId]: finalDraft.rewritten_text,
             }));
           }
           await refreshThreadLists(searchQuery);
           return;
         }
 
-        const res = await sendThreadMessage(threadId, trimmed);
-        if (res.status === 401) {
+        await streamThreadMessage(threadId, trimmed, {
+          signal: controller.signal,
+          onUnauthorized: () => {
+            streamOutcome.unauthorized = true;
+          },
+          onProgress: (stepText) => {
+            setThinkingText(stepText);
+          },
+          onDelta: (chunk) => {
+            setThinkingText(null);
+            setStreamingReplyText((prev) => prev + chunk);
+          },
+          onDone: (updatedThread) => {
+            streamOutcome.thread = updatedThread;
+          },
+          onError: (msg) => {
+            streamOutcome.error = msg;
+          },
+        });
+
+        if (streamOutcome.unauthorized) {
           setCurrentStaff(null);
           return;
         }
-        if (!res.ok || !res.data) {
-          showToast(res.errorDetail ?? "处理指令失败，请稍后重试", "danger");
-          await loadThreadDetail(threadId);
+        if (!streamOutcome.thread) {
+          if (!controller.signal.aborted) {
+            showToast(streamOutcome.error ?? "处理指令失败，请稍后重试", "danger");
+            await loadThreadDetail(threadId);
+          }
           return;
         }
 
-        const updatedThread = res.data;
+        const updatedThread = streamOutcome.thread;
+        setStreamingReplyText("");
         if (
           updatedThread.draft &&
           updatedThread.draft.content !== previousDraftContent
@@ -437,8 +502,12 @@ export function App() {
         setActiveThread(updatedThread);
         await refreshThreadLists(searchQuery);
       } finally {
+        if (streamAbortRef.current === controller) {
+          streamAbortRef.current = null;
+        }
         setSendingMessage(false);
         setThinkingText(null);
+        setStreamingReplyText("");
       }
     },
     [
@@ -456,6 +525,7 @@ export function App() {
     streamAbortRef.current?.abort();
     streamAbortRef.current = null;
     setThinkingText(null);
+    setStreamingReplyText("");
     await logoutStaff();
     setCurrentStaff(null);
     setPendingThreads([]);
@@ -529,6 +599,7 @@ export function App() {
           copilotDraft={activeCopilotDraft}
           copilotDraftText={activeCopilotDraftText}
           thinkingText={thinkingText}
+          streamingReplyText={streamingReplyText}
           sendingMessage={sendingMessage}
           onOpenMobileSidebar={() => setSidebarOpenMobile((v) => !v)}
           onToggleEvidence={handleToggleEvidence}

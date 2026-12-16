@@ -40,6 +40,13 @@ from wings.agent_workflow.internal_copilot import (
     _humanize_copilot_evidence,
 )
 from wings.agent_workflow.prompts import PromptRegistry
+from wings.agent_workflow.reply_stream import (
+    TOOL_PROGRESS_LABELS,
+    DeltaCallback,
+    ProgressCallback,
+    SafeReplyDeltaEmitter,
+    emit_chunked_reply_deltas,
+)
 from wings.agent_workflow.ticket_tools import (
     ALLOWED_TICKET_TOOL_NAMES,
     TICKET_TOOL_DEFINITIONS,
@@ -901,6 +908,8 @@ async def run_thread_command(
     telemetry_exporter: TelemetryExporter | None = None,
     git_sha: str = "dev-local",
     audit_repo: DeliveryAuditRepository | None = None,
+    on_progress: ProgressCallback | None = None,
+    on_delta: DeltaCallback | None = None,
 ) -> ThreadCommandResult:
     """Orchestrate a conversational command on a Ticket / ComplianceReview WorkThread."""
     turn_started_mono = time.monotonic()
@@ -939,6 +948,17 @@ async def run_thread_command(
         has_pending_approval=has_pending_approval,
         is_closed=is_closed,
     )
+    if on_progress is not None:
+        initial_progress = (
+            "正在按指令重写草稿并复检合规边界…"
+            if intent_hint == "rewrite_draft"
+            else (
+                "正在核查背景事实并整理结论…"
+                if intent_hint == "read_only_followup"
+                else "正在理解指令并准备确认卡片…"
+            )
+        )
+        await on_progress(initial_progress)
 
     system_prompt = (
         "你是 Wings 灵活用工智能工作空间的工作会话指令助手。"
@@ -999,9 +1019,21 @@ async def run_thread_command(
     last_model_id = "deterministic"
     step_spans: list[dict[str, Any]] = []
     failure_reason: str | None = None
+    emitted_live_delta = False
 
     try:
         for step_idx in range(1, MAX_COMMAND_STEPS + 1):
+            if on_progress is not None and step_idx > 1:
+                await on_progress("正在整理回复并复检合规规则…")
+            step_emitter = (
+                SafeReplyDeltaEmitter(
+                    redactor=redactor,
+                    known_names=scrub_names,
+                    on_delta=on_delta,
+                )
+                if on_delta is not None and not emitted_live_delta
+                else None
+            )
             llm_start_ns = time.time_ns()
             gw_resp = await model_gateway.invoke(
                 GatewayRequest(
@@ -1009,6 +1041,9 @@ async def run_thread_command(
                     messages=messages,
                     tools=list(THREAD_COMMAND_TOOL_DEFINITIONS),
                     turn_spent_cny=turn_cost,
+                    on_text_delta=(
+                        step_emitter.handle_raw_chunk if step_emitter is not None else None
+                    ),
                     metadata={
                         "entity_type": "ThreadCommand",
                         "thread_entity_type": entity_type,
@@ -1021,6 +1056,10 @@ async def run_thread_command(
                     },
                 )
             )
+            if step_emitter is not None:
+                await step_emitter.flush()
+                if step_emitter.emitted_any:
+                    emitted_live_delta = True
             llm_end_ns = time.time_ns()
             if first_ttft_ms == 0 and gw_resp.ttft_ms > 0:
                 first_ttft_ms = gw_resp.ttft_ms
@@ -1069,6 +1108,10 @@ async def run_thread_command(
                     )
                     for call in gw_resp.tool_calls:
                         tool_calls_used += 1
+                        if on_progress is not None:
+                            await on_progress(
+                                TOOL_PROGRESS_LABELS.get(call.name, "正在核查相关业务记录…")
+                            )
                         t_start_ns = time.time_ns()
                         outcome = await executor.execute(call.name, dict(call.arguments))
                         t_end_ns = time.time_ns()
@@ -1280,6 +1323,7 @@ async def run_thread_command(
         is_closed=is_closed,
     )
 
+    result: ThreadCommandResult
     if effective_intent == "rewrite_draft":
         assert current_draft is not None
         rewritten_text, pii_redacted = _verify_and_scrub_rewritten_draft(
@@ -1301,15 +1345,14 @@ async def run_thread_command(
         if "脱敏" not in raw_reply and "护栏" not in raw_reply:
             raw_reply = f"{raw_reply}\n\n（已完成隐私脱敏与合规护栏复检，暂未对外发出。）"
         clean_reply = redactor.redact_text(raw_reply, known_names=scrub_names)
-        return ThreadCommandResult(
+        result = ThreadCommandResult(
             intent="rewrite_draft",
             reply_text=clean_reply,
             redacted_user_message=redacted_user,
             rewritten_draft=rewritten_text,
             pii_redacted=pii_redacted,
         )
-
-    if effective_intent == "read_only_followup":
+    elif effective_intent == "read_only_followup":
         fact_card = parsed_draft.fact_summary_card if parsed_draft is not None else None
         raw_reply = parsed_draft.reply_text if parsed_draft is not None else ""
         if fact_card is None or not raw_reply.strip():
@@ -1331,15 +1374,14 @@ async def run_thread_command(
             redactor.redact_payload(fact_card.model_dump(mode="json"), known_names=scrub_names)
         )
         _, ev_items = _humanize_copilot_evidence(allowed_evidence)
-        return ThreadCommandResult(
+        result = ThreadCommandResult(
             intent="read_only_followup",
             reply_text=clean_reply,
             redacted_user_message=redacted_user,
             fact_summary_card=scrubbed_card,
             evidence_items=ev_items,
         )
-
-    if effective_intent == "escalate":
+    elif effective_intent == "escalate":
         raw_reply = (
             parsed_draft.reply_text
             if parsed_draft is not None and parsed_draft.reply_text.strip()
@@ -1353,14 +1395,13 @@ async def run_thread_command(
             confirm_description=parsed_draft.confirm_description if parsed_draft else None,
             confirm_label="确认升级转交风控",
         )
-        return ThreadCommandResult(
+        result = ThreadCommandResult(
             intent="escalate",
             reply_text=redactor.redact_text(raw_reply, known_names=scrub_names),
             redacted_user_message=redacted_user,
             action_confirm=confirm_card,
         )
-
-    if effective_intent == "takeover":
+    elif effective_intent == "takeover":
         raw_reply = (
             parsed_draft.reply_text
             if parsed_draft is not None and parsed_draft.reply_text.strip()
@@ -1374,36 +1415,39 @@ async def run_thread_command(
             confirm_description=parsed_draft.confirm_description if parsed_draft else None,
             confirm_label="确认人工接管",
         )
-        return ThreadCommandResult(
+        result = ThreadCommandResult(
             intent="takeover",
             reply_text=redactor.redact_text(raw_reply, known_names=scrub_names),
             redacted_user_message=redacted_user,
             action_confirm=confirm_card,
         )
+    else:
+        prepared_amend = _prepare_amended_reply(
+            candidate=parsed_draft.amended_reply if parsed_draft is not None else None,
+            instruction=redacted_user,
+            known_names=scrub_names,
+        )
+        raw_reply = (
+            parsed_draft.reply_text
+            if parsed_draft is not None and parsed_draft.reply_text.strip()
+            else "已拟好追加更正说明。确认后将保留原已发记录并追加发出更正说明（Append-Only）："
+        )
+        confirm_card = _build_confirm_card(
+            intent="amend",
+            entity_type=entity_type,
+            redacted_user=redacted_user,
+            amended_reply=prepared_amend,
+            confirm_title=parsed_draft.confirm_title if parsed_draft else None,
+            confirm_description=f"拟追加发送：{prepared_amend}",
+            confirm_label="确认追加更正说明",
+        )
+        result = ThreadCommandResult(
+            intent="amend",
+            reply_text=redactor.redact_text(raw_reply, known_names=scrub_names),
+            redacted_user_message=redacted_user,
+            action_confirm=confirm_card,
+        )
 
-    # effective_intent == "amend"
-    prepared_amend = _prepare_amended_reply(
-        candidate=parsed_draft.amended_reply if parsed_draft is not None else None,
-        instruction=redacted_user,
-        known_names=scrub_names,
-    )
-    raw_reply = (
-        parsed_draft.reply_text
-        if parsed_draft is not None and parsed_draft.reply_text.strip()
-        else "已拟好追加更正说明。确认后将保留原已发记录并追加发出更正说明（Append-Only）："
-    )
-    confirm_card = _build_confirm_card(
-        intent="amend",
-        entity_type=entity_type,
-        redacted_user=redacted_user,
-        amended_reply=prepared_amend,
-        confirm_title=parsed_draft.confirm_title if parsed_draft else None,
-        confirm_description=f"拟追加发送：{prepared_amend}",
-        confirm_label="确认追加更正说明",
-    )
-    return ThreadCommandResult(
-        intent="amend",
-        reply_text=redactor.redact_text(raw_reply, known_names=scrub_names),
-        redacted_user_message=redacted_user,
-        action_confirm=confirm_card,
-    )
+    if on_delta is not None and not emitted_live_delta:
+        await emit_chunked_reply_deltas(result.reply_text, on_delta)
+    return result

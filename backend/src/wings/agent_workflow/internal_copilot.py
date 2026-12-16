@@ -27,6 +27,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from wings.agent_workflow.prompts import PromptRegistry
+from wings.agent_workflow.reply_stream import (
+    TOOL_PROGRESS_LABELS,
+    DeltaCallback,
+    ProgressCallback,
+    SafeReplyDeltaEmitter,
+    emit_chunked_reply_deltas,
+)
 from wings.agent_workflow.ticket_tools import SearchComplianceRulesInput
 from wings.compliance_knowledge import ComplianceKnowledgeService
 from wings.delivery_and_audit import (
@@ -985,6 +992,8 @@ async def run_internal_copilot_turn(
     telemetry_exporter: TelemetryExporter | None = None,
     git_sha: str = "dev-local",
     audit_repo: DeliveryAuditRepository | None = None,
+    on_progress: ProgressCallback | None = None,
+    on_delta: DeltaCallback | None = None,
 ) -> CopilotTurnResult:
     """Execute one pure read-only internal Copilot turn with zero write side effects."""
     turn_started_mono = time.monotonic()
@@ -993,6 +1002,8 @@ async def run_internal_copilot_turn(
     resolved_thread_id = thread_id or f"copilot-{uuid.uuid4().hex[:12]}"
     trace_turn_no = max(sum(1 for h in history if h.get("sender_type") == "user") + 1, 1)
     redactor = PiiRedactor()
+    if on_progress is not None:
+        await on_progress("正在理解你的问题并准备核查…")
 
     async with session_factory() as read_session:
         # Discover mentioned worker identities BEFORE redacting user_message/suggested_title
@@ -1076,9 +1087,28 @@ async def run_internal_copilot_turn(
     last_model_id = "deterministic"
     step_spans: list[dict[str, Any]] = []
     failure_reason: str | None = None
+    emitted_live_delta = False
 
     try:
         for step_idx in range(1, MAX_COPILOT_STEPS + 1):
+            if on_progress is not None:
+                if step_idx == 1:
+                    await on_progress(
+                        "正在执行合规预审与改写…"
+                        if mode_hint == "ad_hoc_compliance"
+                        else "正在分析查证路径…"
+                    )
+                else:
+                    await on_progress("正在整理查证结论…")
+            step_emitter = (
+                SafeReplyDeltaEmitter(
+                    redactor=redactor,
+                    known_names=mentioned_real_names,
+                    on_delta=on_delta,
+                )
+                if on_delta is not None and not emitted_live_delta
+                else None
+            )
             llm_start_ns = time.time_ns()
             gw_resp = await model_gateway.invoke(
                 GatewayRequest(
@@ -1086,6 +1116,9 @@ async def run_internal_copilot_turn(
                     messages=messages,
                     tools=list(COPILOT_TOOL_DEFINITIONS),
                     turn_spent_cny=turn_cost,
+                    on_text_delta=(
+                        step_emitter.handle_raw_chunk if step_emitter is not None else None
+                    ),
                     metadata={
                         "entity_type": "Copilot",
                         "entity_id": resolved_thread_id,
@@ -1095,6 +1128,10 @@ async def run_internal_copilot_turn(
                     },
                 )
             )
+            if step_emitter is not None:
+                await step_emitter.flush()
+                if step_emitter.emitted_any:
+                    emitted_live_delta = True
             llm_end_ns = time.time_ns()
             if first_ttft_ms == 0 and gw_resp.ttft_ms > 0:
                 first_ttft_ms = gw_resp.ttft_ms
@@ -1147,6 +1184,10 @@ async def run_internal_copilot_turn(
                     )
                     for call in gw_resp.tool_calls:
                         tool_calls_used += 1
+                        if on_progress is not None:
+                            await on_progress(
+                                TOOL_PROGRESS_LABELS.get(call.name, "正在核查相关业务记录…")
+                            )
                         t_start_ns = time.time_ns()
                         outcome = await executor.execute(call.name, dict(call.arguments))
                         t_end_ns = time.time_ns()
@@ -1403,6 +1444,9 @@ async def run_internal_copilot_turn(
                 )
             )
         await telemetry_exporter.export_spans(otel_spans)
+
+    if on_delta is not None and not emitted_live_delta:
+        await emit_chunked_reply_deltas(clean_reply, on_delta)
 
     return CopilotTurnResult(
         mode=draft.mode,

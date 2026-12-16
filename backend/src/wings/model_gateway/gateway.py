@@ -248,6 +248,7 @@ class ModelGateway:
                 response_json_schema=response_json_schema,
                 timeout_policy=self._timeout_policy,
                 metadata=dict(request.metadata),
+                on_text_delta=request.on_text_delta,
             )
 
             adapter = self._adapters[slot.provider]

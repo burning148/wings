@@ -17,6 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from wings.agent_workflow import (
     DEFAULT_KEEPALIVE_SECONDS,
     ComplianceReviewRunInput,
+    DeltaCallback,
+    ProgressCallback,
     ThreadCommandGuardError,
     TicketTurnInput,
     TicketWorkflowDependencies,
@@ -374,6 +376,8 @@ class WorkspaceActionService:
         staff: AuthenticatedStaff,
         thread_id: str,
         payload: SendThreadMessageRequest,
+        on_progress: ProgressCallback | None = None,
+        on_delta: DeltaCallback | None = None,
     ) -> WorkspaceThreadMutationResponse:
         """Orchestrate natural-language chat-as-action commands on Ticket/ComplianceReview."""
         cleaned_content = payload.content.strip()
@@ -543,6 +547,8 @@ class WorkspaceActionService:
                 telemetry_exporter=deps.telemetry_exporter,
                 git_sha=deps.git_sha,
                 audit_repo=deps.audit_repo,
+                on_progress=on_progress,
+                on_delta=on_delta,
             )
         except ThreadCommandGuardError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
@@ -684,6 +690,84 @@ class WorkspaceActionService:
             staff=staff, thread_id=canonical_thread_id
         )
         return WorkspaceThreadMutationResponse(thread=refreshed)
+
+    async def prepare_thread_message_stream(
+        self,
+        *,
+        staff: AuthenticatedStaff,
+        thread_id: str,
+        payload: SendThreadMessageRequest,
+    ) -> AsyncIterator[str]:
+        """Validate thread command upfront and stream progress, delta, and done SSE frames."""
+        cleaned_content = payload.content.strip()
+        if not cleaned_content:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="消息内容不能为空",
+            )
+        if self._get_workflow_deps is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Workflow dependencies unavailable",
+            )
+
+        workspace_service = WorkspaceService(session_factory=self._session_factory)
+        current_detail = await workspace_service.get_thread_detail(staff=staff, thread_id=thread_id)
+        if (
+            current_detail.category == "Copilot"
+            or current_detail.entity_type not in ("Ticket", "ComplianceReview")
+            or not current_detail.entity_id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="仅服务工单或合规预审会话支持对话操作指令",
+            )
+
+        async def _event_stream() -> AsyncIterator[str]:
+            queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+            async def _on_progress(text: str) -> None:
+                await queue.put({"type": "progress", "text": text})
+
+            async def _on_delta(text: str) -> None:
+                await queue.put({"type": "delta", "text": text})
+
+            async def _runner() -> None:
+                try:
+                    resp = await self.send_thread_message(
+                        staff=staff,
+                        thread_id=thread_id,
+                        payload=payload,
+                        on_progress=_on_progress,
+                        on_delta=_on_delta,
+                    )
+                    await queue.put(
+                        {
+                            "type": "done",
+                            "thread": resp.thread.model_dump(mode="json"),
+                        }
+                    )
+                except HTTPException as exc:
+                    await queue.put({"type": "error", "message": str(exc.detail)})
+                except Exception:
+                    await queue.put({"type": "error", "message": "处理指令中断，请稍后重试"})
+                finally:
+                    await queue.put(None)
+
+            task = asyncio.create_task(_runner())
+            try:
+                while True:
+                    item = await queue.get()
+                    if item is None:
+                        break
+                    yield format_sse_frame(item)
+            finally:
+                if not task.done():
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
+
+        return _event_stream()
 
     async def confirm_thread_action(
         self,

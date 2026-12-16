@@ -148,6 +148,37 @@ def build_workspace_router(
         )
 
     @router.post(
+        "/threads/{thread_id}/messages/stream",
+        operation_id="streamWorkspaceThreadMessage",
+        summary="Stream progress, reply deltas, and final WorkThreadDetail for thread commands",
+        responses={
+            200: {
+                "content": {"text/event-stream": {}},
+                "description": "SSE stream of progress, delta, and done frames.",
+            },
+        },
+    )
+    async def stream_workspace_thread_message(
+        thread_id: str,
+        payload: SendThreadMessageRequest,
+        staff: AuthenticatedStaff = Depends(require_staff),
+    ) -> StreamingResponse:
+        iterator = await _action_service().prepare_thread_message_stream(
+            staff=staff,
+            thread_id=thread_id,
+            payload=payload,
+        )
+        return StreamingResponse(
+            iterator,
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @router.post(
         "/threads/{thread_id}/confirm-action/{confirm_id}",
         response_model=WorkspaceThreadMutationResponse,
         operation_id="confirmWorkspaceThreadAction",

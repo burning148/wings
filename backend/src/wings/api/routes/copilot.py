@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from wings.agent_workflow import (
     CopilotDraftPayload,
+    CopilotTurnResult,
     TicketWorkflowDependencies,
+    format_sse_frame,
     run_internal_copilot_turn,
 )
 from wings.api.auth import AuthenticatedStaff
@@ -48,22 +53,17 @@ def build_copilot_router(
     """Create StaffAccount-authenticated internal Copilot conversation endpoints."""
     router = APIRouter(prefix="/api/v1/workspace/copilot", tags=["workspace"])
 
-    @router.post(
-        "/{thread_id}/messages",
-        response_model=CopilotMessageResponse,
-        operation_id="sendCopilotMessage",
-        summary="Send a read-only lookup or ad-hoc compliance check message in Copilot",
-    )
-    async def send_copilot_message(
+    async def _load_validated_copilot_history(
+        session_factory: async_sessionmaker[AsyncSession],
+        *,
         thread_id: str,
-        payload: CopilotMessageRequest,
-        staff: AuthenticatedStaff = Depends(require_staff),
-    ) -> CopilotMessageResponse:
-        session_factory = get_session_factory()
-        cleaned_content = payload.content.strip()
+        raw_content: str,
+        staff: AuthenticatedStaff,
+    ) -> tuple[str, list[dict[str, str]]]:
+        cleaned_content = raw_content.strip()
         if not cleaned_content:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="消息内容不能为空",
             )
 
@@ -104,21 +104,15 @@ def build_copilot_router(
             history = [
                 {"sender_type": row.sender_type, "content": row.content} for row in history_rows
             ]
+        return cleaned_content, history
 
-        deps = get_workflow_deps()
-        turn_result = await run_internal_copilot_turn(
-            session_factory=session_factory,
-            model_gateway=deps.model_gateway,
-            prompt_registry=deps.prompt_registry,
-            staff_role=staff.role,
-            user_message=cleaned_content,
-            history=history,
-            thread_id=thread_id,
-            telemetry_exporter=deps.telemetry_exporter,
-            git_sha=deps.git_sha,
-            audit_repo=deps.audit_repo,
-        )
-
+    async def _persist_copilot_turn(
+        session_factory: async_sessionmaker[AsyncSession],
+        *,
+        thread_id: str,
+        staff: AuthenticatedStaff,
+        turn_result: CopilotTurnResult,
+    ) -> CopilotMessageResponse:
         now = datetime.now(tz=UTC)
         ai_created_at = now + timedelta(milliseconds=1)
 
@@ -188,6 +182,141 @@ def build_copilot_router(
         return CopilotMessageResponse(
             thread=detail,
             copilot_draft=turn_result.copilot_draft,
+        )
+
+    @router.post(
+        "/{thread_id}/messages",
+        response_model=CopilotMessageResponse,
+        operation_id="sendCopilotMessage",
+        summary="Send a read-only lookup or ad-hoc compliance check message in Copilot",
+    )
+    async def send_copilot_message(
+        thread_id: str,
+        payload: CopilotMessageRequest,
+        staff: AuthenticatedStaff = Depends(require_staff),
+    ) -> CopilotMessageResponse:
+        session_factory = get_session_factory()
+        cleaned_content, history = await _load_validated_copilot_history(
+            session_factory,
+            thread_id=thread_id,
+            raw_content=payload.content,
+            staff=staff,
+        )
+        deps = get_workflow_deps()
+        turn_result = await run_internal_copilot_turn(
+            session_factory=session_factory,
+            model_gateway=deps.model_gateway,
+            prompt_registry=deps.prompt_registry,
+            staff_role=staff.role,
+            user_message=cleaned_content,
+            history=history,
+            thread_id=thread_id,
+            telemetry_exporter=deps.telemetry_exporter,
+            git_sha=deps.git_sha,
+            audit_repo=deps.audit_repo,
+        )
+        return await _persist_copilot_turn(
+            session_factory,
+            thread_id=thread_id,
+            staff=staff,
+            turn_result=turn_result,
+        )
+
+    @router.post(
+        "/{thread_id}/messages/stream",
+        operation_id="streamCopilotMessage",
+        summary="Stream real-time progress, reply deltas, and final WorkThreadDetail via SSE",
+        responses={
+            200: {
+                "content": {"text/event-stream": {}},
+                "description": "SSE stream of progress, delta, and done frames.",
+            },
+        },
+    )
+    async def stream_copilot_message(
+        thread_id: str,
+        payload: CopilotMessageRequest,
+        staff: AuthenticatedStaff = Depends(require_staff),
+    ) -> StreamingResponse:
+        session_factory = get_session_factory()
+        cleaned_content, history = await _load_validated_copilot_history(
+            session_factory,
+            thread_id=thread_id,
+            raw_content=payload.content,
+            staff=staff,
+        )
+        deps = get_workflow_deps()
+
+        async def _event_stream() -> AsyncIterator[str]:
+            queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+            async def _on_progress(text: str) -> None:
+                await queue.put({"type": "progress", "text": text})
+
+            async def _on_delta(text: str) -> None:
+                await queue.put({"type": "delta", "text": text})
+
+            async def _runner() -> None:
+                try:
+                    turn_result = await run_internal_copilot_turn(
+                        session_factory=session_factory,
+                        model_gateway=deps.model_gateway,
+                        prompt_registry=deps.prompt_registry,
+                        staff_role=staff.role,
+                        user_message=cleaned_content,
+                        history=history,
+                        thread_id=thread_id,
+                        telemetry_exporter=deps.telemetry_exporter,
+                        git_sha=deps.git_sha,
+                        audit_repo=deps.audit_repo,
+                        on_progress=_on_progress,
+                        on_delta=_on_delta,
+                    )
+                    response_obj = await _persist_copilot_turn(
+                        session_factory,
+                        thread_id=thread_id,
+                        staff=staff,
+                        turn_result=turn_result,
+                    )
+                    await queue.put(
+                        {
+                            "type": "done",
+                            "thread": response_obj.thread.model_dump(mode="json"),
+                            "copilot_draft": (
+                                response_obj.copilot_draft.model_dump(mode="json")
+                                if response_obj.copilot_draft is not None
+                                else None
+                            ),
+                        }
+                    )
+                except HTTPException as exc:
+                    await queue.put({"type": "error", "message": str(exc.detail)})
+                except Exception:
+                    await queue.put({"type": "error", "message": "对话处理中断，请稍后重试"})
+                finally:
+                    await queue.put(None)
+
+            task = asyncio.create_task(_runner())
+            try:
+                while True:
+                    item = await queue.get()
+                    if item is None:
+                        break
+                    yield format_sse_frame(item)
+            finally:
+                if not task.done():
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
+
+        return StreamingResponse(
+            _event_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
         )
 
     return router

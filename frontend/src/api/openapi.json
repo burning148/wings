@@ -5765,6 +5765,57 @@
         ]
       }
     },
+    "/api/v1/workspace/copilot/{thread_id}/messages/stream": {
+      "post": {
+        "operationId": "streamCopilotMessage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopilotMessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {}
+            },
+            "description": "SSE stream of progress, delta, and done frames."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stream real-time progress, reply deltas, and final WorkThreadDetail via SSE",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
     "/api/v1/workspace/threads": {
       "get": {
         "operationId": "listWorkspaceThreads",
@@ -6061,6 +6112,57 @@
           }
         },
         "summary": "Send natural-language chat-as-action command on Ticket or ComplianceReview thread",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/api/v1/workspace/threads/{thread_id}/messages/stream": {
+      "post": {
+        "operationId": "streamWorkspaceThreadMessage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendThreadMessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {}
+            },
+            "description": "SSE stream of progress, delta, and done frames."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stream progress, reply deltas, and final WorkThreadDetail for thread commands",
         "tags": [
           "workspace"
         ]

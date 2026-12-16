@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import time
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -258,12 +259,16 @@ async def _stream_with_segmented_timeouts(
 
         first_token_at = time.monotonic()
 
-        def _process_chunk(chunk: AIMessageChunk) -> None:
+        async def _process_chunk(chunk: AIMessageChunk) -> None:
             nonlocal thought_signature, merged_chunk
             merged_chunk = chunk if merged_chunk is None else merged_chunk + chunk
             text_delta, thinking_delta, block_sig = _extract_text_and_thinking(chunk.content)
             if text_delta:
                 text_parts.append(text_delta)
+                if invocation.on_text_delta is not None:
+                    maybe_awaitable = invocation.on_text_delta(text_delta)
+                    if inspect.isawaitable(maybe_awaitable):
+                        await maybe_awaitable
             if thinking_delta:
                 reasoning_parts.append(thinking_delta)
             if block_sig:
@@ -282,10 +287,10 @@ async def _stream_with_segmented_timeouts(
             if isinstance(meta_sig, str) and meta_sig:
                 thought_signature = meta_sig
 
-        _process_chunk(first_chunk)
+        await _process_chunk(first_chunk)
 
         async for chunk in iterator:
-            _process_chunk(chunk)
+            await _process_chunk(chunk)
 
     try:
         await asyncio.wait_for(_consume(), timeout=policy.total_seconds)
@@ -667,6 +672,14 @@ class FakeLLMProviderAdapter:
 
         if isinstance(outcome, ScriptedError):
             raise outcome.error
+
+        if outcome.content and not outcome.tool_calls and invocation.on_text_delta is not None:
+            step = 18
+            for idx in range(0, len(outcome.content), step):
+                part = outcome.content[idx : idx + step]
+                maybe_awaitable = invocation.on_text_delta(part)
+                if inspect.isawaitable(maybe_awaitable):
+                    await maybe_awaitable
 
         meta = dict(outcome.provider_metadata)
         if outcome.thought_signature is not None and "thought_signature" not in meta:

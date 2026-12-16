@@ -28,6 +28,7 @@ interface WorkspaceCanvasProps {
   copilotDraft?: CopilotDraftPayload | null;
   copilotDraftText?: string;
   thinkingText?: string | null;
+  streamingReplyText?: string;
   sendingMessage?: boolean;
   onOpenMobileSidebar: () => void;
   onToggleEvidence: (threadId: string) => void;
@@ -55,6 +56,7 @@ export function WorkspaceCanvas({
   copilotDraft,
   copilotDraftText,
   thinkingText,
+  streamingReplyText = "",
   sendingMessage = false,
   onOpenMobileSidebar,
   onToggleEvidence,
@@ -135,7 +137,10 @@ export function WorkspaceCanvas({
         <>
           <div className="ws-stream scroll-y">
             <div className="ws-column">
-              {activeThread.category === "Copilot" && messages.length === 0 && !thinkingText ? (
+              {activeThread.category === "Copilot" &&
+              messages.length === 0 &&
+              !thinkingText &&
+              !streamingReplyText ? (
                 <CopilotEmptyState
                   onSelectStarter={(starter) => onSendMessage(activeThread.id, starter)}
                   disabled={sendingMessage}
@@ -215,6 +220,19 @@ export function WorkspaceCanvas({
                         )}
                       </div>
                     ))}
+
+                    {streamingReplyText && (
+                      <div className="ws-msg is-ai" data-testid="streaming-ai-message">
+                        <div className="ws-msg-author">
+                          <span>Wings 助手</span>
+                          <small>正在回复</small>
+                        </div>
+                        <div className="ws-msg-body">
+                          {streamingReplyText}
+                          <span className="ws-stream-cursor" aria-hidden="true" />
+                        </div>
+                      </div>
+                    )}
 
                     {thinkingText && (
                       <div className="ws-thinking-line" data-testid="workspace-thinking-line">
