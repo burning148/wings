@@ -1,6 +1,6 @@
 import { apiClient, extractErrorDetail, type ApiResult } from "./client";
 import type { components } from "./schema";
-import { consumeSseStream } from "./sse";
+import { consumeSseStream, extractProgressMeta, type ProgressMeta } from "./sse";
 
 export type WorkThreadSummary = components["schemas"]["WorkThreadSummary"];
 export type WorkThreadListResponse = components["schemas"]["WorkThreadListResponse"];
@@ -158,7 +158,7 @@ export async function confirmThreadAction(
 }
 
 export interface ThreadStreamHandlers {
-  onProgress?: (text: string) => void;
+  onProgress?: (text: string, meta?: ProgressMeta) => void;
   onDelta?: (chunk: string) => void;
   onDone?: (thread: WorkThreadDetail) => void;
   onError?: (message: string) => void;
@@ -181,7 +181,7 @@ export async function streamThreadMessage(
     onError: handlers.onError,
     onEvent: (evt) => {
       if (evt.type === "progress" && typeof evt.text === "string") {
-        handlers.onProgress?.(evt.text);
+        handlers.onProgress?.(evt.text, extractProgressMeta(evt));
       } else if (evt.type === "delta" && typeof evt.text === "string") {
         handlers.onDelta?.(evt.text);
       } else if (evt.type === "done" && evt.thread && typeof evt.thread === "object") {
@@ -207,7 +207,7 @@ export async function consumeThreadProgress(
     onError: handlers.onError,
     onEvent: (evt) => {
       if (evt.type === "progress" && typeof evt.text === "string") {
-        handlers.onProgress?.(evt.text);
+        handlers.onProgress?.(evt.text, extractProgressMeta(evt));
       } else if (evt.type === "delta" && typeof evt.text === "string") {
         handlers.onDelta?.(evt.text);
       } else if (evt.type === "done" && evt.thread && typeof evt.thread === "object") {

@@ -41,11 +41,14 @@ from wings.agent_workflow.internal_copilot import (
 )
 from wings.agent_workflow.prompts import PromptRegistry
 from wings.agent_workflow.reply_stream import (
+    TOOL_DONE_LABELS,
     TOOL_PROGRESS_LABELS,
     DeltaCallback,
     ProgressCallback,
     SafeReplyDeltaEmitter,
+    StepEventCallback,
     emit_chunked_reply_deltas,
+    emit_step_event,
 )
 from wings.agent_workflow.ticket_tools import (
     ALLOWED_TICKET_TOOL_NAMES,
@@ -191,8 +194,8 @@ class ThreadCommandAssistantDraft(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    intent: ThreadCommandIntent
     reply_text: str = Field(min_length=1)
+    intent: ThreadCommandIntent
     rewritten_draft: str | None = None
     fact_summary_card: CopilotFactCard | None = None
     confirm_title: str | None = None
@@ -909,6 +912,7 @@ async def run_thread_command(
     audit_repo: DeliveryAuditRepository | None = None,
     on_progress: ProgressCallback | None = None,
     on_delta: DeltaCallback | None = None,
+    on_step: StepEventCallback | None = None,
 ) -> ThreadCommandResult:
     """Orchestrate a conversational command on a Ticket / ComplianceReview WorkThread."""
     turn_started_mono = time.monotonic()
@@ -947,17 +951,23 @@ async def run_thread_command(
         has_pending_approval=has_pending_approval,
         is_closed=is_closed,
     )
-    if on_progress is not None:
-        initial_progress = (
-            "正在按指令重写草稿并复检合规边界…"
-            if intent_hint == "rewrite_draft"
-            else (
-                "正在核查背景事实并整理结论…"
-                if intent_hint == "read_only_followup"
-                else "正在理解指令并准备确认卡片…"
-            )
+    initial_progress = (
+        "正在按指令重写草稿并复检合规边界…"
+        if intent_hint == "rewrite_draft"
+        else (
+            "正在核查背景事实并整理结论…"
+            if intent_hint == "read_only_followup"
+            else "正在理解指令并准备确认卡片…"
         )
-        await on_progress(initial_progress)
+    )
+    await emit_step_event(
+        step_id="understand",
+        label=initial_progress,
+        status="running",
+        kind="thinking",
+        on_step=on_step,
+        on_progress=on_progress,
+    )
 
     system_prompt = (
         "你是 Wings 灵活用工智能工作空间的工作会话指令助手。"
@@ -1019,11 +1029,42 @@ async def run_thread_command(
     step_spans: list[dict[str, Any]] = []
     failure_reason: str | None = None
     emitted_live_delta = False
+    reasoning_emitted = False
+
+    async def _on_reasoning_delta(_chunk: str) -> None:
+        nonlocal reasoning_emitted
+        if reasoning_emitted:
+            return
+        reasoning_emitted = True
+        await emit_step_event(
+            step_id="reasoning",
+            label="正在综合事实与合规边界进行推理…",
+            status="running",
+            kind="thinking",
+            on_step=on_step,
+            on_progress=on_progress,
+        )
 
     try:
         for step_idx in range(1, MAX_COMMAND_STEPS + 1):
-            if on_progress is not None and step_idx > 1:
-                await on_progress("正在整理回复并复检合规规则…")
+            if step_idx == 1:
+                await emit_step_event(
+                    step_id="understand",
+                    label="已解析指令意图",
+                    status="done",
+                    kind="thinking",
+                    on_step=on_step,
+                    on_progress=None,
+                )
+            else:
+                await emit_step_event(
+                    step_id="synthesize",
+                    label="正在整理回复并复检合规规则…",
+                    status="running",
+                    kind="writing",
+                    on_step=on_step,
+                    on_progress=on_progress,
+                )
             step_emitter = (
                 SafeReplyDeltaEmitter(
                     redactor=redactor,
@@ -1043,6 +1084,11 @@ async def run_thread_command(
                     on_text_delta=(
                         step_emitter.handle_raw_chunk if step_emitter is not None else None
                     ),
+                    on_reasoning_delta=(
+                        _on_reasoning_delta
+                        if (on_step is not None or on_progress is not None)
+                        else None
+                    ),
                     metadata={
                         "entity_type": "ThreadCommand",
                         "thread_entity_type": entity_type,
@@ -1059,6 +1105,15 @@ async def run_thread_command(
                 await step_emitter.flush()
                 if step_emitter.emitted_any:
                     emitted_live_delta = True
+            if reasoning_emitted:
+                await emit_step_event(
+                    step_id="reasoning",
+                    label="已完成事实与合规推理",
+                    status="done",
+                    kind="thinking",
+                    on_step=on_step,
+                    on_progress=None,
+                )
             llm_end_ns = time.time_ns()
             if first_ttft_ms == 0 and gw_resp.ttft_ms > 0:
                 first_ttft_ms = gw_resp.ttft_ms
@@ -1107,14 +1162,31 @@ async def run_thread_command(
                     )
                     for call in gw_resp.tool_calls:
                         tool_calls_used += 1
-                        if on_progress is not None:
-                            await on_progress(
-                                TOOL_PROGRESS_LABELS.get(call.name, "正在核查相关业务记录…")
-                            )
+                        await emit_step_event(
+                            step_id=f"tool:{call.id}",
+                            label=TOOL_PROGRESS_LABELS.get(call.name, "正在核查相关业务记录…"),
+                            status="running",
+                            kind="tool",
+                            on_step=on_step,
+                            on_progress=on_progress,
+                        )
                         t_start_ns = time.time_ns()
                         outcome = await executor.execute(call.name, dict(call.arguments))
                         t_end_ns = time.time_ns()
                         allowed_evidence.extend(outcome.evidence_items)
+                        await emit_step_event(
+                            step_id=f"tool:{call.id}",
+                            label=TOOL_DONE_LABELS.get(call.name, "已完成相关业务记录核查"),
+                            status="done",
+                            kind="tool",
+                            on_step=on_step,
+                            on_progress=on_progress,
+                            detail=(
+                                f"命中 {len(outcome.evidence_items)} 条业务依据"
+                                if outcome.evidence_items
+                                else None
+                            ),
+                        )
                         step_spans.append(
                             {
                                 "name": f"tool:{call.name}",
@@ -1147,12 +1219,29 @@ async def run_thread_command(
                     content=redactor.redact_text(gw_resp.content, known_names=scrub_names),
                 )
             )
+            struct_emitter = (
+                SafeReplyDeltaEmitter(
+                    redactor=redactor,
+                    known_names=scrub_names,
+                    on_delta=on_delta,
+                )
+                if on_delta is not None and not emitted_live_delta
+                else None
+            )
             struct_start_ns = time.time_ns()
             struct_resp = await model_gateway.invoke_structured(
                 GatewayRequest(
                     tier=active_tier,
                     messages=messages,
                     turn_spent_cny=turn_cost,
+                    on_text_delta=(
+                        struct_emitter.handle_raw_chunk if struct_emitter is not None else None
+                    ),
+                    on_reasoning_delta=(
+                        _on_reasoning_delta
+                        if (on_step is not None or on_progress is not None)
+                        else None
+                    ),
                     metadata={
                         "entity_type": "ThreadCommand",
                         "thread_entity_type": entity_type,
@@ -1164,6 +1253,10 @@ async def run_thread_command(
                 ),
                 ThreadCommandAssistantDraft,
             )
+            if struct_emitter is not None:
+                await struct_emitter.flush()
+                if struct_emitter.emitted_any:
+                    emitted_live_delta = True
             struct_end_ns = time.time_ns()
             parsed_draft = struct_resp.parsed
             turn_cost += struct_resp.total_estimated_cost_cny

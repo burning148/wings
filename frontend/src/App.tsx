@@ -6,6 +6,7 @@ import {
   type StaffAccountProfile,
 } from "./api/auth";
 import { streamCopilotMessage, type CopilotDraftPayload } from "./api/copilot";
+import type { AgentTraceStep, ProgressMeta } from "./api/sse";
 import {
   confirmThreadAction,
   confirmWorkspaceThread,
@@ -21,6 +22,7 @@ import {
 import { StaffLoginPage } from "./components/StaffLoginPage";
 import { WorkspaceCanvas } from "./components/WorkspaceCanvas";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar";
+import { useTypewriterStream } from "./hooks/useTypewriterStream";
 import "./App.css";
 
 interface ToastMessage {
@@ -41,9 +43,17 @@ export function App() {
   const [loadingThread, setLoadingThread] = useState(false);
   const [confirmingThreadId, setConfirmingThreadId] = useState<string | null>(null);
   const [resolvingConfirmId, setResolvingConfirmId] = useState<string | null>(null);
-  const [thinkingText, setThinkingText] = useState<string | null>(null);
-  const [streamingReplyText, setStreamingReplyText] = useState<string>("");
   const [creatingChat, setCreatingChat] = useState(false);
+
+  const typewriter = useTypewriterStream();
+  const [activeTraceSteps, setActiveTraceSteps] = useState<AgentTraceStep[]>([]);
+  const activeTraceStepsRef = useRef<AgentTraceStep[]>([]);
+  const [traceElapsedSeconds, setTraceElapsedSeconds] = useState(0);
+  const traceStartedAtRef = useRef<number | null>(null);
+  const [hasDeltaStarted, setHasDeltaStarted] = useState(false);
+  const [completedTracesByMsgId, setCompletedTracesByMsgId] = useState<
+    Record<string, { steps: AgentTraceStep[]; elapsedSeconds: number }>
+  >({});
 
   const [sidebarOpenMobile, setSidebarOpenMobile] = useState(false);
   const [expandedEvidenceIds, setExpandedEvidenceIds] = useState<Record<string, boolean>>({});
@@ -71,6 +81,61 @@ export function App() {
     }, 4500);
   }, []);
 
+  const clearTraceAndTypewriter = useCallback(() => {
+    typewriter.reset();
+    traceStartedAtRef.current = null;
+    activeTraceStepsRef.current = [];
+    setActiveTraceSteps([]);
+    setTraceElapsedSeconds(0);
+    setHasDeltaStarted(false);
+  }, [typewriter]);
+
+  const upsertTraceStep = useCallback((text: string, meta?: ProgressMeta) => {
+    const id = meta?.stepId ?? `step-${text}`;
+    const status = meta?.status ?? "running";
+    const kind = meta?.kind ?? "thinking";
+    setActiveTraceSteps((prev) => {
+      const next = prev.map((step) => {
+        if (step.id === id) {
+          return {
+            ...step,
+            label: text,
+            status,
+            kind,
+            detail: meta?.detail ?? step.detail,
+          };
+        }
+        if (status === "running" && step.status === "running" && step.kind !== "tool") {
+          return { ...step, status: "done" as const };
+        }
+        return step;
+      });
+      if (!next.some((s) => s.id === id)) {
+        next.push({ id, label: text, status, kind, detail: meta?.detail });
+      }
+      activeTraceStepsRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const markRunningStepsDone = useCallback(() => {
+    setActiveTraceSteps((prev) => {
+      let changed = false;
+      const next = prev.map((step) => {
+        if (step.status === "running") {
+          changed = true;
+          return { ...step, status: "done" as const };
+        }
+        return step;
+      });
+      if (changed) {
+        activeTraceStepsRef.current = next;
+        return next;
+      }
+      return prev;
+    });
+  }, []);
+
   const refreshThreadLists = useCallback(
     async (query: string) => {
       const res = await fetchWorkspaceThreads(query);
@@ -93,8 +158,7 @@ export function App() {
     async (threadId: string) => {
       streamAbortRef.current?.abort();
       streamAbortRef.current = null;
-      setThinkingText(null);
-      setStreamingReplyText("");
+      clearTraceAndTypewriter();
       setLoadingThread(true);
       try {
         const res = await fetchWorkspaceThreadDetail(threadId);
@@ -108,17 +172,23 @@ export function App() {
           if (detail.category !== "Copilot" && detail.status === "chatting") {
             const controller = new AbortController();
             streamAbortRef.current = controller;
-            setThinkingText("正在核查业务台账与合规规则…");
+            traceStartedAtRef.current = Date.now();
+            setTraceElapsedSeconds(0);
+            upsertTraceStep("正在核查业务台账与合规规则…", {
+              stepId: "chatting-init",
+              status: "running",
+              kind: "thinking",
+            });
             void consumeThreadProgress(threadId, {
               signal: controller.signal,
-              onProgress: (text) => {
-                setThinkingText(text);
+              onProgress: (text, meta) => {
+                upsertTraceStep(text, meta);
               },
               onDone: (updated) => {
                 if (streamAbortRef.current === controller) {
                   streamAbortRef.current = null;
                 }
-                setThinkingText(null);
+                clearTraceAndTypewriter();
                 setActiveThread(updated);
                 void refreshThreadLists(searchQuery);
               },
@@ -126,7 +196,7 @@ export function App() {
                 if (streamAbortRef.current === controller) {
                   streamAbortRef.current = null;
                 }
-                setThinkingText(null);
+                clearTraceAndTypewriter();
                 showToast(msg, "warn");
               },
             });
@@ -138,7 +208,7 @@ export function App() {
         setLoadingThread(false);
       }
     },
-    [refreshThreadLists, searchQuery, showToast],
+    [clearTraceAndTypewriter, refreshThreadLists, searchQuery, showToast, upsertTraceStep],
   );
 
   const loadThreads = useCallback(
@@ -184,6 +254,20 @@ export function App() {
       }
     };
   }, []);
+
+  useEffect(() => {
+    if ((!sendingMessage && activeTraceSteps.length === 0) || traceStartedAtRef.current === null) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      if (traceStartedAtRef.current !== null) {
+        setTraceElapsedSeconds((Date.now() - traceStartedAtRef.current) / 1000);
+      }
+    }, 100);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [sendingMessage, activeTraceSteps.length]);
 
   useEffect(() => {
     if (!currentStaff) return;
@@ -339,6 +423,37 @@ export function App() {
     [loadThreadDetail, refreshThreadLists, resolvingConfirmId, searchQuery, showToast],
   );
 
+  const handleStopStreaming = useCallback(() => {
+    streamAbortRef.current?.abort();
+    streamAbortRef.current = null;
+    const partial = typewriter.displayedText.trim();
+    if (partial && activeThreadId) {
+      setActiveThread((prev) =>
+        prev && prev.id === activeThreadId
+          ? {
+              ...prev,
+              messages: [
+                ...(prev.messages ?? []),
+                {
+                  id: `tmp-stopped-${Date.now()}`,
+                  sender: "ai" as const,
+                  sender_name: "Wings 助手",
+                  timestamp: "已停止",
+                  text: partial,
+                  fact_summary_card: null,
+                  action_confirm: null,
+                  created_at: new Date().toISOString(),
+                },
+              ],
+            }
+          : prev,
+      );
+    }
+    clearTraceAndTypewriter();
+    setSendingMessage(false);
+    showToast("已停止生成", "warn");
+  }, [activeThreadId, clearTraceAndTypewriter, showToast, typewriter.displayedText]);
+
   const handleSendMessage = useCallback(
     async (threadId: string, text: string) => {
       if (!activeThread || activeThread.id !== threadId) {
@@ -373,12 +488,19 @@ export function App() {
       const controller = new AbortController();
       streamAbortRef.current = controller;
 
+      clearTraceAndTypewriter();
+      traceStartedAtRef.current = Date.now();
+      setTraceElapsedSeconds(0);
       setSendingMessage(true);
-      setStreamingReplyText("");
-      setThinkingText(
+      upsertTraceStep(
         isCopilot
           ? "正在只读检索业务记录与合规口径…"
           : "正在处理你的指令并复检合规边界…",
+        {
+          stepId: "init",
+          status: "running",
+          kind: "thinking",
+        },
       );
       setActiveThread((prev) =>
         prev && prev.id === threadId
@@ -401,6 +523,83 @@ export function App() {
         copilotDraft: null,
       };
 
+      let deltaStartedInTurn = false;
+      const handleDelta = (chunk: string) => {
+        if (!deltaStartedInTurn) {
+          deltaStartedInTurn = true;
+          setHasDeltaStarted(true);
+          markRunningStepsDone();
+        }
+        typewriter.enqueueDelta(chunk);
+      };
+
+      const finishPlayback = (finalThread: WorkThreadDetail, nextDraft: CopilotDraftPayload | null) =>
+        new Promise<void>((resolve) => {
+          if (controller.signal.aborted) {
+            resolve();
+            return;
+          }
+          const aiMessages = (finalThread.messages ?? []).filter((m) => m.sender === "ai");
+          const finalAiMsg = aiMessages[aiMessages.length - 1] ?? null;
+          const finalAiText = finalAiMsg?.text ?? "";
+          const finalElapsed =
+            traceStartedAtRef.current !== null
+              ? (Date.now() - traceStartedAtRef.current) / 1000
+              : 0;
+
+          if (!deltaStartedInTurn && finalAiText) {
+            setHasDeltaStarted(true);
+            markRunningStepsDone();
+          }
+
+          const onAbort = () => resolve();
+          controller.signal.addEventListener("abort", onAbort, { once: true });
+
+          typewriter.finishWithFinalText(finalAiText, () => {
+            controller.signal.removeEventListener("abort", onAbort);
+            if (controller.signal.aborted) {
+              resolve();
+              return;
+            }
+            const finalSteps = activeTraceStepsRef.current.map((s) => ({
+              ...s,
+              status: "done" as const,
+            }));
+            if (finalAiMsg && finalSteps.length > 0) {
+              setCompletedTracesByMsgId((prev) => ({
+                ...prev,
+                [finalAiMsg.id]: { steps: finalSteps, elapsedSeconds: finalElapsed },
+              }));
+            }
+            clearTraceAndTypewriter();
+            setActiveThreadId(finalThread.id);
+            setActiveThread(finalThread);
+            if (isCopilot) {
+              setCopilotDrafts((prev) => ({
+                ...prev,
+                [threadId]: nextDraft,
+              }));
+              if (nextDraft) {
+                setCopilotDraftTexts((prev) => ({
+                  ...prev,
+                  [threadId]: nextDraft.rewritten_text,
+                }));
+              }
+            } else if (
+              finalThread.draft &&
+              finalThread.draft.content !== previousDraftContent
+            ) {
+              setDraftOverrides((prev) => {
+                const next = { ...prev };
+                delete next[threadId];
+                return next;
+              });
+            }
+            void refreshThreadLists(searchQuery);
+            resolve();
+          });
+        });
+
       try {
         if (isCopilot) {
           await streamCopilotMessage(threadId, trimmed, {
@@ -408,13 +607,10 @@ export function App() {
             onUnauthorized: () => {
               streamOutcome.unauthorized = true;
             },
-            onProgress: (stepText) => {
-              setThinkingText(stepText);
+            onProgress: (stepText, meta) => {
+              upsertTraceStep(stepText, meta);
             },
-            onDelta: (chunk) => {
-              setThinkingText(null);
-              setStreamingReplyText((prev) => prev + chunk);
-            },
+            onDelta: handleDelta,
             onDone: (updatedThread, nextDraft) => {
               streamOutcome.thread = updatedThread;
               streamOutcome.copilotDraft = nextDraft;
@@ -436,21 +632,7 @@ export function App() {
             return;
           }
 
-          const finalThread = streamOutcome.thread;
-          const finalDraft = streamOutcome.copilotDraft;
-          setStreamingReplyText("");
-          setActiveThread(finalThread);
-          setCopilotDrafts((prev) => ({
-            ...prev,
-            [threadId]: finalDraft,
-          }));
-          if (finalDraft) {
-            setCopilotDraftTexts((prev) => ({
-              ...prev,
-              [threadId]: finalDraft.rewritten_text,
-            }));
-          }
-          await refreshThreadLists(searchQuery);
+          await finishPlayback(streamOutcome.thread, streamOutcome.copilotDraft);
           return;
         }
 
@@ -459,13 +641,10 @@ export function App() {
           onUnauthorized: () => {
             streamOutcome.unauthorized = true;
           },
-          onProgress: (stepText) => {
-            setThinkingText(stepText);
+          onProgress: (stepText, meta) => {
+            upsertTraceStep(stepText, meta);
           },
-          onDelta: (chunk) => {
-            setThinkingText(null);
-            setStreamingReplyText((prev) => prev + chunk);
-          },
+          onDelta: handleDelta,
           onDone: (updatedThread) => {
             streamOutcome.thread = updatedThread;
           },
@@ -486,46 +665,34 @@ export function App() {
           return;
         }
 
-        const updatedThread = streamOutcome.thread;
-        setStreamingReplyText("");
-        if (
-          updatedThread.draft &&
-          updatedThread.draft.content !== previousDraftContent
-        ) {
-          setDraftOverrides((prev) => {
-            const next = { ...prev };
-            delete next[threadId];
-            return next;
-          });
-        }
-        setActiveThreadId(updatedThread.id);
-        setActiveThread(updatedThread);
-        await refreshThreadLists(searchQuery);
+        await finishPlayback(streamOutcome.thread, null);
       } finally {
         if (streamAbortRef.current === controller) {
           streamAbortRef.current = null;
         }
         setSendingMessage(false);
-        setThinkingText(null);
-        setStreamingReplyText("");
+        clearTraceAndTypewriter();
       }
     },
     [
       activeThread,
+      clearTraceAndTypewriter,
       currentStaff?.display_name,
       loadThreadDetail,
+      markRunningStepsDone,
       refreshThreadLists,
       searchQuery,
       sendingMessage,
       showToast,
+      typewriter,
+      upsertTraceStep,
     ],
   );
 
   const handleLogout = useCallback(async () => {
     streamAbortRef.current?.abort();
     streamAbortRef.current = null;
-    setThinkingText(null);
-    setStreamingReplyText("");
+    clearTraceAndTypewriter();
     await logoutStaff();
     setCurrentStaff(null);
     setPendingThreads([]);
@@ -536,8 +703,8 @@ export function App() {
     setDraftOverrides({});
     setCopilotDrafts({});
     setCopilotDraftTexts({});
-    setThinkingText(null);
-  }, []);
+    setCompletedTracesByMsgId({});
+  }, [clearTraceAndTypewriter]);
 
   if (staffChecking) {
     return (
@@ -598,9 +765,13 @@ export function App() {
           draftOverride={activeDraftOverride}
           copilotDraft={activeCopilotDraft}
           copilotDraftText={activeCopilotDraftText}
-          thinkingText={thinkingText}
-          streamingReplyText={streamingReplyText}
+          streamingReplyText={typewriter.displayedText}
+          activeTraceSteps={activeTraceSteps}
+          traceElapsedSeconds={traceElapsedSeconds}
+          hasDeltaStarted={hasDeltaStarted}
+          completedTracesByMsgId={completedTracesByMsgId}
           sendingMessage={sendingMessage}
+          onStopStreaming={handleStopStreaming}
           onOpenMobileSidebar={() => setSidebarOpenMobile((v) => !v)}
           onToggleEvidence={handleToggleEvidence}
           onUpdateDraftText={handleUpdateDraftText}

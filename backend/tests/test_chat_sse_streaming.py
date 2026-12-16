@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from wings.agent_workflow import (
+    CopilotAssistantDraft,
     IncrementalJsonStringFieldExtractor,
     SafeReplyDeltaEmitter,
 )
@@ -28,10 +29,17 @@ from wings.delivery_and_audit import AgentRunTraceRecord, OutboundMessageRecord
 from wings.domain_ledger import reset_sandbox_ledger
 from wings.model_gateway import (
     FakeLLMProviderAdapter,
+    GatewayMessage,
+    GatewayRequest,
+    InMemorySpendReader,
+    ModelGateway,
+    ModelTier,
     ProviderName,
     ScriptedResponse,
     TokenUsage,
     ToolCall,
+    load_pricing_catalog,
+    load_routing_config,
 )
 from wings.model_gateway.demo_fake import build_deterministic_demo_fake_handler
 from wings.shared import PiiRedactor
@@ -191,6 +199,14 @@ async def test_copilot_stream_emits_progress_deltas_done_and_persists_trace(
         assert "delta" in types
         assert types[-1] == "done"
 
+        progress_events = [e for e in events if e["type"] == "progress"]
+        assert any(
+            e.get("kind") == "tool" and e.get("status") == "running" for e in progress_events
+        )
+        assert any(
+            e.get("kind") == "tool" and e.get("status") == "done" for e in progress_events
+        )
+
         deltas_joined = "".join(e["text"] for e in events if e["type"] == "delta")
         done_event = events[-1]
         assert done_event["thread"]["id"] == thread_id
@@ -327,3 +343,120 @@ async def test_thread_command_stream_emits_progress_deltas_and_never_auto_sends(
             .all()
         )
         assert outbounds == []
+
+
+async def test_gateway_invoke_structured_forwards_text_and_reasoning_deltas_without_copy_bug() -> (
+    None
+):
+    text_chunks: list[str] = []
+    reasoning_chunks: list[str] = []
+
+    async def _on_text(chunk: str) -> None:
+        text_chunks.append(chunk)
+
+    async def _on_reasoning(chunk: str) -> None:
+        reasoning_chunks.append(chunk)
+
+    adapter = FakeLLMProviderAdapter(
+        provider_name=ProviderName.DOUBAO_ARK,
+        script=[
+            ScriptedResponse(
+                reasoning_content="INTERNAL_SECRET_THOUGHT_DO_NOT_LEAK",
+                content=json.dumps(
+                    {
+                        "reply_text": "这是结构化阶段直接流式吐出的回复正文内容。",
+                        "mode": "factual_lookup",
+                        "subtitle": "结构化流式验证",
+                        "risk_level": "low",
+                    },
+                    ensure_ascii=False,
+                ),
+                usage=TokenUsage(input_tokens=50, output_tokens=30),
+            )
+        ],
+    )
+    gateway = ModelGateway(
+        routing=load_routing_config(CONFIG_DIR / "model_routing.yaml"),
+        pricing=load_pricing_catalog(CONFIG_DIR / "pricing_catalog.yaml"),
+        adapters={ProviderName.DOUBAO_ARK: adapter},
+        spend_reader=InMemorySpendReader(),
+    )
+
+    result = await gateway.invoke_structured(
+        GatewayRequest(
+            tier=ModelTier.REASONING,
+            messages=[GatewayMessage(role="user", content="查一下")],
+            on_text_delta=_on_text,
+            on_reasoning_delta=_on_reasoning,
+        ),
+        CopilotAssistantDraft,
+    )
+    assert result.degradation_stage == "strict_schema"
+    assert "结构化阶段" in result.parsed.reply_text
+    assert len(text_chunks) >= 2
+    assert "".join(text_chunks).startswith('{"reply_text":')
+    assert reasoning_chunks == ["INTERNAL_SECRET_THOUGHT_DO_NOT_LEAK"]
+
+
+async def test_copilot_stream_emits_reasoning_progress_and_structured_fallback_deltas(
+    sse_test_db: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    db_url, _ = sse_test_db
+    adapter = FakeLLMProviderAdapter(
+        provider_name=ProviderName.DOUBAO_ARK,
+        script=[
+            # First step emits reasoning + non-JSON prose -> falls back to invoke_structured
+            ScriptedResponse(
+                reasoning_content="RAW_INTERNAL_CHAIN_OF_THOUGHT_XYZ doubao-1-5",
+                content="让我先整理为标准答复。",
+                usage=TokenUsage(input_tokens=40, output_tokens=15),
+            ),
+            # Structured stage emits JSON with reply_text first
+            ScriptedResponse(
+                content=json.dumps(
+                    {
+                        "reply_text": (
+                            "已为您核实近 7 天排班记录与结算状态，所有班次考勤均已确认正常发放。"
+                        ),
+                        "mode": "factual_lookup",
+                        "subtitle": "结构化降级流式",
+                        "risk_level": "low",
+                    },
+                    ensure_ascii=False,
+                ),
+                usage=TokenUsage(input_tokens=60, output_tokens=35),
+            ),
+        ],
+    )
+    app = _make_app(db_url, adapter)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        login = await client.post(
+            "/api/v1/auth/login",
+            json={"account": "lin.xiao@wings-hr.cn", "password": "wings-staff-123"},
+        )
+        assert login.status_code == 200
+
+        created = await client.post("/api/v1/workspace/threads", json={})
+        assert created.status_code == 201
+        thread_id = created.json()["id"]
+
+        resp = await client.post(
+            f"/api/v1/workspace/copilot/{thread_id}/messages/stream",
+            json={"content": "查一下最近排班情况"},
+        )
+        assert resp.status_code == 200
+
+        events = _parse_sse_events(resp.text)
+        progress_events = [e for e in events if e["type"] == "progress"]
+        reasoning_steps = [e for e in progress_events if e.get("step_id") == "reasoning"]
+        assert any(e.get("status") == "running" for e in reasoning_steps)
+        assert any(e.get("status") == "done" for e in reasoning_steps)
+
+        deltas_joined = "".join(e["text"] for e in events if e["type"] == "delta")
+        assert "已为您核实近 7 天排班记录与结算状态" in deltas_joined
+        assert "RAW_INTERNAL_CHAIN_OF_THOUGHT_XYZ" not in resp.text
+        assert "doubao-1-5" not in resp.text
+        assert events[-1]["type"] == "done"

@@ -5,12 +5,15 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Awaitable, Callable, Sequence
-from typing import Literal
+from typing import Any, Literal
 
 from wings.shared import PiiRedactor
 
 ProgressCallback = Callable[[str], Awaitable[None]]
 DeltaCallback = Callable[[str], Awaitable[None]]
+StepStatus = Literal["running", "done"]
+StepKind = Literal["thinking", "tool", "writing"]
+StepEventCallback = Callable[[dict[str, Any]], Awaitable[None]]
 
 TOOL_PROGRESS_LABELS: dict[str, str] = {
     "search_workers_read_only": "正在检索零工档案与站点头像…",
@@ -24,6 +27,46 @@ TOOL_PROGRESS_LABELS: dict[str, str] = {
     "get_high_risk_pending_overview": "正在汇总当前高危待确认事项…",
     "search_compliance_rules": "正在对照用工合规规则与地方口径…",
 }
+
+TOOL_DONE_LABELS: dict[str, str] = {
+    "search_workers_read_only": "已检索零工档案与站点信息",
+    "get_worker_recent_shifts_and_payouts": "已核对近 7 天班次与结算明细",
+    "get_worker_shift_attendance": "已核对排班与实际打卡记录",
+    "get_worker_payout_breakdown": "已核对报酬、加班补贴与扣款明细",
+    "get_worker_engagement_summary": "已核对零工履约与签约状态",
+    "get_settlement_batch_summary": "已核验企业结算批次与异常项",
+    "get_settlement_batch_audit": "已核验企业结算批次“四流合一”明细",
+    "get_client_compliance_profile": "已核对用工企业合规档案",
+    "get_high_risk_pending_overview": "已汇总当前高危待确认事项",
+    "search_compliance_rules": "已对照用工合规规则与地方口径",
+}
+
+
+async def emit_step_event(
+    *,
+    step_id: str,
+    label: str,
+    status: StepStatus,
+    kind: StepKind,
+    on_step: StepEventCallback | None = None,
+    on_progress: ProgressCallback | None = None,
+    detail: str | None = None,
+) -> None:
+    """Emit a structured business-readable progress step, falling back to plain on_progress."""
+    if on_step is not None:
+        event: dict[str, Any] = {
+            "type": "progress",
+            "text": label,
+            "step_id": step_id,
+            "status": status,
+            "kind": kind,
+        }
+        if detail:
+            event["detail"] = detail
+        await on_step(event)
+        return
+    if on_progress is not None and status == "running":
+        await on_progress(label)
 
 _SIMPLE_ESCAPES: dict[str, str] = {
     '"': '"',
@@ -116,7 +159,7 @@ class IncrementalJsonStringFieldExtractor:
 class SafeReplyDeltaEmitter:
     """Redact streamed reply_text prose with a small lookahead window before sending deltas."""
 
-    _HOLDBACK_CHARS = 24
+    _HOLDBACK_CHARS = 20
 
     def __init__(
         self,

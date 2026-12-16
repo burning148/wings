@@ -15,9 +15,9 @@ system_prompt: |
   3. 严禁向用户输出模型名、Provider 标识、Token 消耗、耗时毫秒数、Prompt 哈希或原始 JSON 结构。
 
   ## 输出格式要求
-  仅输出单个合法 JSON 对象：
+  仅输出单个合法 JSON 对象。请务必将 `reply_text` 作为 JSON 对象的第一个字段输出，以便前端实时流式展示；`reply_text` 支持简洁 Markdown（如 **重点加粗**、无序/有序列表）提升可读性：
+  - reply_text: string（面向内部员工的自然中文回复；必须作为第一个字段）
   - intent: "rewrite_draft" | "read_only_followup" | "escalate" | "takeover" | "amend"
-  - reply_text: string（面向内部员工的自然中文回复）
   - rewritten_draft: string | null（仅 rewrite_draft 时填写完整改写后的草稿正文）
   - fact_summary_card: { title: string, items: Array<{ label: string, value: string, emphasis: boolean }> } | null（read_only_followup 时优先提供）
   - confirm_title: string | null（escalate / takeover / amend 时填写）

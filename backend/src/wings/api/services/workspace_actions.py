@@ -19,6 +19,7 @@ from wings.agent_workflow import (
     ComplianceReviewRunInput,
     DeltaCallback,
     ProgressCallback,
+    StepEventCallback,
     ThreadCommandGuardError,
     TicketTurnInput,
     TicketWorkflowDependencies,
@@ -378,6 +379,7 @@ class WorkspaceActionService:
         payload: SendThreadMessageRequest,
         on_progress: ProgressCallback | None = None,
         on_delta: DeltaCallback | None = None,
+        on_step: StepEventCallback | None = None,
     ) -> WorkspaceThreadMutationResponse:
         """Orchestrate natural-language chat-as-action commands on Ticket/ComplianceReview."""
         cleaned_content = payload.content.strip()
@@ -549,6 +551,7 @@ class WorkspaceActionService:
                 audit_repo=deps.audit_repo,
                 on_progress=on_progress,
                 on_delta=on_delta,
+                on_step=on_step,
             )
         except ThreadCommandGuardError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
@@ -729,6 +732,9 @@ class WorkspaceActionService:
             async def _on_progress(text: str) -> None:
                 await queue.put({"type": "progress", "text": text})
 
+            async def _on_step(event: dict[str, Any]) -> None:
+                await queue.put(event)
+
             async def _on_delta(text: str) -> None:
                 await queue.put({"type": "delta", "text": text})
 
@@ -740,6 +746,7 @@ class WorkspaceActionService:
                         payload=payload,
                         on_progress=_on_progress,
                         on_delta=_on_delta,
+                        on_step=_on_step,
                     )
                     await queue.put(
                         {
@@ -756,11 +763,10 @@ class WorkspaceActionService:
 
             task = asyncio.create_task(_runner())
             try:
-                while True:
-                    item = await queue.get()
-                    if item is None:
-                        break
-                    yield format_sse_frame(item)
+                async for chunk in stream_ag_ui_sse(
+                    queue, keepalive_seconds=self._keepalive_seconds
+                ):
+                    yield chunk
             finally:
                 if not task.done():
                     task.cancel()

@@ -109,6 +109,7 @@ def build_workspace_router(
             headers={
                 "Cache-Control": "no-cache",
                 "Connection": "keep-alive",
+                "Content-Encoding": "identity",
                 "X-Accel-Buffering": "no",
             },
         )
@@ -174,6 +175,7 @@ def build_workspace_router(
             headers={
                 "Cache-Control": "no-cache",
                 "Connection": "keep-alive",
+                "Content-Encoding": "identity",
                 "X-Accel-Buffering": "no",
             },
         )

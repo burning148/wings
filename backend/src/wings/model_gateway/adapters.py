@@ -271,6 +271,10 @@ async def _stream_with_segmented_timeouts(
                         await maybe_awaitable
             if thinking_delta:
                 reasoning_parts.append(thinking_delta)
+                if invocation.on_reasoning_delta is not None:
+                    maybe_reasoning = invocation.on_reasoning_delta(thinking_delta)
+                    if inspect.isawaitable(maybe_reasoning):
+                        await maybe_reasoning
             if block_sig:
                 thought_signature = block_sig
 
@@ -278,6 +282,10 @@ async def _stream_with_segmented_timeouts(
             ark_reasoning = add_kwargs.get("reasoning_content")
             if isinstance(ark_reasoning, str) and ark_reasoning:
                 reasoning_parts.append(ark_reasoning)
+                if invocation.on_reasoning_delta is not None:
+                    maybe_ark_reasoning = invocation.on_reasoning_delta(ark_reasoning)
+                    if inspect.isawaitable(maybe_ark_reasoning):
+                        await maybe_ark_reasoning
             kw_sig = add_kwargs.get("thought_signature")
             if isinstance(kw_sig, str) and kw_sig:
                 thought_signature = kw_sig
@@ -650,7 +658,18 @@ class FakeLLMProviderAdapter:
         self._queue.extend(items)
 
     async def invoke(self, invocation: ProviderInvocation) -> ProviderResponse:
-        self.recorded_invocations.append(invocation.model_copy(deep=True))
+        self.recorded_invocations.append(
+            invocation.model_copy(
+                deep=False,
+                update={
+                    "messages": [m.model_copy(deep=True) for m in invocation.messages],
+                    "tools": [t.model_copy(deep=True) for t in invocation.tools],
+                    "metadata": dict(invocation.metadata),
+                    "on_text_delta": None,
+                    "on_reasoning_delta": None,
+                },
+            )
+        )
 
         outcome: ScriptedOutcome
         if self._queue:
@@ -672,6 +691,11 @@ class FakeLLMProviderAdapter:
 
         if isinstance(outcome, ScriptedError):
             raise outcome.error
+
+        if outcome.reasoning_content and invocation.on_reasoning_delta is not None:
+            maybe_reasoning = invocation.on_reasoning_delta(outcome.reasoning_content)
+            if inspect.isawaitable(maybe_reasoning):
+                await maybe_reasoning
 
         if outcome.content and not outcome.tool_calls and invocation.on_text_delta is not None:
             step = 18

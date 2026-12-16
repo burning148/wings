@@ -146,6 +146,9 @@ class GatewayRequest(BaseModel):
     on_text_delta: Callable[[str], Awaitable[None] | None] | None = Field(
         default=None, exclude=True
     )
+    on_reasoning_delta: Callable[[str], Awaitable[None] | None] | None = Field(
+        default=None, exclude=True
+    )
 
 
 class ProviderInvocation(BaseModel):
@@ -167,6 +170,9 @@ class ProviderInvocation(BaseModel):
     timeout_policy: TimeoutPolicy = Field(default_factory=TimeoutPolicy)
     metadata: dict[str, Any] = Field(default_factory=dict)
     on_text_delta: Callable[[str], Awaitable[None] | None] | None = Field(
+        default=None, exclude=True
+    )
+    on_reasoning_delta: Callable[[str], Awaitable[None] | None] | None = Field(
         default=None, exclude=True
     )
 

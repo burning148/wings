@@ -1,21 +1,26 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  ArrowDown,
   ArrowUp,
   Check,
   Copy,
   Info,
   ShieldCheck,
   Sparkles,
+  Square,
 } from "lucide-react";
 import type { CopilotDraftPayload } from "../api/copilot";
+import type { AgentTraceStep } from "../api/sse";
 import {
   type WorkThreadDetail,
   type WorkspaceActionConfirm,
 } from "../api/workspace";
 import { ActionConfirmCard } from "./ActionConfirmCard";
+import { AgentProcessTrace } from "./AgentProcessTrace";
 import { CopilotEmptyState } from "./CopilotEmptyState";
 import { EvidenceCollapse } from "./EvidenceCollapse";
 import { InlineDraftCard } from "./InlineDraftCard";
+import { MarkdownMessage } from "./MarkdownMessage";
 
 interface WorkspaceCanvasProps {
   activeThread: WorkThreadDetail | null;
@@ -27,9 +32,13 @@ interface WorkspaceCanvasProps {
   draftOverride: { content: string; editedByHuman: boolean } | null;
   copilotDraft?: CopilotDraftPayload | null;
   copilotDraftText?: string;
-  thinkingText?: string | null;
   streamingReplyText?: string;
+  activeTraceSteps?: AgentTraceStep[];
+  traceElapsedSeconds?: number;
+  hasDeltaStarted?: boolean;
+  completedTracesByMsgId?: Record<string, { steps: AgentTraceStep[]; elapsedSeconds: number }>;
   sendingMessage?: boolean;
+  onStopStreaming?: () => void;
   onOpenMobileSidebar: () => void;
   onToggleEvidence: (threadId: string) => void;
   onUpdateDraftText: (threadId: string, content: string) => void;
@@ -55,9 +64,13 @@ export function WorkspaceCanvas({
   draftOverride,
   copilotDraft,
   copilotDraftText,
-  thinkingText,
   streamingReplyText = "",
+  activeTraceSteps = [],
+  traceElapsedSeconds = 0,
+  hasDeltaStarted = false,
+  completedTracesByMsgId = {},
   sendingMessage = false,
+  onStopStreaming,
   onOpenMobileSidebar,
   onToggleEvidence,
   onUpdateDraftText,
@@ -70,15 +83,12 @@ export function WorkspaceCanvas({
 }: WorkspaceCanvasProps) {
   const [composer, setComposer] = useState("");
   const [copiedDraft, setCopiedDraft] = useState(false);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
 
-  const handleSubmit = (event: FormEvent) => {
-    event.preventDefault();
-    if (!activeThread || activeThread.read_only_reason || sendingMessage || !composer.trim()) {
-      return;
-    }
-    onSendMessage(activeThread.id, composer.trim());
-    setComposer("");
-  };
+  const streamRef = useRef<HTMLDivElement | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const isAtBottomRef = useRef(true);
 
   const draftContent = draftOverride?.content ?? activeThread?.draft?.content ?? "";
   const draftEditedByHuman =
@@ -86,6 +96,64 @@ export function WorkspaceCanvas({
   const messages = activeThread?.messages ?? [];
   const evidenceItems = activeThread?.evidence_items ?? [];
   const evidenceSummary = activeThread?.evidence_summary ?? "";
+
+  useEffect(() => {
+    isAtBottomRef.current = true;
+    setShowScrollBottom(false);
+    const el = streamRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [activeThread?.id]);
+
+  useEffect(() => {
+    const el = streamRef.current;
+    if (!el || !isAtBottomRef.current) {
+      return;
+    }
+    el.scrollTop = el.scrollHeight;
+  }, [messages.length, streamingReplyText, activeTraceSteps.length]);
+
+  const handleStreamScroll = () => {
+    const el = streamRef.current;
+    if (!el) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    isAtBottomRef.current = atBottom;
+    setShowScrollBottom(!atBottom);
+  };
+
+  const scrollToBottom = (behavior: ScrollBehavior = "smooth") => {
+    const el = streamRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior });
+    isAtBottomRef.current = true;
+    setShowScrollBottom(false);
+  };
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!activeThread || activeThread.read_only_reason || sendingMessage || !composer.trim()) {
+      return;
+    }
+    isAtBottomRef.current = true;
+    setShowScrollBottom(false);
+    onSendMessage(activeThread.id, composer.trim());
+    setComposer("");
+  };
+
+  const handleCopyMessage = async (msgId: string, text: string) => {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(text);
+      }
+      setCopiedMsgId(msgId);
+      window.setTimeout(() => {
+        setCopiedMsgId((curr) => (curr === msgId ? null : curr));
+      }, 1800);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
 
   return (
     <main className="ws-main" data-testid="workspace-canvas">
@@ -135,14 +203,21 @@ export function WorkspaceCanvas({
         </div>
       ) : (
         <>
-          <div className="ws-stream scroll-y">
+          <div
+            ref={streamRef}
+            className="ws-stream scroll-y"
+            onScroll={handleStreamScroll}
+          >
             <div className="ws-column">
               {activeThread.category === "Copilot" &&
               messages.length === 0 &&
-              !thinkingText &&
+              activeTraceSteps.length === 0 &&
               !streamingReplyText ? (
                 <CopilotEmptyState
-                  onSelectStarter={(starter) => onSendMessage(activeThread.id, starter)}
+                  onSelectStarter={(starter) => {
+                    isAtBottomRef.current = true;
+                    onSendMessage(activeThread.id, starter);
+                  }}
                   disabled={sendingMessage}
                 />
               ) : (
@@ -165,61 +240,112 @@ export function WorkspaceCanvas({
                   )}
 
                   <div className="ws-msg-list">
-                    {messages.map((msg) => (
-                      <div key={msg.id} className={`ws-msg is-${msg.sender}`}>
-                        {msg.sender === "system" ? (
-                          <div className="ws-sys-notice">
-                            <Check size={14} />
-                            <span>{msg.text}</span>
-                          </div>
-                        ) : (
-                          <>
-                            <div className="ws-msg-author">
-                              <span>{msg.sender_name}</span>
-                              <small>{msg.timestamp}</small>
+                    {messages.map((msg) => {
+                      const completedTrace = completedTracesByMsgId[msg.id];
+                      return (
+                        <div key={msg.id} className={`ws-msg is-${msg.sender}`}>
+                          {msg.sender === "system" ? (
+                            <div className="ws-sys-notice">
+                              <Check size={14} />
+                              <span>{msg.text}</span>
                             </div>
-                            <div className="ws-msg-body">{msg.text}</div>
-
-                            {msg.fact_summary_card && (
-                              <div className="ws-fact-card">
-                                <div className="ws-fact-title">
-                                  {msg.fact_summary_card.title}
-                                </div>
-                                <div className="ws-fact-grid">
-                                  {(msg.fact_summary_card.items ?? []).map((pair) => (
-                                    <div key={pair.label} className="ws-fact-cell">
-                                      <span>{pair.label}</span>
-                                      <strong className={pair.emphasis ? "is-emphasis" : ""}>
-                                        {pair.value}
-                                      </strong>
-                                    </div>
-                                  ))}
-                                </div>
+                          ) : (
+                            <>
+                              <div className="ws-msg-author">
+                                <span>{msg.sender_name}</span>
+                                <small>{msg.timestamp}</small>
                               </div>
-                            )}
 
-                            {msg.action_confirm && (
-                              <ActionConfirmCard
-                                confirm={msg.action_confirm}
-                                resolving={resolvingConfirmId === msg.action_confirm.id}
-                                disabled={
-                                  Boolean(activeThread.read_only_reason) ||
-                                  (resolvingConfirmId !== null &&
-                                    resolvingConfirmId !== msg.action_confirm.id)
-                                }
-                                onConfirm={() =>
-                                  onResolveConfirmCard(
-                                    activeThread.id,
-                                    msg.action_confirm!.id,
-                                    msg.action_confirm!.kind,
-                                  )
-                                }
-                              />
-                            )}
-                          </>
-                        )}
-                      </div>
-                    ))}
+                              {msg.sender === "ai" && completedTrace && (
+                                <AgentProcessTrace
+                                  steps={completedTrace.steps}
+                                  isRunning={false}
+                                  elapsedSeconds={completedTrace.elapsedSeconds}
+                                  defaultExpanded={false}
+                                />
+                              )}
+
+                              {msg.sender === "ai" ? (
+                                <div className="ws-msg-body">
+                                  <MarkdownMessage content={msg.text} />
+                                </div>
+                              ) : (
+                                <div className="ws-msg-body">{msg.text}</div>
+                              )}
+
+                              {msg.sender === "ai" && msg.text.trim() && (
+                                <div className="ws-msg-actions">
+                                  <button
+                                    type="button"
+                                    className="ws-msg-copy-btn"
+                                    onClick={() => void handleCopyMessage(msg.id, msg.text)}
+                                    aria-label="复制回复内容"
+                                  >
+                                    {copiedMsgId === msg.id ? (
+                                      <>
+                                        <Check size={12} />
+                                        <span>已复制</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Copy size={12} />
+                                        <span>复制内容</span>
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                              )}
+
+                              {msg.fact_summary_card && (
+                                <div className="ws-fact-card">
+                                  <div className="ws-fact-title">
+                                    {msg.fact_summary_card.title}
+                                  </div>
+                                  <div className="ws-fact-grid">
+                                    {(msg.fact_summary_card.items ?? []).map((pair) => (
+                                      <div key={pair.label} className="ws-fact-cell">
+                                        <span>{pair.label}</span>
+                                        <strong className={pair.emphasis ? "is-emphasis" : ""}>
+                                          {pair.value}
+                                        </strong>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              {msg.action_confirm && (
+                                <ActionConfirmCard
+                                  confirm={msg.action_confirm}
+                                  resolving={resolvingConfirmId === msg.action_confirm.id}
+                                  disabled={
+                                    Boolean(activeThread.read_only_reason) ||
+                                    (resolvingConfirmId !== null &&
+                                      resolvingConfirmId !== msg.action_confirm.id)
+                                  }
+                                  onConfirm={() =>
+                                    onResolveConfirmCard(
+                                      activeThread.id,
+                                      msg.action_confirm!.id,
+                                      msg.action_confirm!.kind,
+                                    )
+                                  }
+                                />
+                              )}
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {activeTraceSteps.length > 0 && (
+                      <AgentProcessTrace
+                        steps={activeTraceSteps}
+                        isRunning={sendingMessage && !hasDeltaStarted}
+                        elapsedSeconds={traceElapsedSeconds}
+                        defaultExpanded={!hasDeltaStarted}
+                      />
+                    )}
 
                     {streamingReplyText && (
                       <div className="ws-msg is-ai" data-testid="streaming-ai-message">
@@ -228,16 +354,8 @@ export function WorkspaceCanvas({
                           <small>正在回复</small>
                         </div>
                         <div className="ws-msg-body">
-                          {streamingReplyText}
-                          <span className="ws-stream-cursor" aria-hidden="true" />
+                          <MarkdownMessage content={streamingReplyText} streaming />
                         </div>
-                      </div>
-                    )}
-
-                    {thinkingText && (
-                      <div className="ws-thinking-line" data-testid="workspace-thinking-line">
-                        <span className="ws-thinking-dot" aria-hidden="true" />
-                        <span>{thinkingText}</span>
                       </div>
                     )}
                   </div>
@@ -352,14 +470,39 @@ export function WorkspaceCanvas({
             </div>
           </div>
 
+          {showScrollBottom && (
+            <button
+              type="button"
+              className="ws-scroll-bottom-btn"
+              aria-label="回到底部"
+              onClick={() => scrollToBottom("smooth")}
+            >
+              <ArrowDown size={15} />
+            </button>
+          )}
+
           <div className="ws-composer-wrap">
-            <form className="ws-composer-pill" onSubmit={handleSubmit}>
-              <input
-                type="text"
+            <form ref={formRef} className="ws-composer-pill" onSubmit={handleSubmit}>
+              <label htmlFor="workspace-composer-input" className="ws-sr-only">
+                输入工作指令或问题
+              </label>
+              <textarea
+                id="workspace-composer-input"
+                className="ws-composer-input"
                 data-testid="workspace-composer-input"
+                rows={1}
                 value={composer}
                 disabled={Boolean(activeThread.read_only_reason) || sendingMessage}
                 onChange={(e) => setComposer(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+                      return;
+                    }
+                    formRef.current?.requestSubmit();
+                  }
+                }}
                 placeholder={
                   activeThread.read_only_reason
                     ? "当前工作会话为只读状态，不可发起操作指令"
@@ -368,17 +511,29 @@ export function WorkspaceCanvas({
                       : "直接输入问题、粘贴招聘文案，或让 AI 追加更正说明…"
                 }
               />
-              <button
-                type="submit"
-                className="ws-send-circle"
-                data-testid="workspace-composer-send"
-                disabled={
-                  Boolean(activeThread.read_only_reason) || sendingMessage || !composer.trim()
-                }
-                aria-label="发送指令"
-              >
-                <ArrowUp size={16} />
-              </button>
+              {sendingMessage && onStopStreaming ? (
+                <button
+                  type="button"
+                  className="ws-send-circle is-stop"
+                  data-testid="workspace-composer-stop"
+                  onClick={onStopStreaming}
+                  aria-label="停止生成"
+                >
+                  <Square size={12} fill="currentColor" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  className="ws-send-circle"
+                  data-testid="workspace-composer-send"
+                  disabled={
+                    Boolean(activeThread.read_only_reason) || sendingMessage || !composer.trim()
+                  }
+                  aria-label="发送指令"
+                >
+                  <ArrowUp size={16} />
+                </button>
+              )}
             </form>
           </div>
         </>

@@ -12,10 +12,10 @@ system_prompt: |
   5. 对于即席粘贴的招聘启事或管理话术合规预审，须结合合规规则库指出每处违规片段与法条依据，并给出逐条改写前后对比（diffs）及可直接复制使用的合规改写文案（rewritten_text）。
 
   ## 输出格式要求
-  完成只读查证后，仅输出单个合法 JSON 对象：
+  完成只读查证后，仅输出单个合法 JSON 对象。请务必将 `reply_text` 作为 JSON 对象的第一个字段输出，以便前端实时流式展示；`reply_text` 支持简洁 Markdown（如 **重点加粗**、无序/有序列表）提升可读性：
+  - reply_text: string（面向内部员工的自然中文结论，不含真实 PII 与工程调试信息；必须作为第一个字段）
   - mode: "factual_lookup" | "ad_hoc_compliance"
   - subtitle: string（不超过24字的中文副标题，如“跨主体只读查证”或“即席合规预审”）
-  - reply_text: string（面向内部员工的自然中文结论，不含真实 PII 与工程调试信息）
   - fact_summary_card: { title: string, items: Array<{ label: string, value: string, emphasis: boolean }> } | null
   - risk_level: "low" | "medium" | "high"
   - diffs: Array<{ original: string, rewritten: string, reason: string }>（非合规改写场景为空数组）

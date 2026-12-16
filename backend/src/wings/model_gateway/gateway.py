@@ -249,6 +249,7 @@ class ModelGateway:
                 timeout_policy=self._timeout_policy,
                 metadata=dict(request.metadata),
                 on_text_delta=request.on_text_delta,
+                on_reasoning_delta=request.on_reasoning_delta,
             )
 
             adapter = self._adapters[slot.provider]
@@ -353,21 +354,31 @@ class ModelGateway:
             *,
             extra_messages: list[GatewayMessage] | None = None,
             extra_tools: list[ToolDefinition] | None = None,
+            forward_text_delta: bool = False,
         ) -> GatewayRequest:
             return request.model_copy(
                 update={
-                    "messages": [*request.messages, *(extra_messages or [])],
-                    "tools": [*request.tools, *(extra_tools or [])],
+                    "messages": [
+                        *(m.model_copy(deep=True) for m in request.messages),
+                        *(extra_messages or []),
+                    ],
+                    "tools": [
+                        *(t.model_copy(deep=True) for t in request.tools),
+                        *(extra_tools or []),
+                    ],
+                    "metadata": dict(request.metadata),
                     "turn_spent_cny": request.turn_spent_cny + total_cost,
                     "ticket_spent_cny": request.ticket_spent_cny + total_cost,
+                    "on_text_delta": request.on_text_delta if forward_text_delta else None,
+                    "on_reasoning_delta": request.on_reasoning_delta,
                 },
-                deep=True,
+                deep=False,
             )
 
         # Stage 1: Native Strict Schema
         stages_tried.append("strict_schema")
         resp1 = await self.invoke(
-            _stage_request(),
+            _stage_request(forward_text_delta=True),
             structured_mode="strict_schema",
             response_schema_name=schema_name,
             response_json_schema=json_schema,
@@ -399,7 +410,7 @@ class ModelGateway:
             parameters_schema=json_schema,
         )
         resp2 = await self.invoke(
-            _stage_request(extra_tools=[extraction_tool]),
+            _stage_request(extra_tools=[extraction_tool], forward_text_delta=False),
             structured_mode="tool_calling",
             response_schema_name=schema_name,
             response_json_schema=json_schema,
@@ -437,7 +448,7 @@ class ModelGateway:
             ),
         )
         resp3 = await self.invoke(
-            _stage_request(extra_messages=[repair_instruction]),
+            _stage_request(extra_messages=[repair_instruction], forward_text_delta=True),
             structured_mode="json_object",
             response_schema_name=schema_name,
             response_json_schema=json_schema,

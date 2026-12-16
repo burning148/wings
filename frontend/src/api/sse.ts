@@ -1,10 +1,44 @@
 import { extractErrorDetail } from "./client";
 
+export type TraceStepStatus = "running" | "done";
+export type TraceStepKind = "thinking" | "tool" | "writing";
+
+export interface ProgressMeta {
+  stepId?: string;
+  status?: TraceStepStatus;
+  kind?: TraceStepKind;
+  detail?: string;
+}
+
+export interface AgentTraceStep {
+  id: string;
+  label: string;
+  status: TraceStepStatus;
+  kind: TraceStepKind;
+  detail?: string;
+}
+
 export interface SseEventEnvelope {
   type?: string;
   text?: string;
   message?: string;
+  step_id?: string;
+  status?: TraceStepStatus;
+  kind?: TraceStepKind;
+  detail?: string;
   [key: string]: unknown;
+}
+
+export function extractProgressMeta(evt: SseEventEnvelope): ProgressMeta {
+  return {
+    stepId: typeof evt.step_id === "string" ? evt.step_id : undefined,
+    status: evt.status === "running" || evt.status === "done" ? evt.status : undefined,
+    kind:
+      evt.kind === "thinking" || evt.kind === "tool" || evt.kind === "writing"
+        ? evt.kind
+        : undefined,
+    detail: typeof evt.detail === "string" ? evt.detail : undefined,
+  };
 }
 
 export interface ConsumeSseOptions {

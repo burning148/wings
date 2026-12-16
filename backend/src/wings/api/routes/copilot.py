@@ -16,11 +16,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from wings.agent_workflow import (
+    DEFAULT_KEEPALIVE_SECONDS,
     CopilotDraftPayload,
     CopilotTurnResult,
     TicketWorkflowDependencies,
-    format_sse_frame,
     run_internal_copilot_turn,
+    stream_ag_ui_sse,
 )
 from wings.api.auth import AuthenticatedStaff
 from wings.api.services.workspace import WorkspaceService, WorkThreadDetail
@@ -253,6 +254,9 @@ def build_copilot_router(
             async def _on_progress(text: str) -> None:
                 await queue.put({"type": "progress", "text": text})
 
+            async def _on_step(event: dict[str, Any]) -> None:
+                await queue.put(event)
+
             async def _on_delta(text: str) -> None:
                 await queue.put({"type": "delta", "text": text})
 
@@ -271,6 +275,7 @@ def build_copilot_router(
                         audit_repo=deps.audit_repo,
                         on_progress=_on_progress,
                         on_delta=_on_delta,
+                        on_step=_on_step,
                     )
                     response_obj = await _persist_copilot_turn(
                         session_factory,
@@ -298,11 +303,10 @@ def build_copilot_router(
 
             task = asyncio.create_task(_runner())
             try:
-                while True:
-                    item = await queue.get()
-                    if item is None:
-                        break
-                    yield format_sse_frame(item)
+                async for chunk in stream_ag_ui_sse(
+                    queue, keepalive_seconds=DEFAULT_KEEPALIVE_SECONDS
+                ):
+                    yield chunk
             finally:
                 if not task.done():
                     task.cancel()
@@ -315,6 +319,7 @@ def build_copilot_router(
             headers={
                 "Cache-Control": "no-cache",
                 "Connection": "keep-alive",
+                "Content-Encoding": "identity",
                 "X-Accel-Buffering": "no",
             },
         )
