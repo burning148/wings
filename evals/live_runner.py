@@ -66,7 +66,6 @@ from evals.schemas import (
     LiveEvalCaseResult,
     LiveEvalSuiteReport,
 )
-from wings.agent_workflow import PromptRegistry, resolve_git_sha
 from wings.api.app import create_app
 from wings.api.bootstrap import run_serialized_migrations
 from wings.api.config import AppSettings
@@ -75,7 +74,7 @@ from wings.delivery_and_audit import (
     InMemoryTelemetryExporter,
     OutboundMessageRecord,
 )
-from wings.domain_ledger import ComplianceReview, DispositionPlan
+from wings.domain_ledger import ComplianceReview
 from wings.model_gateway import (
     DoubaoArkAdapter,
     FakeLLMProviderAdapter,
@@ -93,6 +92,8 @@ from wings.model_gateway import (
     load_pricing_catalog,
     load_routing_config,
 )
+from wings.platform.agent_runtime import PromptRegistry, resolve_git_sha
+from wings.platform.hitl import DispositionPlan
 from wings.shared import EvidenceCitation, RiskLevel
 
 _TRANSIENT_HTTP_STATUS_CODES: frozenset[int] = frozenset({429, 502, 503})

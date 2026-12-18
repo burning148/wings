@@ -36,7 +36,7 @@ from wings.delivery_and_audit import (
     InMemoryTelemetryExporter,
     OutboundMessageRecord,
 )
-from wings.domain_ledger import reset_sandbox_ledger
+from wings.domain_ledger import Ticket, TicketMessage, reset_sandbox_ledger
 from wings.model_gateway import (
     FakeLLMProviderAdapter,
     ProviderName,
@@ -44,6 +44,7 @@ from wings.model_gateway import (
     TokenUsage,
     ToolCall,
 )
+from wings.platform.hitl import ApprovalRequest
 from wings.shared import (
     ActorRole,
     EvidenceSourceType,
@@ -554,16 +555,20 @@ async def test_concurrent_message_during_pending_approval_zero_llm_marks_new_and
         assert bc1["assigned_role"] == ActorRole.CASE_SPECIALIST.value
         assert len(fake.recorded_invocations) == invocations_before
 
-        # Queue pins Ticket B (has_new_pending_message=True) above older Ticket A
-        q_cs = await client.get(
-            "/api/v1/approvals",
-            params={"assigned_role": ActorRole.CASE_SPECIALIST.value},
-        )
-        assert q_cs.status_code == 200
-        q_items = q_cs.json()["items"]
-        assert [i["approval_id"] for i in q_items] == [appr_b_id, ta["approval_request_id"]]
-        assert q_items[0]["has_new_pending_message"] is True
-        assert q_items[1]["has_new_pending_message"] is False
+        # ApprovalRequest B now has has_new_pending_message=True in PostgreSQL
+        async with session_factory() as db_sess:
+            appr_b_row = (
+                await db_sess.execute(
+                    select(ApprovalRequest).where(ApprovalRequest.id == appr_b_id)
+                )
+            ).scalar_one()
+            appr_a_row = (
+                await db_sess.execute(
+                    select(ApprovalRequest).where(ApprovalRequest.id == ta["approval_request_id"])
+                )
+            ).scalar_one()
+            assert appr_b_row.has_new_pending_message is True
+            assert appr_a_row.has_new_pending_message is False
 
         # 2. High-risk concurrent message during pending_approval -> in-place escalation!
         c2_evt_id = f"evt-conc-high-{uuid.uuid4().hex[:8]}"
@@ -619,38 +624,65 @@ async def test_concurrent_message_during_pending_approval_zero_llm_marks_new_and
         )
         assert cs_try.status_code == 403
 
-        q_cr = await client.get(
-            "/api/v1/approvals",
-            params={"assigned_role": ActorRole.COMPLIANCE_REVIEWER.value},
-        )
-        assert q_cr.status_code == 200
-        cr_items = q_cr.json()["items"]
-        assert [i["approval_id"] for i in cr_items] == [appr_b_id]
-        assert cr_items[0]["risk_level"] == RiskLevel.HIGH.value
-        assert cr_items[0]["has_new_pending_message"] is True
+        # Verify DB state directly: escalated to ComplianceReviewer, 3 redacted worker messages,
+        # escalation AuditEvent, and zero raw PII
+        async with session_factory() as db_sess:
+            appr_row = (
+                await db_sess.execute(
+                    select(ApprovalRequest).where(ApprovalRequest.id == appr_b_id)
+                )
+            ).scalar_one()
+            assert appr_row.assigned_role == ActorRole.COMPLIANCE_REVIEWER.value
+            assert appr_row.risk_level == RiskLevel.HIGH.value
+            assert appr_row.has_new_pending_message is True
 
-        # Cockpit detail shows all 3 worker messages redacted + escalation AuditEvent + zero PII
-        detail_resp = await client.get(f"/api/v1/cases/Ticket/{tid_b}")
-        assert detail_resp.status_code == 200
-        detail = detail_resp.json()
-        worker_timeline = [m for m in detail["timeline"] if m["role"] == "worker"]
-        assert len(worker_timeline) == 3
-        assert detail["has_new_pending_message"] is True
-        assert detail["risk_level"] == RiskLevel.HIGH.value
-        esc_events = [
-            e
-            for e in detail["audit_events"]
-            if e["event_type"] == "concurrent_pending_message_escalated"
-        ]
-        assert len(esc_events) == 1
-        assert esc_events[0]["payload"]["previous_risk_level"] == "medium"
-        assert esc_events[0]["payload"]["new_risk_level"] == "high"
-        assert esc_events[0]["payload"]["previous_assigned_role"] == "CaseSpecialist"
-        assert esc_events[0]["payload"]["new_assigned_role"] == "ComplianceReviewer"
+            ticket_row = (
+                await db_sess.execute(select(Ticket).where(Ticket.id == tid_b))
+            ).scalar_one()
+            assert ticket_row.risk_level == RiskLevel.HIGH.value
 
-        detail_blob = json.dumps(detail, ensure_ascii=False)
-        assert "林清河" not in detail_blob
-        assert "13800001001" not in detail_blob
+            worker_msgs = (
+                (
+                    await db_sess.execute(
+                        select(TicketMessage).where(
+                            TicketMessage.ticket_id == tid_b,
+                            TicketMessage.role == "worker",
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert len(worker_msgs) == 3
+
+            esc_events = (
+                (
+                    await db_sess.execute(
+                        select(AuditEventRecord).where(
+                            AuditEventRecord.entity_type == "Ticket",
+                            AuditEventRecord.entity_id == tid_b,
+                            AuditEventRecord.event_type == "concurrent_pending_message_escalated",
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert len(esc_events) == 1
+            assert esc_events[0].payload["previous_risk_level"] == "medium"
+            assert esc_events[0].payload["new_risk_level"] == "high"
+            assert esc_events[0].payload["previous_assigned_role"] == "CaseSpecialist"
+            assert esc_events[0].payload["new_assigned_role"] == "ComplianceReviewer"
+
+            detail_blob = json.dumps(
+                {
+                    "worker_msgs": [m.content_redacted for m in worker_msgs],
+                    "audits": [e.payload for e in esc_events],
+                },
+                ensure_ascii=False,
+            )
+            assert "林清河" not in detail_blob
+            assert "13800001001" not in detail_blob
 
     # Verify DB still has strictly 1 AgentRunTrace for tid_b (zero LLM re-run)
     async with session_factory() as session:

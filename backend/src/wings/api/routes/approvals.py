@@ -1,14 +1,12 @@
-"""Synchronous HITL Approval & Entity Takeover / Reopen-Amend HTTP routers."""
+"""Thin synchronous HITL Approval & Entity Takeover / Reopen-Amend HTTP routers (zero SQL)."""
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from wings.api.auth import AuthenticatedStaff
-from wings.api.services.hitl import (
+from wings.platform.hitl import (
     ApprovalActionRequest,
     ApprovalActionResponse,
     HitlApprovalService,
@@ -17,11 +15,12 @@ from wings.api.services.hitl import (
     TakeoverReplyRequest,
     TakeoverReplyResponse,
 )
+from wings.platform.workspace import StaffPrincipal
 from wings.shared import ActorRole
 
 
 def _resolve_hitl_actor_role(
-    staff: AuthenticatedStaff | None,
+    staff: StaffPrincipal | None,
     header_role: ActorRole | None,
 ) -> ActorRole:
     """Enforce server-bound StaffAccount role when authenticated; reject spoofed mismatch."""
@@ -42,18 +41,18 @@ def _resolve_hitl_actor_role(
 
 def build_hitl_router(
     *,
-    get_session_factory: Callable[[], async_sessionmaker[AsyncSession]],
+    get_hitl_service: Callable[[], HitlApprovalService],
     verify_token: Callable[[Request], Awaitable[None]],
-    get_optional_staff: Callable[[Request], Awaitable[AuthenticatedStaff | None]] | None = None,
+    get_optional_staff: Callable[[Request], Awaitable[StaffPrincipal | None]] | None = None,
 ) -> APIRouter:
-    """Create synchronous HITL approval action and entity takeover endpoints."""
+    """Create thin synchronous HITL approval action and entity takeover endpoints."""
     router = APIRouter(
         prefix="/api/v1",
         tags=["approvals"],
         dependencies=[Depends(verify_token)],
     )
 
-    async def _optional_staff_dep(request: Request) -> AuthenticatedStaff | None:
+    async def _optional_staff_dep(request: Request) -> StaffPrincipal | None:
         if get_optional_staff is None:
             return None
         return await get_optional_staff(request)
@@ -78,11 +77,10 @@ def build_hitl_router(
                 "StaffAccount session"
             ),
         ),
-        staff: AuthenticatedStaff | None = Depends(_optional_staff_dep),
+        staff: StaffPrincipal | None = Depends(_optional_staff_dep),
     ) -> ApprovalActionResponse:
         effective_role = _resolve_hitl_actor_role(staff, x_wings_actor_role)
-        service = HitlApprovalService(session_factory=get_session_factory())
-        return await service.execute_approval_action(
+        return await get_hitl_service().execute_approval_action(
             approval_id=approval_id,
             actor_role=effective_role,
             payload=payload,
@@ -106,11 +104,10 @@ def build_hitl_router(
                 "StaffAccount session"
             ),
         ),
-        staff: AuthenticatedStaff | None = Depends(_optional_staff_dep),
+        staff: StaffPrincipal | None = Depends(_optional_staff_dep),
     ) -> TakeoverReplyResponse:
         effective_role = _resolve_hitl_actor_role(staff, x_wings_actor_role)
-        service = HitlApprovalService(session_factory=get_session_factory())
-        return await service.submit_takeover_reply(
+        return await get_hitl_service().submit_takeover_reply(
             raw_entity_type=entity_type,
             entity_id=entity_id,
             actor_role=effective_role,
@@ -138,11 +135,10 @@ def build_hitl_router(
                 "StaffAccount session"
             ),
         ),
-        staff: AuthenticatedStaff | None = Depends(_optional_staff_dep),
+        staff: StaffPrincipal | None = Depends(_optional_staff_dep),
     ) -> ReopenAmendResponse:
         effective_role = _resolve_hitl_actor_role(staff, x_wings_actor_role)
-        service = HitlApprovalService(session_factory=get_session_factory())
-        return await service.reopen_and_amend(
+        return await get_hitl_service().reopen_and_amend(
             raw_entity_type=entity_type,
             entity_id=entity_id,
             actor_role=effective_role,

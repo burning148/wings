@@ -19,11 +19,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wings.domain_ledger.models import (
-    ApprovalRequest,
     Client,
     ClientEmployeeDirectory,
     ComplianceReview,
-    DispositionPlan,
     PayoutItem,
     SettlementBatch,
     ShiftRecord,
@@ -39,6 +37,7 @@ from wings.domain_ledger.tools import (
     iso_dt,
     scrub_envelope,
 )
+from wings.platform.hitl import ApprovalRequest, DispositionPlan
 from wings.shared import EvidenceSourceType
 
 _APPROVED_INVOICE_KEYWORDS: tuple[str, ...] = ("灵活用工", "人力", "外包服务")

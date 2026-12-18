@@ -35,13 +35,7 @@ from wings.delivery_and_audit import (
     OutboundMessageRecord,
     VersionAttribution,
 )
-from wings.domain_ledger import (
-    ApprovalRequest,
-    ComplianceReview,
-    DispositionPlan,
-    Worker,
-    reset_sandbox_ledger,
-)
+from wings.domain_ledger import ComplianceReview, Worker, reset_sandbox_ledger
 from wings.model_gateway import (
     FakeLLMProviderAdapter,
     ProviderName,
@@ -49,6 +43,7 @@ from wings.model_gateway import (
     TokenUsage,
     ToolCall,
 )
+from wings.platform.hitl import ApprovalRequest, DispositionPlan
 from wings.shared import (
     ActorRole,
     ComplianceReviewStatus,

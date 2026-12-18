@@ -10,17 +10,13 @@ import os
 from collections.abc import AsyncIterator
 from pathlib import Path
 
-import httpx
 import psycopg
 import pytest
 import pytest_asyncio
-from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from wings.api.app import create_app
 from wings.api.bootstrap import run_serialized_migrations, to_sync_psycopg_dsn
-from wings.api.config import AppSettings
 from wings.compliance_knowledge import (
     ComplianceKnowledgeService,
     load_compliance_rule_catalog,
@@ -468,77 +464,3 @@ rules:
         restored = await sync_compliance_rules(db_session, config_dir=CONFIG_DIR)
         await db_session.commit()
         assert restored.total_loaded == baseline.total_loaded
-
-
-async def test_readonly_compliance_rules_api_listing_filters_and_auth_gate() -> None:
-    db_url = _get_eval_db_url()
-    _require_postgres(db_url)
-    run_serialized_migrations(db_url, config_dir=CONFIG_DIR)
-
-    app = create_app(
-        AppSettings(
-            app_env="demo",
-            database_url=db_url,
-            demo_access_token=SecretStr("test-secret-token"),
-            config_dir=CONFIG_DIR,
-            frontend_dist_dir=None,
-            use_fake_provider=True,
-        )
-    )
-
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
-    ) as client:
-        # 1. Protected by DEMO_ACCESS_TOKEN
-        unauth = await client.get("/api/v1/compliance-rules")
-        assert unauth.status_code == 401
-
-        headers = {"Authorization": "Bearer test-secret-token"}
-
-        # 2. Full read-only listing returns >= 30 rules + SH & SZ city parameters
-        full_resp = await client.get("/api/v1/compliance-rules", headers=headers)
-        assert full_resp.status_code == 200
-        body = full_resp.json()
-        assert body["total"] >= 30
-        assert len(body["rules"]) == body["total"]
-        assert body["empty_reason"] is None
-        assert body["supported_cities"] == ["SH", "SZ"]
-        assert body["rule_set_version"]
-        assert body["city_parameters"]["SH"]["parameters"]["min_hourly_wage_cny"] == 25.0
-        assert body["city_parameters"]["SZ"]["parameters"]["min_hourly_wage_cny"] == 23.7
-
-        # 3. Filter by city_code + category
-        sh_resp = await client.get(
-            "/api/v1/compliance-rules",
-            params={"city_code": "SH", "category": "minimum_wage"},
-            headers=headers,
-        )
-        assert sh_resp.status_code == 200
-        sh_body = sh_resp.json()
-        assert sh_body["total"] == 1
-        assert sh_body["rules"][0]["rule_ref"] == "CITY-SH-MINWAGE-001@v2026.1"
-        assert list(sh_body["city_parameters"].keys()) == ["SH"]
-
-        # 4. Filter by city_code=SZ with include_national=true
-        sz_resp = await client.get(
-            "/api/v1/compliance-rules",
-            params={"city_code": "SZ", "include_national": "true"},
-            headers=headers,
-        )
-        assert sz_resp.status_code == 200
-        sz_body = sz_resp.json()
-        assert sz_body["total"] > 6
-        assert all(rule["jurisdiction"] in ("national", "SZ") for rule in sz_body["rules"])
-
-        # 5. Unsupported city_code fails closed
-        bj_resp = await client.get(
-            "/api/v1/compliance-rules",
-            params={"city_code": "BJ"},
-            headers=headers,
-        )
-        assert bj_resp.status_code == 200
-        bj_body = bj_resp.json()
-        assert bj_body["total"] == 0
-        assert bj_body["rules"] == []
-        assert bj_body["city_parameters"] == {}
-        assert bj_body["empty_reason"] == "unsupported_jurisdiction"

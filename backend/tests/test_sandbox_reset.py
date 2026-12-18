@@ -338,12 +338,11 @@ async def test_sandbox_reset_clears_audit_traces_outbounds_checkpoints_and_reset
         )
         assert evt_resp.status_code == 200
 
-        cases_before = await client.get("/api/v1/cases", headers=headers)
-        assert cases_before.status_code == 200
-        spend_before = Decimal(cases_before.json()["budget_status"]["daily_spend_cny"])
-        assert spend_before > Decimal("0")
-
         with psycopg.connect(sync_dsn) as conn:
+            spend_before = conn.execute(
+                "SELECT COALESCE(SUM(estimated_cost_cny), 0) FROM public.agent_run_traces"
+            ).fetchone()
+            assert spend_before is not None and Decimal(str(spend_before[0])) > Decimal("0")
             rules_before = conn.execute("SELECT COUNT(*) FROM public.compliance_rules").fetchone()
             assert rules_before is not None and rules_before[0] > 0
             traces_before = conn.execute("SELECT COUNT(*) FROM public.agent_run_traces").fetchone()
@@ -357,14 +356,11 @@ async def test_sandbox_reset_clears_audit_traces_outbounds_checkpoints_and_reset
         reset_resp = await client.post("/api/v1/sandbox/reset", headers=headers)
         assert reset_resp.status_code == 200
 
-        # Verify budget status is back to ¥0
-        cases_after = await client.get("/api/v1/cases", headers=headers)
-        assert cases_after.status_code == 200
-        budget_after = cases_after.json()["budget_status"]
-        assert Decimal(budget_after["daily_spend_cny"]) == Decimal("0")
-        assert Decimal(budget_after["monthly_spend_cny"]) == Decimal("0")
-
     with psycopg.connect(sync_dsn) as conn:
+        spend_after = conn.execute(
+            "SELECT COALESCE(SUM(estimated_cost_cny), 0) FROM public.agent_run_traces"
+        ).fetchone()
+        assert spend_after is not None and Decimal(str(spend_after[0])) == Decimal("0")
         traces_after = conn.execute("SELECT COUNT(*) FROM public.agent_run_traces").fetchone()
         audits_after = conn.execute("SELECT COUNT(*) FROM public.audit_events").fetchone()
         out_after = conn.execute("SELECT COUNT(*) FROM public.outbound_messages").fetchone()

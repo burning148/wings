@@ -17,12 +17,6 @@ import pytest_asyncio
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from wings.agent_workflow import (
-    PromptRegistry,
-    TicketTurnInput,
-    TicketWorkflowDependencies,
-    run_ticket_turn,
-)
 from wings.api.bootstrap import run_serialized_migrations, to_sync_psycopg_dsn
 from wings.compliance_knowledge import ComplianceKnowledgeService, sync_compliance_rules
 from wings.delivery_and_audit import (
@@ -31,7 +25,7 @@ from wings.delivery_and_audit import (
     InMemoryTelemetryExporter,
     OutboundMessageRecord,
 )
-from wings.domain_ledger import ApprovalRequest, DispositionPlan, Ticket, reset_sandbox_ledger
+from wings.domain_ledger import Ticket, reset_sandbox_ledger
 from wings.intake_and_guard import prescreen_ticket_message
 from wings.model_gateway import (
     BudgetPolicy,
@@ -45,7 +39,10 @@ from wings.model_gateway import (
     load_pricing_catalog,
     load_routing_config,
 )
+from wings.platform.agent_runtime import PromptRegistry, WorkflowDependencies
+from wings.platform.hitl import ApprovalRequest, DispositionPlan
 from wings.shared import ActorRole, EvidenceSourceType, RiskLevel, TicketStatus
+from wings.verticals.tickets import TicketTurnInput, run_ticket_turn
 
 DEFAULT_EVAL_DB_URL = (
     "postgresql+psycopg://wings:wings_dev_password_change_me@127.0.0.1:5432/wings_eval"
@@ -235,7 +232,7 @@ async def test_ticket_workflow_low_risk_auto_closes_and_exports_redacted_spans(
         ],
     )
     exporter = InMemoryTelemetryExporter()
-    deps = TicketWorkflowDependencies(
+    deps = WorkflowDependencies(
         session_factory=session_factory,
         database_url=db_url,
         model_gateway=_build_gateway(fake),
@@ -325,7 +322,7 @@ async def test_ticket_workflow_budget_circuit_open_fails_closed_to_approval_with
         daily_spend_cny=Decimal("25.00"),
         monthly_spend_cny=Decimal("25.00"),
     )
-    deps = TicketWorkflowDependencies(
+    deps = WorkflowDependencies(
         session_factory=session_factory,
         database_url=db_url,
         model_gateway=_build_gateway(fake, spend_reader=exhausted_spend),
@@ -425,7 +422,7 @@ async def test_ticket_persist_outcome_replay_does_not_double_count_cumulative_co
         provider_name=ProviderName.DOUBAO_ARK,
         script=_make_resolved_script(),
     )
-    deps1 = TicketWorkflowDependencies(
+    deps1 = WorkflowDependencies(
         session_factory=session_factory,
         database_url=db_url,
         model_gateway=_build_gateway(fake1),
@@ -451,7 +448,7 @@ async def test_ticket_persist_outcome_replay_does_not_double_count_cumulative_co
         provider_name=ProviderName.DOUBAO_ARK,
         script=_make_resolved_script(),
     )
-    deps2 = TicketWorkflowDependencies(
+    deps2 = WorkflowDependencies(
         session_factory=session_factory,
         database_url=db_url,
         model_gateway=_build_gateway(fake2),
@@ -536,7 +533,7 @@ async def test_ticket_workflow_dynamically_routes_all_three_model_tiers(
             ),
         ],
     )
-    deps_low = TicketWorkflowDependencies(
+    deps_low = WorkflowDependencies(
         session_factory=session_factory,
         database_url=db_url,
         model_gateway=_build_gateway(fake_low),
@@ -576,7 +573,7 @@ async def test_ticket_workflow_dynamically_routes_all_three_model_tiers(
             )
         ],
     )
-    deps_med = TicketWorkflowDependencies(
+    deps_med = WorkflowDependencies(
         session_factory=session_factory,
         database_url=db_url,
         model_gateway=_build_gateway(fake_med),
@@ -621,7 +618,7 @@ async def test_ticket_workflow_dynamically_routes_all_three_model_tiers(
             )
         ],
     )
-    deps_high = TicketWorkflowDependencies(
+    deps_high = WorkflowDependencies(
         session_factory=session_factory,
         database_url=db_url,
         model_gateway=_build_gateway(fake_high),
@@ -658,7 +655,7 @@ async def test_ticket_workflow_dynamically_routes_all_three_model_tiers(
             )
         ],
     )
-    deps_t2 = TicketWorkflowDependencies(
+    deps_t2 = WorkflowDependencies(
         session_factory=session_factory,
         database_url=db_url,
         model_gateway=_build_gateway(fake_t2),

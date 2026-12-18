@@ -30,15 +30,11 @@ from wings.delivery_and_audit import (
     PostgresSpendReader,
 )
 from wings.domain_ledger import (
-    ApprovalRequest,
     ComplianceReview,
-    DispositionPlan,
     PayoutItem,
     SettlementBatch,
     ShiftRecord,
     Ticket,
-    WorkThread,
-    WorkThreadMessage,
     get_high_risk_pending_overview,
     get_settlement_batch_summary,
     get_worker_recent_shifts_and_payouts,
@@ -53,6 +49,8 @@ from wings.model_gateway import (
     ToolCall,
 )
 from wings.model_gateway.demo_fake import build_deterministic_demo_fake_handler
+from wings.platform.hitl import ApprovalRequest, DispositionPlan
+from wings.platform.workspace import WorkThread, WorkThreadMessage
 from wings.shared import (
     ActorRole,
     ApprovalStatus,

@@ -1,4 +1,4 @@
-"""Signed HttpOnly cookie session utilities and StaffAccount auth dependencies."""
+"""Signed HttpOnly cookie session utilities and StaffAccount auth dependencies (zero SQL)."""
 
 from __future__ import annotations
 
@@ -7,31 +7,18 @@ import hashlib
 import hmac
 import json
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 from fastapi import HTTPException, Request, status
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from wings.api.config import AppSettings
-from wings.domain_ledger import StaffAccount
-from wings.shared import ActorRole
+from wings.platform.workspace import StaffAuthService, StaffPrincipal
 
 SESSION_COOKIE_NAME = "wings_session"
 _TOKEN_PREFIX = "wings_sess"
 
-
-@dataclass(frozen=True)
-class AuthenticatedStaff:
-    """Authenticated internal StaffAccount resolved from PostgreSQL."""
-
-    id: str
-    email: str
-    phone: str | None
-    display_name: str
-    role: ActorRole
+AuthenticatedStaff = StaffPrincipal
 
 
 def _b64url_encode(raw: bytes) -> str:
@@ -56,7 +43,7 @@ def _sign_payload(payload_b64: str, secret: str) -> str:
 
 
 def create_session_token(
-    staff: AuthenticatedStaff,
+    staff: StaffPrincipal,
     *,
     secret: str,
     ttl_hours: int,
@@ -130,41 +117,23 @@ def extract_session_token(request: Request) -> str | None:
 def build_staff_auth_dependencies(
     *,
     settings: AppSettings,
-    get_session_factory: Callable[[], async_sessionmaker[AsyncSession]],
+    get_auth_service: Callable[[], StaffAuthService],
 ) -> tuple[
-    Callable[[Request], Awaitable[AuthenticatedStaff | None]],
-    Callable[[Request], Awaitable[AuthenticatedStaff]],
+    Callable[[Request], Awaitable[StaffPrincipal | None]],
+    Callable[[Request], Awaitable[StaffPrincipal]],
 ]:
     """Return `(get_optional_staff, require_staff)` FastAPI dependencies."""
 
-    async def get_optional_staff(request: Request) -> AuthenticatedStaff | None:
+    async def get_optional_staff(request: Request) -> StaffPrincipal | None:
         raw_token = extract_session_token(request)
         if raw_token is None:
             return None
         claims = parse_session_token(raw_token, secret=settings.effective_session_secret)
         if claims is None:
             return None
-        staff_id = str(claims["sub"])
+        return await get_auth_service().get_active_staff(str(claims["sub"]))
 
-        factory = get_session_factory()
-        async with factory() as session:
-            row = await session.scalar(
-                select(StaffAccount).where(
-                    StaffAccount.id == staff_id,
-                    StaffAccount.is_active.is_(True),
-                )
-            )
-        if row is None:
-            return None
-        return AuthenticatedStaff(
-            id=row.id,
-            email=row.email,
-            phone=row.phone,
-            display_name=row.display_name,
-            role=ActorRole(row.role),
-        )
-
-    async def require_staff(request: Request) -> AuthenticatedStaff:
+    async def require_staff(request: Request) -> StaffPrincipal:
         staff = await get_optional_staff(request)
         if staff is None:
             raise HTTPException(

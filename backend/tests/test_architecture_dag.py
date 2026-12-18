@@ -13,27 +13,37 @@ ALLOWED_INTERNAL_IMPORTS: dict[str, frozenset[str]] = {
     "compliance_knowledge": frozenset({"shared"}),
     "model_gateway": frozenset({"shared"}),
     "intake_and_guard": frozenset({"shared", "compliance_knowledge"}),
-    "domain_ledger": frozenset({"shared"}),
+    "domain_ledger": frozenset({"shared", "platform"}),
     "delivery_and_audit": frozenset({"shared"}),
-    "agent_workflow": frozenset(
+    "platform": frozenset(
         {
             "shared",
             "compliance_knowledge",
             "model_gateway",
-            "intake_and_guard",
+            "delivery_and_audit",
+        }
+    ),
+    "verticals": frozenset(
+        {
+            "shared",
+            "platform",
             "domain_ledger",
+            "compliance_knowledge",
+            "model_gateway",
+            "intake_and_guard",
             "delivery_and_audit",
         }
     ),
     "api": frozenset(
         {
             "shared",
+            "platform",
+            "verticals",
             "compliance_knowledge",
             "model_gateway",
             "intake_and_guard",
             "domain_ledger",
             "delivery_and_audit",
-            "agent_workflow",
         }
     ),
 }
@@ -41,6 +51,9 @@ ALLOWED_INTERNAL_IMPORTS: dict[str, frozenset[str]] = {
 DB_EXTERNAL_PREFIXES: frozenset[str] = frozenset(
     {"sqlalchemy", "psycopg", "psycopg2", "asyncpg", "alembic", "sqlmodel"}
 )
+HTTP_EXTERNAL_PREFIXES: frozenset[str] = frozenset({"fastapi", "starlette"})
+THIN_API_SUBPACKAGES: frozenset[str] = frozenset({"routes", "workspace", "intake"})
+THIN_API_MODULES: frozenset[str] = frozenset({"auth.py"})
 LLM_EXTERNAL_PREFIXES: frozenset[str] = frozenset(
     {
         "langchain",
@@ -59,6 +72,7 @@ LLM_EXTERNAL_PREFIXES: frozenset[str] = frozenset(
 FORBIDDEN_EXTERNAL_IMPORTS: dict[str, frozenset[str]] = {
     "shared": DB_EXTERNAL_PREFIXES | LLM_EXTERNAL_PREFIXES,
     "model_gateway": DB_EXTERNAL_PREFIXES,
+    "platform": HTTP_EXTERNAL_PREFIXES,
 }
 
 
@@ -150,6 +164,18 @@ def check_architecture_dag(wings_root: Path) -> list[ImportViolation]:
 
         allowed_internal = ALLOWED_INTERNAL_IMPORTS[source_module]
         forbidden_external = FORBIDDEN_EXTERNAL_IMPORTS.get(source_module, frozenset())
+        if source_module == "api" and (
+            (len(rel_parts) >= 3 and rel_parts[1] in THIN_API_SUBPACKAGES)
+            or (len(rel_parts) == 2 and rel_parts[1] in THIN_API_MODULES)
+        ):
+            forbidden_external = forbidden_external | DB_EXTERNAL_PREFIXES
+        source_vertical = (
+            rel_parts[1]
+            if source_module == "verticals"
+            and len(rel_parts) >= 3
+            and not rel_parts[1].startswith("_")
+            else None
+        )
 
         for imp in _extract_imports(py_file, wings_root):
             top = imp.split(".")[0]
@@ -166,6 +192,24 @@ def check_architecture_dag(wings_root: Path) -> list[ImportViolation]:
                                 reason=(
                                     f"Forbidden internal import: 'wings.{source_module}' "
                                     f"must not depend on 'wings.{target_module}'"
+                                ),
+                            )
+                        )
+                    elif (
+                        source_vertical is not None
+                        and target_module == "verticals"
+                        and len(segments) >= 3
+                        and segments[2] != source_vertical
+                    ):
+                        violations.append(
+                            ImportViolation(
+                                file_path=py_file,
+                                source_module=f"verticals.{source_vertical}",
+                                imported=imp,
+                                reason=(
+                                    f"Forbidden cross-vertical import: "
+                                    f"'wings.verticals.{source_vertical}' "
+                                    f"must not depend on 'wings.verticals.{segments[2]}'"
                                 ),
                             )
                         )
@@ -186,6 +230,12 @@ def check_architecture_dag(wings_root: Path) -> list[ImportViolation]:
 
 
 def test_wings_codebase_conforms_to_strict_module_dag() -> None:
+    assert not (WINGS_ROOT / "agent_workflow").exists(), (
+        "legacy agent_workflow package must remain deleted"
+    )
+    assert not (WINGS_ROOT / "api" / "services").exists(), (
+        "legacy api/services package must remain deleted"
+    )
     violations = check_architecture_dag(WINGS_ROOT)
     assert violations == [], "Module DAG violations detected:\n" + "\n".join(
         f"  {v.file_path}: {v.reason} ({v.imported})" for v in violations
@@ -228,3 +278,52 @@ def test_dag_guard_detects_forbidden_internal_and_external_edges(tmp_path: Path)
     assert ("shared", "wings.api.app") in violated_pairs
     assert ("compliance_knowledge", "wings.intake_and_guard") in violated_pairs
     assert len(violations) == 6
+
+
+def test_dag_guard_enforces_adr0008_platform_vertical_and_thin_api_boundaries(
+    tmp_path: Path,
+) -> None:
+    fake_root = tmp_path / "wings"
+    for module in ALLOWED_INTERNAL_IMPORTS:
+        (fake_root / module).mkdir(parents=True)
+        (fake_root / module / "__init__.py").write_text("", encoding="utf-8")
+
+    (fake_root / "verticals" / "tickets").mkdir(parents=True)
+    (fake_root / "verticals" / "tickets" / "__init__.py").write_text("", encoding="utf-8")
+    (fake_root / "verticals" / "compliance_reviews").mkdir(parents=True)
+    (fake_root / "verticals" / "compliance_reviews" / "__init__.py").write_text(
+        "", encoding="utf-8"
+    )
+    (fake_root / "api" / "workspace").mkdir(parents=True)
+    (fake_root / "api" / "workspace" / "__init__.py").write_text("", encoding="utf-8")
+
+    # 1. platform importing domain_ledger
+    (fake_root / "platform" / "bad_ledger.py").write_text(
+        "from wings.domain_ledger import Ticket\n", encoding="utf-8"
+    )
+    # 2. platform importing fastapi
+    (fake_root / "platform" / "bad_http.py").write_text(
+        "from fastapi import HTTPException\n", encoding="utf-8"
+    )
+    # 3. verticals/tickets importing verticals/compliance_reviews
+    (fake_root / "verticals" / "tickets" / "bad_cross.py").write_text(
+        "from wings.verticals.compliance_reviews import flow\n", encoding="utf-8"
+    )
+    # 4. verticals/tickets importing api
+    (fake_root / "verticals" / "tickets" / "bad_api.py").write_text(
+        "from wings.api import schemas\n", encoding="utf-8"
+    )
+    # 5. thin api/workspace importing sqlalchemy
+    (fake_root / "api" / "workspace" / "bad_db.py").write_text(
+        "from sqlalchemy import select\n", encoding="utf-8"
+    )
+
+    violations = check_architecture_dag(fake_root)
+    violated_pairs = {(v.source_module, v.imported) for v in violations}
+
+    assert ("platform", "wings.domain_ledger") in violated_pairs
+    assert ("platform", "fastapi") in violated_pairs
+    assert ("verticals.tickets", "wings.verticals.compliance_reviews") in violated_pairs
+    assert ("verticals", "wings.api") in violated_pairs
+    assert ("api", "sqlalchemy") in violated_pairs
+    assert len(violations) == 5

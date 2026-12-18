@@ -18,4 +18,6 @@ status: accepted
 - 通过 `pyright`（strict）+ `ruff` + Pydantic v2 边界校验 + OpenAPI→TS 代码生成对冲 Python 动态类型重构风险。
 - 进程内严格划分 6 个深模块切缝（`intake_and_guard`、`domain_ledger`、`model_gateway`、`agent_workflow`、`delivery_and_audit`、`api`），未来若出现高并发网关瓶颈或长时异步作业需求，可沿模块切缝平滑抽离或叠加能力。
 
-> **演进注记**：一期法规知识库与多轮上下文方案已由 [ADR-0005](./0005-structured-compliance-rules-and-turn-rehydrated-context.md) 细化定稿——深模块由 6 个显式演进为 **7 个**（新增 `compliance_knowledge`），且一期法规检索确定采用结构化过滤 + PostgreSQL 原生 `pg_trgm`（一期不上 `pgvector`）。
+> **演进注记**：
+> - 一期法规知识库与多轮上下文方案已由 [ADR-0005](./0005-structured-compliance-rules-and-turn-rehydrated-context.md) 细化定稿——深模块由 6 个显式演进为 **7 个**（新增 `compliance_knowledge`），且一期法规检索确定采用结构化过滤 + PostgreSQL 原生 `pg_trgm`（一期不上 `pgvector`）。
+> - 进程内模块拓扑已由 [ADR-0008](./0008-platform-core-and-vertical-workitem-plugins.md) 演进为“四层平台内核（`shared` / `platform`） + 提纯 `domain_ledger` + 垂直 `WorkItemPlugin` 业务包 + 极薄 `api` 壳”结构，并明确坚持单一 PostgreSQL 自包含一体系统定位。

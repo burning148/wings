@@ -3,7 +3,7 @@ import type { components, paths } from "./schema";
 
 export type ActorRole = components["schemas"]["ActorRole"];
 export type RiskLevel = components["schemas"]["RiskLevel"];
-export type EntityType = "Ticket" | "ComplianceReview";
+export type EntityType = string;
 
 export interface ApiResult<T> {
   ok: boolean;

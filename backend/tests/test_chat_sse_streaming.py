@@ -17,11 +17,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from wings.agent_workflow import (
-    CopilotAssistantDraft,
-    IncrementalJsonStringFieldExtractor,
-    SafeReplyDeltaEmitter,
-)
 from wings.api.app import create_app
 from wings.api.bootstrap import run_serialized_migrations, to_sync_psycopg_dsn
 from wings.api.config import AppSettings
@@ -42,7 +37,12 @@ from wings.model_gateway import (
     load_routing_config,
 )
 from wings.model_gateway.demo_fake import build_deterministic_demo_fake_handler
+from wings.platform.agent_runtime import (
+    IncrementalJsonStringFieldExtractor,
+    SafeReplyDeltaEmitter,
+)
 from wings.shared import PiiRedactor
+from wings.verticals.staff_copilot import CopilotAssistantDraft
 
 DEFAULT_EVAL_DB_URL = (
     "postgresql+psycopg://wings:wings_dev_password_change_me@127.0.0.1:5432/wings_eval"

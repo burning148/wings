@@ -808,7 +808,7 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
         InMemoryTelemetryExporter,
         compute_human_ops_telemetry,
     )
-    from wings.domain_ledger import ApprovalRequest
+    from wings.platform.hitl import ApprovalRequest, DispositionPlan
 
     db_url = _get_eval_db_url()
     run_serialized_migrations(db_url)
@@ -891,9 +891,19 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
             assert r2.status_code == 200
             appr2 = str(r2.json()["approval_request_id"])
             ticket2_id = str(r2.json()["entity_id"])
-            detail2 = await client.get(f"/api/v1/cases/Ticket/{ticket2_id}")
-            assert detail2.status_code == 200
-            orig_reply_2 = str(detail2.json()["latest_disposition_plan"]["proposed_reply"])
+            async with session_factory() as db_sess:
+                plan2 = (
+                    await db_sess.execute(
+                        select(DispositionPlan)
+                        .where(
+                            DispositionPlan.entity_type == "Ticket",
+                            DispositionPlan.entity_id == ticket2_id,
+                        )
+                        .order_by(DispositionPlan.turn_no.desc(), DispositionPlan.created_at.desc())
+                    )
+                ).scalars().first()
+                assert plan2 is not None
+                orig_reply_2 = plan2.proposed_reply
             await _backdate_approval(appr2, 80)
             # Minor edit (< 15% diff, same risk_level -> is_substantial_edit=False)
             minor_reply_2 = orig_reply_2.rstrip("。") + "，感谢您的耐心等待。"

@@ -20,3 +20,4 @@ status: accepted
 > **演进注记**：
 > - 在线可观测性与离线评测体系已由 [ADR-0006](./0006-postgres-audit-otel-and-layered-eval-loop.md) 细化定稿——确立同库 PostgreSQL `agent_run_traces` / `audit_events` 为业务与审计唯一真相源，辅以可插拔 OTel Span 导出（默认零额外容器或单容器 Arize Phoenix，生产可切 Langfuse）。
 > - 在一期落地过程中，LangGraph `StateGraph` + `AsyncPostgresSaver` 运行时在 `agent_workflow` 模块内直接实现了原生 AG-UI 协议帧封装与受限只读工具循环（未叠加外层 `create_agent` / `ag-ui-langgraph` 包装器），以便在不引入外部适配器阻抗的前提下严格保全 `model_gateway` 三层成本预算熔断、跨厂商推理思维签名剥离以及确定性前置/后置护栏边界。
+> - 业务单据处置流与内部员工 `WorkThread` 对话副驾驶已由 [ADR-0009](./0009-unified-langgraph-runtime-and-policy-gated-write-tools.md) 统一收口至全站单一 LangGraph `StateGraph` 执行模型，共用底层图原语并按需装配 Checkpointer。

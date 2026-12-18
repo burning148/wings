@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hmac
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -18,32 +18,33 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import NullPool
 
-from wings.agent_workflow import (
-    DEFAULT_KEEPALIVE_SECONDS,
-    PromptRegistry,
-    TicketWorkflowDependencies,
-    resolve_git_sha,
-)
 from wings.api.auth import build_staff_auth_dependencies
 from wings.api.config import DEFAULT_DEV_SESSION_SECRET, AppSettings
+from wings.api.errors import register_domain_error_handlers
+from wings.api.intake import build_events_router
 from wings.api.probes import DatabaseReadinessProbe, ReadinessProbe
+from wings.api.registry import (
+    build_default_policy_gate,
+    build_default_tool_registry,
+    build_default_work_item_registry,
+)
 from wings.api.routes.ag_ui import build_ag_ui_router
 from wings.api.routes.approvals import build_hitl_router
-from wings.api.routes.auth import build_auth_router
-from wings.api.routes.compliance_rules import build_compliance_rules_router
-from wings.api.routes.copilot import build_copilot_router
-from wings.api.routes.events import build_events_router
-from wings.api.routes.prompts import build_prompts_router
 from wings.api.routes.sandbox import build_sandbox_router
-from wings.api.routes.workbench import build_workbench_router
-from wings.api.routes.workspace import build_workspace_router
 from wings.api.schemas import HealthzResponse, ReadyzResponse, SystemInfoResponse
+from wings.api.workspace import (
+    build_auth_router,
+    build_copilot_router,
+    build_workspace_router,
+)
 from wings.delivery_and_audit import (
     NoOpTelemetryExporter,
     OtlpTelemetryExporter,
     PostgresSpendReader,
     TelemetryExporter,
+    reset_sandbox_audit_and_traces,
 )
+from wings.domain_ledger.sandbox_seed import SandboxResetSummary, reset_sandbox_ledger
 from wings.model_gateway import (
     LLMProviderAdapter,
     ModelGateway,
@@ -51,16 +52,34 @@ from wings.model_gateway import (
     SpendReader,
     validate_gateway_configuration,
 )
+from wings.platform.agent_runtime import (
+    DEFAULT_KEEPALIVE_SECONDS,
+    PromptRegistry,
+    WorkflowDependencies,
+    resolve_git_sha,
+)
+from wings.platform.hitl import HitlApprovalService
+from wings.platform.workspace import (
+    AgUiRunService,
+    CopilotSessionService,
+    StaffAuthService,
+    WorkspaceActionService,
+    WorkspaceService,
+)
 from wings.shared import ConfigurationError
+from wings.verticals.compliance_reviews import ComplianceReviewIntakeService
+from wings.verticals.staff_copilot import run_internal_copilot_turn, run_thread_command
+from wings.verticals.tickets import TicketIntakeService
 
 CANONICAL_MODULES: list[str] = [
     "shared",
+    "platform",
     "compliance_knowledge",
     "model_gateway",
     "intake_and_guard",
     "domain_ledger",
     "delivery_and_audit",
-    "agent_workflow",
+    "verticals",
     "api",
 ]
 
@@ -184,9 +203,13 @@ def create_app(
         model_gateway_settings=gateway_settings,
     )
 
+    work_item_registry = build_default_work_item_registry()
+    tool_registry = build_default_tool_registry()
+    tool_policy_gate = build_default_policy_gate(tool_registry)
+
     lifespan_state: dict[
         str,
-        AsyncEngine | async_sessionmaker[AsyncSession] | TicketWorkflowDependencies | None,
+        AsyncEngine | async_sessionmaker[AsyncSession] | WorkflowDependencies | None,
     ] = {
         "engine": None,
         "session_factory": None,
@@ -197,16 +220,15 @@ def create_app(
         factory = lifespan_state["session_factory"]
         if isinstance(factory, async_sessionmaker):
             return factory
-        # Non-lifespan fallback (e.g. ASGI test transports): NullPool avoids idle connection leaks
         engine = create_async_engine(effective_settings.database_url, poolclass=NullPool)
         new_factory = async_sessionmaker(engine, expire_on_commit=False)
         lifespan_state["engine"] = engine
         lifespan_state["session_factory"] = new_factory
         return new_factory
 
-    def get_workflow_deps() -> TicketWorkflowDependencies:
+    def get_workflow_deps() -> WorkflowDependencies:
         existing = lifespan_state["workflow_deps"]
-        if isinstance(existing, TicketWorkflowDependencies):
+        if isinstance(existing, WorkflowDependencies):
             return existing
         factory = get_session_factory()
         resolved_spend: SpendReader = spend_reader or PostgresSpendReader(session_factory=factory)
@@ -215,16 +237,81 @@ def create_app(
             spend_reader=resolved_spend,
             adapters=llm_adapters,
         )
-        deps = TicketWorkflowDependencies(
+        deps = WorkflowDependencies(
             session_factory=factory,
             database_url=effective_settings.database_url,
             model_gateway=gateway,
             telemetry_exporter=resolved_telemetry,
             prompt_registry=prompt_registry,
             git_sha=git_sha,
+            tool_registry=tool_registry,
+            policy_gate=tool_policy_gate,
         )
         lifespan_state["workflow_deps"] = deps
         return deps
+
+    def get_auth_service() -> StaffAuthService:
+        return StaffAuthService(session_factory=get_session_factory())
+
+    def get_hitl_service() -> HitlApprovalService:
+        return HitlApprovalService(
+            session_factory=get_session_factory(),
+            work_item_registry=work_item_registry,
+        )
+
+    def get_workspace_service() -> WorkspaceService:
+        return WorkspaceService(
+            session_factory=get_session_factory(),
+            work_item_registry=work_item_registry,
+        )
+
+    def get_action_service() -> WorkspaceActionService:
+        return WorkspaceActionService(
+            session_factory=get_session_factory(),
+            work_item_registry=work_item_registry,
+            get_workflow_deps=get_workflow_deps,
+            thread_command_runner=run_thread_command,
+            keepalive_seconds=ag_ui_keepalive_seconds,
+        )
+
+    def get_copilot_service() -> CopilotSessionService:
+        return CopilotSessionService(
+            session_factory=get_session_factory(),
+            work_item_registry=work_item_registry,
+            get_workflow_deps=get_workflow_deps,
+            copilot_runner=run_internal_copilot_turn,
+            keepalive_seconds=ag_ui_keepalive_seconds,
+        )
+
+    def get_ticket_intake() -> TicketIntakeService:
+        return TicketIntakeService(
+            session_factory=get_session_factory(),
+            get_workflow_deps=get_workflow_deps,
+        )
+
+    def get_compliance_intake() -> ComplianceReviewIntakeService:
+        return ComplianceReviewIntakeService(
+            session_factory=get_session_factory(),
+            get_workflow_deps=get_workflow_deps,
+        )
+
+    def get_ag_ui_service() -> AgUiRunService:
+        return AgUiRunService(
+            session_factory=get_session_factory(),
+            work_item_registry=work_item_registry,
+            get_workflow_deps=get_workflow_deps,
+            keepalive_seconds=ag_ui_keepalive_seconds,
+        )
+
+    async def execute_sandbox_reset() -> SandboxResetSummary:
+        engine = create_async_engine(effective_settings.database_url, pool_pre_ping=True)
+        session_factory = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with session_factory() as session, session.begin():
+                await reset_sandbox_audit_and_traces(session)
+                return await reset_sandbox_ledger(session)
+        finally:
+            await engine.dispose()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
@@ -240,32 +327,21 @@ def create_app(
             lifespan_state["engine"] = None
             await engine.dispose()
 
-    async def get_db_session() -> AsyncIterator[AsyncSession]:
-        factory = lifespan_state["session_factory"]
-        if isinstance(factory, async_sessionmaker):
-            async with factory() as session:
-                yield session
-            return
-        # Fallback for ASGI test transports invoked without lifespan startup
-        ephemeral_engine = create_async_engine(effective_settings.database_url, pool_pre_ping=True)
-        ephemeral_factory = async_sessionmaker(ephemeral_engine, expire_on_commit=False)
-        try:
-            async with ephemeral_factory() as session:
-                yield session
-        finally:
-            await ephemeral_engine.dispose()
-
     app = FastAPI(
         title="Wings Agent Platform API",
         version=effective_settings.app_version,
         description="Flex-work compliance pre-review and service ticket triage platform.",
         lifespan=lifespan,
     )
+    register_domain_error_handlers(app)
+    app.state.work_item_registry = work_item_registry
+    app.state.tool_registry = tool_registry
+    app.state.tool_policy_gate = tool_policy_gate
 
     verify_token = _build_token_dependency(effective_settings)
     get_optional_staff, require_staff = build_staff_auth_dependencies(
         settings=effective_settings,
-        get_session_factory=get_session_factory,
+        get_auth_service=get_auth_service,
     )
 
     @app.get(
@@ -316,67 +392,48 @@ def create_app(
     app.include_router(
         build_auth_router(
             settings=effective_settings,
-            get_session_factory=get_session_factory,
+            get_auth_service=get_auth_service,
             require_staff=require_staff,
         )
     )
     app.include_router(
         build_workspace_router(
-            get_session_factory=get_session_factory,
+            get_workspace_service=get_workspace_service,
+            get_action_service=get_action_service,
             require_staff=require_staff,
-            get_workflow_deps=get_workflow_deps,
-            keepalive_seconds=ag_ui_keepalive_seconds,
         )
     )
     app.include_router(
         build_copilot_router(
-            get_session_factory=get_session_factory,
-            get_workflow_deps=get_workflow_deps,
+            get_copilot_service=get_copilot_service,
             require_staff=require_staff,
         )
     )
     app.include_router(
-        build_compliance_rules_router(
-            get_session=get_db_session,
-            verify_token=verify_token,
-        )
-    )
-    app.include_router(
-        build_prompts_router(
-            prompt_registry=prompt_registry,
-            verify_token=verify_token,
-        )
-    )
-    app.include_router(build_sandbox_router(settings=effective_settings, verify_token=verify_token))
-    app.include_router(
         build_events_router(
-            get_session_factory=get_session_factory,
-            get_workflow_deps=get_workflow_deps,
+            get_ticket_intake=get_ticket_intake,
+            get_compliance_intake=get_compliance_intake,
             verify_token=verify_token,
         )
     )
     app.include_router(
         build_hitl_router(
-            get_session_factory=get_session_factory,
+            get_hitl_service=get_hitl_service,
             verify_token=verify_token,
             get_optional_staff=get_optional_staff,
         )
     )
     app.include_router(
-        build_workbench_router(
-            get_session_factory=get_session_factory,
-            daily_budget_cny=effective_settings.daily_llm_budget_cny,
-            monthly_budget_cny=effective_settings.monthly_llm_budget_cny,
+        build_ag_ui_router(
+            get_ag_ui_service=get_ag_ui_service,
             verify_token=verify_token,
-            spend_reader=spend_reader,
         )
     )
     app.include_router(
-        build_ag_ui_router(
-            get_session_factory=get_session_factory,
-            get_workflow_deps=get_workflow_deps,
+        build_sandbox_router(
+            settings=effective_settings,
+            reset_sandbox_fn=execute_sandbox_reset,
             verify_token=verify_token,
-            keepalive_seconds=ag_ui_keepalive_seconds,
         )
     )
 

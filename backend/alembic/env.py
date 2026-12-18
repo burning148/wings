@@ -8,10 +8,13 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
+import wings.domain_ledger.models
+import wings.platform.hitl.models
+import wings.platform.workspace.models  # noqa: F401
 from wings.api.bootstrap import alembic_include_name, to_sqlalchemy_psycopg_url
 from wings.compliance_knowledge.models import ComplianceKnowledgeBase
 from wings.delivery_and_audit.models import DeliveryAuditBase
-from wings.domain_ledger.models import DomainLedgerBase
+from wings.platform.db import WingsOrmBase
 
 config = context.config
 
@@ -19,7 +22,7 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = [
-    DomainLedgerBase.metadata,
+    WingsOrmBase.metadata,
     ComplianceKnowledgeBase.metadata,
     DeliveryAuditBase.metadata,
 ]

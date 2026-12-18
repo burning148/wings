@@ -294,3 +294,41 @@ async def test_readyz_validates_model_gateway_readiness_without_live_calls_or_se
     missing_result = validate_model_gateway_readiness(missing_settings.to_model_gateway_settings())
     assert missing_result.ok is False
     assert "doubao_ark" in missing_result.detail
+
+
+async def test_legacy_workbench_and_ops_routes_are_permanently_removed() -> None:
+    probe = _StubReadinessProbe(ready=True)
+
+    for app in (
+        create_app(
+            AppSettings(
+                app_env="local",
+                use_fake_provider=True,
+                frontend_dist_dir=None,
+            ),
+            readiness_probe=probe,
+        ),
+        create_app(
+            AppSettings(
+                app_env="production",
+                demo_access_token=SecretStr("prod-token-123"),
+                session_secret=SecretStr("prod-session-secret-override-999"),
+                use_fake_provider=True,
+                frontend_dist_dir=None,
+            ),
+            readiness_probe=probe,
+        ),
+    ):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            for removed_path in (
+                "/api/v1/cases",
+                "/api/v1/approvals",
+                "/api/v1/prompts",
+                "/api/v1/compliance-rules",
+            ):
+                assert (await client.get(removed_path)).status_code == 404
+            # Production workspace auth & threads remain mounted
+            assert (await client.get("/api/v1/auth/me")).status_code == 401
+            assert (await client.get("/api/v1/workspace/threads")).status_code == 401

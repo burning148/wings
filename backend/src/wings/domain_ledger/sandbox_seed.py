@@ -27,11 +27,9 @@ from wings.domain_ledger.masking import (
     mask_phone,
 )
 from wings.domain_ledger.models import (
-    ApprovalRequest,
     Client,
     ClientEmployeeDirectory,
     ComplianceReview,
-    DispositionPlan,
     IngestedEvent,
     PayoutItem,
     SettlementBatch,
@@ -41,6 +39,7 @@ from wings.domain_ledger.models import (
     TicketMessage,
     Worker,
 )
+from wings.platform.hitl import ApprovalRequest, DispositionPlan
 
 SEED_VERSION = "2026.04.v1"
 ANCHOR_DATE = date(2026, 4, 15)

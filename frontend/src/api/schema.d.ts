@@ -21,23 +21,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/approvals": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List ApprovalRequests with real-time SLA overdue calculation and priority sorting */
-        get: operations["listApprovals"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/approvals/{approval_id}/actions": {
         parameters: {
             query?: never;
@@ -98,91 +81,6 @@ export interface paths {
         };
         /** Return the currently authenticated StaffAccount or 401 */
         get: operations["getCurrentStaffAccount"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/cases": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List all Tickets and ComplianceReviews with high-signal feedback filters & budget banner */
-        get: operations["listCases"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/cases/regression-export": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Bulk-export redacted frozen-tool-snapshot regression JSONL drafts (compatible with evals/datasets/regressions) */
-        get: operations["exportBulkRegressionDrafts"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/cases/{entity_type}/{entity_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get full 4-piece approval cockpit detail, citations, outbound history, traces, and audits */
-        get: operations["getCaseDetail"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/cases/{entity_type}/{entity_id}/regression-export": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Export a single case as a redacted frozen-tool-snapshot regression JSONL draft with 5-tuple attribution */
-        get: operations["exportCaseRegressionDraft"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/compliance-rules": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List active Git-versioned ComplianceRules and SH/SZ municipal labor parameters */
-        get: operations["listComplianceRules"];
         put?: never;
         post?: never;
         delete?: never;
@@ -253,40 +151,6 @@ export interface paths {
         put?: never;
         /** Ingest Ticket Message Event */
         post: operations["ingestTicketMessageEvent"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/prompts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List all Git-versioned Prompt templates (read-only) */
-        get: operations["listPrompts"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/prompts/{prompt_version}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Lookup exact Git-versioned Prompt text & fingerprint by prompt_version (read-only) */
-        get: operations["getPromptProvenance"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -561,55 +425,6 @@ export interface components {
             turn_no: number;
         };
         /**
-         * AgentRunTraceDetail
-         * @description Append-Only single-turn trace with redacted spans and 5-tuple attribution.
-         */
-        AgentRunTraceDetail: {
-            /** Cached Input Tokens */
-            cached_input_tokens: number;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Estimated Cost Cny */
-            estimated_cost_cny: string;
-            /** Failure Reason */
-            failure_reason?: string | null;
-            /** Git Sha */
-            git_sha: string;
-            /** Id */
-            id: string;
-            /** Input Tokens */
-            input_tokens: number;
-            /** Model Id */
-            model_id: string;
-            /** Model Provider */
-            model_provider: string;
-            /** Output Tokens */
-            output_tokens: number;
-            /** Prompt Version */
-            prompt_version: string;
-            /** Rule Set Version */
-            rule_set_version: string;
-            /** Session Id */
-            session_id: string;
-            /** Status */
-            status: string;
-            /** Step Spans */
-            step_spans?: {
-                [key: string]: unknown;
-            }[];
-            /** Thread Id */
-            thread_id: string;
-            /** Total Ms */
-            total_ms: number;
-            /** Ttft Ms */
-            ttft_ms: number;
-            /** Turn No */
-            turn_no: number;
-        };
-        /**
          * ApprovalAction
          * @description Operator review action on a pending ApprovalRequest.
          * @enum {string}
@@ -678,11 +493,8 @@ export interface components {
             entity_id: string;
             /** Entity Status */
             entity_status: string;
-            /**
-             * Entity Type
-             * @enum {string}
-             */
-            entity_type: "Ticket" | "ComplianceReview";
+            /** Entity Type */
+            entity_type: string;
             /** High Signal Tag */
             high_signal_tag?: string | null;
             /** Outbound Ai Label */
@@ -702,368 +514,11 @@ export interface components {
             turn_no: number;
         };
         /**
-         * ApprovalDetail
-         * @description Detailed view of a current or historical ApprovalRequest.
-         */
-        ApprovalDetail: {
-            assigned_role: components["schemas"]["ActorRole"];
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Decided At */
-            decided_at?: string | null;
-            decided_by_role?: components["schemas"]["ActorRole"] | null;
-            /** Decision Note */
-            decision_note?: string | null;
-            /** Disposition Plan Id */
-            disposition_plan_id: string;
-            /**
-             * Due At
-             * Format: date-time
-             */
-            due_at: string;
-            /** Edited Disposition */
-            edited_disposition?: {
-                [key: string]: unknown;
-            } | null;
-            /** Guardrail Reasons */
-            guardrail_reasons?: string[];
-            /** Has New Pending Message */
-            has_new_pending_message: boolean;
-            /** Id */
-            id: string;
-            /** Overdue */
-            overdue: boolean;
-            /** Overdue Minutes */
-            overdue_minutes: number;
-            risk_level: components["schemas"]["RiskLevel"];
-            /** Sla Remaining Minutes */
-            sla_remaining_minutes: number;
-            status: components["schemas"]["ApprovalStatus"];
-            /** Turn No */
-            turn_no: number;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
-        };
-        /**
-         * ApprovalQueueItem
-         * @description Single row in the pending/historical approval inbox queue.
-         */
-        ApprovalQueueItem: {
-            /** Approval Id */
-            approval_id: string;
-            assigned_role: components["schemas"]["ActorRole"];
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Decided At */
-            decided_at?: string | null;
-            decided_by_role?: components["schemas"]["ActorRole"] | null;
-            /** Disposition Plan Id */
-            disposition_plan_id: string;
-            /**
-             * Due At
-             * Format: date-time
-             */
-            due_at: string;
-            /** Entity Id */
-            entity_id: string;
-            /** Entity Status */
-            entity_status: string;
-            /**
-             * Entity Type
-             * @enum {string}
-             */
-            entity_type: "Ticket" | "ComplianceReview";
-            /** Guardrail Reasons */
-            guardrail_reasons?: string[];
-            /** Has New Pending Message */
-            has_new_pending_message: boolean;
-            /** Intent */
-            intent: string;
-            /** Overdue */
-            overdue: boolean;
-            /** Overdue Minutes */
-            overdue_minutes: number;
-            risk_level: components["schemas"]["RiskLevel"];
-            /** Sla Remaining Minutes */
-            sla_remaining_minutes: number;
-            status: components["schemas"]["ApprovalStatus"];
-            /** Subject Label */
-            subject_label: string;
-            /** Summary */
-            summary: string;
-            /** Turn No */
-            turn_no: number;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
-        };
-        /**
-         * ApprovalQueueResponse
-         * @description Sorted approval inbox response with real-time SLA overdue summary.
-         */
-        ApprovalQueueResponse: {
-            /**
-             * As Of
-             * Format: date-time
-             */
-            as_of: string;
-            /** Items */
-            items: components["schemas"]["ApprovalQueueItem"][];
-            /** Overdue Count */
-            overdue_count: number;
-            /** Total */
-            total: number;
-        };
-        /**
          * ApprovalStatus
          * @description Lifecycle status of an ApprovalRequest.
          * @enum {string}
          */
         ApprovalStatus: "pending" | "approved" | "edited_approved" | "rejected_takeover";
-        /**
-         * AuditEventDetail
-         * @description Append-Only compliance and HITL decision AuditEvent item.
-         */
-        AuditEventDetail: {
-            /** Actor Role */
-            actor_role?: string | null;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Event Type */
-            event_type: string;
-            /** High Signal Tag */
-            high_signal_tag?: string | null;
-            /** Id */
-            id: string;
-            /** Payload */
-            payload: {
-                [key: string]: unknown;
-            };
-            /** Turn No */
-            turn_no: number;
-        };
-        /**
-         * BudgetStatusSummary
-         * @description Global daily & monthly LLM budget status for workbench top banner.
-         */
-        BudgetStatusSummary: {
-            /** Circuit Open */
-            circuit_open: boolean;
-            /** Daily Budget Cny */
-            daily_budget_cny: string;
-            /** Daily Spend Cny */
-            daily_spend_cny: string;
-            /** Daily Utilization Pct */
-            daily_utilization_pct: number;
-            /** Monthly Budget Cny */
-            monthly_budget_cny: string;
-            /** Monthly Spend Cny */
-            monthly_spend_cny: string;
-            /** Monthly Utilization Pct */
-            monthly_utilization_pct: number;
-            /** Warning Active */
-            warning_active: boolean;
-        };
-        /**
-         * CaseDetailResponse
-         * @description Full 4-piece HITL approval cockpit payload for Ticket or ComplianceReview.
-         */
-        CaseDetailResponse: {
-            /** Approval History */
-            approval_history: components["schemas"]["ApprovalDetail"][];
-            /** Audit Events */
-            audit_events: components["schemas"]["AuditEventDetail"][];
-            /** City Code */
-            city_code?: string | null;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Cumulative Cost Cny */
-            cumulative_cost_cny: string;
-            current_approval?: components["schemas"]["ApprovalDetail"] | null;
-            /** Entity Id */
-            entity_id: string;
-            /**
-             * Entity Type
-             * @enum {string}
-             */
-            entity_type: "Ticket" | "ComplianceReview";
-            /** Evidence Citations */
-            evidence_citations?: components["schemas"]["EvidenceCitation"][];
-            /** Failure Mode Key */
-            failure_mode_key?: string | null;
-            /**
-             * Has New Pending Message
-             * @default false
-             */
-            has_new_pending_message: boolean;
-            /** High Signal Categories */
-            high_signal_categories?: string[];
-            /** High Signal Reason */
-            high_signal_reason?: string | null;
-            /** Is High Signal */
-            is_high_signal: boolean;
-            latest_disposition_plan?: components["schemas"]["DispositionPlanDetail"] | null;
-            /** Outbound Messages */
-            outbound_messages: components["schemas"]["OutboundMessageDetail"][];
-            prescreen_risk_level: components["schemas"]["RiskLevel"];
-            /** Prompt Version */
-            prompt_version?: string | null;
-            risk_breakdown: components["schemas"]["RiskBreakdownDetail"];
-            risk_level: components["schemas"]["RiskLevel"];
-            /** Rule Set Version */
-            rule_set_version?: string | null;
-            /** Status */
-            status: string;
-            subject: components["schemas"]["MaskedSubjectDetail"];
-            /** Thread Id */
-            thread_id?: string | null;
-            /** Timeline */
-            timeline: components["schemas"]["TimelineMessageItem"][];
-            /** Traces */
-            traces: components["schemas"]["AgentRunTraceDetail"][];
-            /** Turn No */
-            turn_no: number;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
-        };
-        /**
-         * CaseListItem
-         * @description Unified summary row for Tickets and ComplianceReviews.
-         */
-        CaseListItem: {
-            assigned_role?: components["schemas"]["ActorRole"] | null;
-            /** City Code */
-            city_code?: string | null;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Cumulative Cost Cny */
-            cumulative_cost_cny: string;
-            /** Due At */
-            due_at?: string | null;
-            /** Entity Id */
-            entity_id: string;
-            /**
-             * Entity Type
-             * @enum {string}
-             */
-            entity_type: "Ticket" | "ComplianceReview";
-            /** Failure Mode Key */
-            failure_mode_key?: string | null;
-            /** Guardrail Reasons */
-            guardrail_reasons?: string[];
-            /**
-             * Has New Pending Message
-             * @default false
-             */
-            has_new_pending_message: boolean;
-            /** High Signal Categories */
-            high_signal_categories?: string[];
-            /** High Signal Reason */
-            high_signal_reason?: string | null;
-            /**
-             * Is High Signal
-             * @default false
-             */
-            is_high_signal: boolean;
-            /** Latest Approval Id */
-            latest_approval_id?: string | null;
-            latest_approval_status?: components["schemas"]["ApprovalStatus"] | null;
-            /** Latest Prompt Version */
-            latest_prompt_version?: string | null;
-            /** Latest Summary */
-            latest_summary?: string | null;
-            /**
-             * Overdue
-             * @default false
-             */
-            overdue: boolean;
-            risk_level: components["schemas"]["RiskLevel"];
-            /** Site Code */
-            site_code?: string | null;
-            /** Status */
-            status: string;
-            /** Subject Code */
-            subject_code: string;
-            /** Subject Masked Name */
-            subject_masked_name: string;
-            /** Turn No */
-            turn_no: number;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
-        };
-        /**
-         * CaseListResponse
-         * @description Unified cases listing with high-signal deduplication metadata & budget banner.
-         */
-        CaseListResponse: {
-            /**
-             * As Of
-             * Format: date-time
-             */
-            as_of: string;
-            budget_status: components["schemas"]["BudgetStatusSummary"];
-            /** Failure Mode Summary */
-            failure_mode_summary: components["schemas"]["FailureModeSummaryItem"][];
-            /** High Signal Category Counts */
-            high_signal_category_counts?: {
-                [key: string]: number;
-            };
-            /** High Signal Total */
-            high_signal_total: number;
-            /** Items */
-            items: components["schemas"]["CaseListItem"][];
-            /** Total */
-            total: number;
-        };
-        /**
-         * CityParametersSummary
-         * @description Aggregated active municipal labor parameters for a supported city (SH / SZ).
-         */
-        CityParametersSummary: {
-            /**
-             * City Code
-             * @enum {string}
-             */
-            city_code: "SH" | "SZ";
-            /** City Name */
-            city_name: string;
-            /** Parameters */
-            parameters: {
-                [key: string]: string | number | boolean;
-            };
-            /** Rule Refs */
-            rule_refs: string[];
-            /** Rule Set Version */
-            rule_set_version: string;
-            /** Rules */
-            rules: components["schemas"]["ComplianceRuleView"][];
-        };
         /**
          * ComplianceReviewEventRequest
          * @description Standard event payload for ingesting a B-side Client ComplianceReview request.
@@ -1175,73 +630,6 @@ export interface components {
          */
         ComplianceReviewType: "job_posting" | "management_script" | "settlement_batch";
         /**
-         * ComplianceRuleView
-         * @description Read-only authoritative view of a persisted ComplianceRule.
-         */
-        ComplianceRuleView: {
-            /** Category */
-            category: string;
-            /** Citation Title */
-            citation_title: string;
-            /**
-             * Effective From
-             * Format: date
-             */
-            effective_from: string;
-            /** Effective To */
-            effective_to: string | null;
-            /** Is Active */
-            is_active: boolean;
-            /**
-             * Jurisdiction
-             * @enum {string}
-             */
-            jurisdiction: "national" | "SH" | "SZ";
-            min_risk_level: components["schemas"]["RiskLevel"];
-            /** Numeric Params */
-            numeric_params: {
-                [key: string]: string | number | boolean;
-            };
-            /** Rewrite Guidance */
-            rewrite_guidance: string;
-            /** Rule Code */
-            rule_code: string;
-            /** Rule Ref */
-            rule_ref: string;
-            /** Rule Set Version */
-            rule_set_version: string;
-            /** Search Keywords */
-            search_keywords: string[];
-            /** Summary */
-            summary: string;
-            /** Synonyms */
-            synonyms: string[];
-            /** Title */
-            title: string;
-            /** Version */
-            version: string;
-        };
-        /**
-         * ComplianceRulesListResponse
-         * @description Read-only response payload for the ComplianceRule version library.
-         */
-        ComplianceRulesListResponse: {
-            /** City Parameters */
-            city_parameters: {
-                [key: string]: components["schemas"]["CityParametersSummary"];
-            };
-            /** Empty Reason */
-            empty_reason?: "unsupported_jurisdiction" | null;
-            /** Rule Set Version */
-            rule_set_version: string;
-            /** Rules */
-            rules: components["schemas"]["ComplianceRuleView"][];
-            /** Supported Cities */
-            supported_cities: string[];
-            /** Total */
-            total: number;
-        };
-        /**
          * ComplianceVerdict
          * @description Compliance assessment verdict for a ComplianceReview.
          * @enum {string}
@@ -1331,36 +719,6 @@ export interface components {
             title?: string | null;
         };
         /**
-         * DispositionPlanDetail
-         * @description Structured AI DispositionPlan presented in the editable approval cockpit.
-         */
-        DispositionPlanDetail: {
-            /** Auto Closable */
-            auto_closable: boolean;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Guardrail Reasons */
-            guardrail_reasons?: string[];
-            /** Id */
-            id: string;
-            /** Intent */
-            intent: string;
-            /** Proposed Reply */
-            proposed_reply: string;
-            /** Reconcile Action */
-            reconcile_action?: {
-                [key: string]: unknown;
-            } | null;
-            risk_level: components["schemas"]["RiskLevel"];
-            /** Summary */
-            summary: string;
-            /** Turn No */
-            turn_no: number;
-        };
-        /**
          * EditDiffResult
          * @description Structured diff between AI original DispositionPlan draft and human final output.
          */
@@ -1415,27 +773,6 @@ export interface components {
          * @enum {string}
          */
         EvidenceVerificationStatus: "verified" | "citation_mismatch";
-        /**
-         * FailureModeSummaryItem
-         * @description Deduplicated failure-mode bucket for high-signal feedback pool.
-         */
-        FailureModeSummaryItem: {
-            /** Category */
-            category: string;
-            /** Count */
-            count: number;
-            /** Failure Mode Key */
-            failure_mode_key: string;
-            /** Reason */
-            reason: string;
-            /** Representative Entity Id */
-            representative_entity_id: string;
-            /**
-             * Representative Entity Type
-             * @enum {string}
-             */
-            representative_entity_type: "Ticket" | "ComplianceReview";
-        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1457,52 +794,6 @@ export interface components {
             status: "ok";
             /** Version */
             version: string;
-        };
-        /**
-         * HighSignalCategory
-         * @description Four canonical high-signal online feedback categories (ADR-0006).
-         * @enum {string}
-         */
-        HighSignalCategory: "reject_and_takeover" | "substantial_edit_approve" | "reopen_and_amend" | "guardrail_or_circuit_failure";
-        /**
-         * MaskedSubjectDetail
-         * @description Irreversibly masked subject metadata (ZERO raw PII).
-         */
-        MaskedSubjectDetail: {
-            /** Client Code */
-            client_code?: string | null;
-            /** Masked Name */
-            masked_name: string;
-            /** Masked Phone */
-            masked_phone?: string | null;
-            /** Site Code */
-            site_code?: string | null;
-            /** Site Name */
-            site_name?: string | null;
-            /** Subject Code */
-            subject_code: string;
-        };
-        /**
-         * OutboundMessageDetail
-         * @description Append-Only formal OutboundMessage history item.
-         */
-        OutboundMessageDetail: {
-            /** Ai Label */
-            ai_label: string;
-            /** Amended From Message Id */
-            amended_from_message_id?: string | null;
-            /** Content */
-            content: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Id */
-            id: string;
-            origin: components["schemas"]["OutboundOrigin"];
-            /** Turn No */
-            turn_no: number;
         };
         /**
          * OutboundOrigin
@@ -1528,50 +819,6 @@ export interface components {
             status: "resolved" | "unresolved" | "partially_resolved";
         };
         /**
-         * PromptListResponse
-         * @description Read-only listing of all registered Git-versioned PromptTemplates.
-         */
-        PromptListResponse: {
-            /** Prompts */
-            prompts: components["schemas"]["PromptProvenanceDetail"][];
-            /**
-             * Read Only
-             * @default true
-             * @constant
-             */
-            read_only: true;
-            /** Total */
-            total: number;
-        };
-        /**
-         * PromptProvenanceDetail
-         * @description Immutable read-only view of a Git-versioned PromptTemplate with SHA-256 fingerprint.
-         */
-        PromptProvenanceDetail: {
-            /** Content Sha256 */
-            content_sha256: string;
-            /** Description */
-            description: string;
-            /** Key */
-            key: string;
-            /** Name */
-            name: string;
-            /** Prompt Version */
-            prompt_version: string;
-            /**
-             * Read Only
-             * @default true
-             * @constant
-             */
-            read_only: true;
-            /** Source File */
-            source_file: string;
-            /** System Prompt */
-            system_prompt: string;
-            /** Version */
-            version: string;
-        };
-        /**
          * ReadinessCheckResult
          * @description Single readiness subsystem check result.
          */
@@ -1595,78 +842,6 @@ export interface components {
              * @enum {string}
              */
             status: "ready" | "not_ready";
-        };
-        /**
-         * RegressionAttributionMetadata
-         * @description 5-tuple version attribution embedded in every exported regression draft (ADR-0006).
-         */
-        RegressionAttributionMetadata: {
-            /** Git Sha */
-            git_sha: string;
-            /** Model Id */
-            model_id: string;
-            /** Model Provider */
-            model_provider: string;
-            /** Prompt Version */
-            prompt_version: string;
-            /** Rule Set Version */
-            rule_set_version: string;
-        };
-        /**
-         * RegressionExportItemPreview
-         * @description Structured preview metadata alongside the exact JSONL regression record dict.
-         */
-        RegressionExportItemPreview: {
-            attribution: components["schemas"]["RegressionAttributionMetadata"];
-            /** Case Id */
-            case_id: string;
-            /** Entity Id */
-            entity_id: string;
-            /**
-             * Entity Type
-             * @enum {string}
-             */
-            entity_type: "Ticket" | "ComplianceReview";
-            /** Exported From Trace Id */
-            exported_from_trace_id: string;
-            /** Failure Mode Key */
-            failure_mode_key?: string | null;
-            /** Record */
-            record: {
-                [key: string]: unknown;
-            };
-            /** Snapshot Count */
-            snapshot_count: number;
-            /**
-             * Source High Signal Category
-             * @enum {string}
-             */
-            source_high_signal_category: "reject_and_takeover" | "substantial_edit_approve" | "reopen_and_amend" | "guardrail_circuit_breaker";
-            /**
-             * Stream
-             * @enum {string}
-             */
-            stream: "ticket" | "compliance_review";
-        };
-        /**
-         * RegressionExportResponse
-         * @description Redacted frozen-snapshot JSONL export payload for single-case or bulk high-signal review.
-         */
-        RegressionExportResponse: {
-            /** Filename */
-            filename: string;
-            /** Jsonl */
-            jsonl: string;
-            /**
-             * Pii Redacted Verified
-             * @default true
-             * @constant
-             */
-            pii_redacted_verified: true;
-            /** Records */
-            records: components["schemas"]["RegressionExportItemPreview"][];
-            /** Total Records */
-            total_records: number;
         };
         /**
          * ReopenAmendRequest
@@ -1706,11 +881,8 @@ export interface components {
             entity_id: string;
             /** Entity Status */
             entity_status: string;
-            /**
-             * Entity Type
-             * @enum {string}
-             */
-            entity_type: "Ticket" | "ComplianceReview";
+            /** Entity Type */
+            entity_type: string;
             /** High Signal Tag */
             high_signal_tag: string;
             /** Outbound Ai Label */
@@ -1731,35 +903,6 @@ export interface components {
             reason: string;
             /** Turn No */
             turn_no: number;
-        };
-        /**
-         * RiskBreakdownDetail
-         * @description Risk tier & deterministic vs model guardrail provenance breakdown.
-         */
-        RiskBreakdownDetail: {
-            /**
-             * Claims Missing Record
-             * @default false
-             */
-            claims_missing_record: boolean;
-            effective_risk_level: components["schemas"]["RiskLevel"];
-            /** Guardrail Reasons */
-            guardrail_reasons?: string[];
-            /**
-             * Injection Suspected
-             * @default false
-             */
-            injection_suspected: boolean;
-            /**
-             * Is Overlength
-             * @default false
-             */
-            is_overlength: boolean;
-            /** Prescreen Matched Rules */
-            prescreen_matched_rules?: {
-                [key: string]: unknown;
-            }[];
-            prescreen_risk_level: components["schemas"]["RiskLevel"];
         };
         /**
          * RiskLevel
@@ -1913,7 +1056,7 @@ export interface components {
         };
         /**
          * TakeoverReplyRequest
-         * @description Human-authored reply finalizing an entity in `human_takeover` status.
+         * @description Human-authored reply finalizing a WorkItem in `human_takeover` status.
          */
         TakeoverReplyRequest: {
             /**
@@ -1937,11 +1080,8 @@ export interface components {
             entity_id: string;
             /** Entity Status */
             entity_status: string;
-            /**
-             * Entity Type
-             * @enum {string}
-             */
-            entity_type: "Ticket" | "ComplianceReview";
+            /** Entity Type */
+            entity_type: string;
             /** Outbound Ai Label */
             outbound_ai_label: string;
             /** Outbound Content */
@@ -2044,32 +1184,6 @@ export interface components {
          * @enum {string}
          */
         TicketStatus: "processing" | "pending_approval" | "resolved" | "human_takeover";
-        /**
-         * TimelineMessageItem
-         * @description Single redacted message in the entity conversation timeline.
-         */
-        TimelineMessageItem: {
-            /** Content Redacted */
-            content_redacted: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Event Id */
-            event_id?: string | null;
-            /** Id */
-            id: string;
-            /**
-             * Occurred At
-             * Format: date-time
-             */
-            occurred_at: string;
-            /** Role */
-            role: string;
-            /** Turn No */
-            turn_no: number;
-        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -2227,7 +1341,7 @@ export interface components {
         };
         /**
          * WorkspaceActionConfirm
-         * @description Lightweight inline confirmation card for escalate / takeover / amend actions.
+         * @description Lightweight inline confirmation card driven by backend ActionProposal metadata.
          */
         WorkspaceActionConfirm: {
             /** Confirm Label */
@@ -2236,16 +1350,15 @@ export interface components {
             description: string;
             /** Id */
             id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "escalate" | "takeover" | "amend";
+            /** Kind */
+            kind: string;
             /**
              * Resolved
              * @default false
              */
             resolved: boolean;
+            /** Success Message */
+            success_message?: string | null;
             /** Title */
             title: string;
         };
@@ -2394,46 +1507,6 @@ export interface operations {
             };
         };
     };
-    listApprovals: {
-        parameters: {
-            query?: {
-                /** @description Filter approvals by assigned workbench role */
-                assigned_role?: components["schemas"]["ActorRole"] | null;
-                /** @description Approval status filter (default 'pending', or 'all') */
-                status?: components["schemas"]["ApprovalStatus"] | "all";
-                /** @description Filter by RiskLevel (low | medium | high) */
-                risk_level?: components["schemas"]["RiskLevel"] | null;
-                /** @description When true, return only overdue pending approvals */
-                overdue_only?: boolean;
-                /** @description Optional entity_type filter (Ticket | ComplianceReview) */
-                entity_type?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApprovalQueueResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     executeApprovalAction: {
         parameters: {
             query?: never;
@@ -2541,186 +1614,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StaffProfileResponse"];
-                };
-            };
-        };
-    };
-    listCases: {
-        parameters: {
-            query?: {
-                /** @description Optional entity_type filter (Ticket | ComplianceReview) */
-                entity_type?: string | null;
-                /** @description Optional entity lifecycle status filter */
-                status?: string | null;
-                /** @description Optional RiskLevel filter */
-                risk_level?: components["schemas"]["RiskLevel"] | null;
-                /** @description Optional assigned ApprovalRequest role filter */
-                assigned_role?: components["schemas"]["ActorRole"] | null;
-                /** @description When true, return only the 4 high-signal feedback categories */
-                high_signal_only?: boolean;
-                /** @description Optional high-signal feedback category filter */
-                high_signal_category?: components["schemas"]["HighSignalCategory"] | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CaseListResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    exportBulkRegressionDrafts: {
-        parameters: {
-            query?: {
-                /** @description When true (default), export only high-signal cases */
-                high_signal_only?: boolean;
-                /** @description Optional entity_type filter (Ticket | ComplianceReview) */
-                entity_type?: string | null;
-                /** @description Optional high-signal category filter */
-                high_signal_category?: components["schemas"]["HighSignalCategory"] | null;
-                /** @description When true, emit one representative draft per failure_mode_key */
-                deduplicate_by_failure_mode?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RegressionExportResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    getCaseDetail: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                entity_type: string;
-                entity_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CaseDetailResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    exportCaseRegressionDraft: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                entity_type: string;
-                entity_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RegressionExportResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    listComplianceRules: {
-        parameters: {
-            query?: {
-                /** @description Optional jurisdiction filter (national, SH, SZ, 上海, 深圳) */
-                city_code?: string | null;
-                /** @description Optional ComplianceRule category filter */
-                category?: string | null;
-                /** @description When filtering by SH or SZ, also include national core redline rules */
-                include_national?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ComplianceRulesListResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -2874,57 +1767,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TicketMessageEventResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    listPrompts: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PromptListResponse"];
-                };
-            };
-        };
-    };
-    getPromptProvenance: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                prompt_version: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PromptProvenanceDetail"];
                 };
             };
             /** @description Validation Error */

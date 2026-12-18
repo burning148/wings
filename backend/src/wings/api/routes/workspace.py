@@ -1,4 +1,4 @@
-"""Workspace WorkThread HTTP routes protected strictly by StaffAccount session."""
+"""Thin Workspace WorkThread HTTP routes protected by StaffAccount session (zero SQL)."""
 
 from __future__ import annotations
 
@@ -6,43 +6,28 @@ from collections.abc import Awaitable, Callable
 
 from fastapi import APIRouter, Body, Depends, Query, Request, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from wings.agent_workflow import DEFAULT_KEEPALIVE_SECONDS, TicketWorkflowDependencies
-from wings.api.auth import AuthenticatedStaff
-from wings.api.services.workspace import (
+from wings.platform.workspace import (
+    ConfirmWorkThreadRequest,
     CreateWorkThreadRequest,
+    SendThreadMessageRequest,
+    StaffPrincipal,
+    WorkspaceActionService,
     WorkspaceService,
+    WorkspaceThreadMutationResponse,
     WorkThreadDetail,
     WorkThreadListResponse,
-)
-from wings.api.services.workspace_actions import (
-    ConfirmWorkThreadRequest,
-    SendThreadMessageRequest,
-    WorkspaceActionService,
-    WorkspaceThreadMutationResponse,
 )
 
 
 def build_workspace_router(
     *,
-    get_session_factory: Callable[[], async_sessionmaker[AsyncSession]],
-    require_staff: Callable[[Request], Awaitable[AuthenticatedStaff]],
-    get_workflow_deps: Callable[[], TicketWorkflowDependencies] | None = None,
-    keepalive_seconds: float = DEFAULT_KEEPALIVE_SECONDS,
+    get_workspace_service: Callable[[], WorkspaceService],
+    get_action_service: Callable[[], WorkspaceActionService],
+    require_staff: Callable[[Request], Awaitable[StaffPrincipal]],
 ) -> APIRouter:
-    """Create StaffAccount-authenticated WorkThread list, create, detail, stream, and confirm."""
+    """Create thin StaffAccount-authenticated WorkThread list, create, detail, stream, confirm."""
     router = APIRouter(prefix="/api/v1/workspace", tags=["workspace"])
-
-    def _service() -> WorkspaceService:
-        return WorkspaceService(session_factory=get_session_factory())
-
-    def _action_service() -> WorkspaceActionService:
-        return WorkspaceActionService(
-            session_factory=get_session_factory(),
-            get_workflow_deps=get_workflow_deps,
-            keepalive_seconds=keepalive_seconds,
-        )
 
     @router.get(
         "/threads",
@@ -55,9 +40,9 @@ def build_workspace_router(
             default=None,
             description="Case-insensitive substring filter on title and subtitle",
         ),
-        staff: AuthenticatedStaff = Depends(require_staff),
+        staff: StaffPrincipal = Depends(require_staff),
     ) -> WorkThreadListResponse:
-        return await _service().list_threads(staff=staff, query=q)
+        return await get_workspace_service().list_threads(staff=staff, query=q)
 
     @router.post(
         "/threads",
@@ -68,9 +53,9 @@ def build_workspace_router(
     )
     async def create_copilot_thread(
         payload: CreateWorkThreadRequest | None = Body(default=None),
-        staff: AuthenticatedStaff = Depends(require_staff),
+        staff: StaffPrincipal = Depends(require_staff),
     ) -> WorkThreadDetail:
-        return await _service().create_copilot_thread(
+        return await get_workspace_service().create_copilot_thread(
             staff=staff,
             title=payload.title if payload is not None else None,
         )
@@ -83,9 +68,9 @@ def build_workspace_router(
     )
     async def get_workspace_thread_detail(
         thread_id: str,
-        staff: AuthenticatedStaff = Depends(require_staff),
+        staff: StaffPrincipal = Depends(require_staff),
     ) -> WorkThreadDetail:
-        return await _service().get_thread_detail(staff=staff, thread_id=thread_id)
+        return await get_workspace_service().get_thread_detail(staff=staff, thread_id=thread_id)
 
     @router.get(
         "/threads/{thread_id}/stream",
@@ -100,9 +85,9 @@ def build_workspace_router(
     )
     async def stream_workspace_thread_progress(
         thread_id: str,
-        staff: AuthenticatedStaff = Depends(require_staff),
+        staff: StaffPrincipal = Depends(require_staff),
     ) -> StreamingResponse:
-        iterator = await _action_service().prepare_stream(staff=staff, thread_id=thread_id)
+        iterator = await get_action_service().prepare_stream(staff=staff, thread_id=thread_id)
         return StreamingResponse(
             iterator,
             media_type="text/event-stream",
@@ -123,9 +108,9 @@ def build_workspace_router(
     async def confirm_workspace_thread_draft(
         thread_id: str,
         payload: ConfirmWorkThreadRequest | None = Body(default=None),
-        staff: AuthenticatedStaff = Depends(require_staff),
+        staff: StaffPrincipal = Depends(require_staff),
     ) -> WorkThreadDetail:
-        return await _action_service().confirm_thread(
+        return await get_action_service().confirm_thread(
             staff=staff,
             thread_id=thread_id,
             payload=payload,
@@ -140,9 +125,9 @@ def build_workspace_router(
     async def send_workspace_thread_message(
         thread_id: str,
         payload: SendThreadMessageRequest,
-        staff: AuthenticatedStaff = Depends(require_staff),
+        staff: StaffPrincipal = Depends(require_staff),
     ) -> WorkspaceThreadMutationResponse:
-        return await _action_service().send_thread_message(
+        return await get_action_service().send_thread_message(
             staff=staff,
             thread_id=thread_id,
             payload=payload,
@@ -162,9 +147,9 @@ def build_workspace_router(
     async def stream_workspace_thread_message(
         thread_id: str,
         payload: SendThreadMessageRequest,
-        staff: AuthenticatedStaff = Depends(require_staff),
+        staff: StaffPrincipal = Depends(require_staff),
     ) -> StreamingResponse:
-        iterator = await _action_service().prepare_thread_message_stream(
+        iterator = await get_action_service().prepare_thread_message_stream(
             staff=staff,
             thread_id=thread_id,
             payload=payload,
@@ -189,9 +174,9 @@ def build_workspace_router(
     async def confirm_workspace_thread_action(
         thread_id: str,
         confirm_id: str,
-        staff: AuthenticatedStaff = Depends(require_staff),
+        staff: StaffPrincipal = Depends(require_staff),
     ) -> WorkspaceThreadMutationResponse:
-        return await _action_service().confirm_thread_action(
+        return await get_action_service().confirm_thread_action(
             staff=staff,
             thread_id=thread_id,
             confirm_id=confirm_id,

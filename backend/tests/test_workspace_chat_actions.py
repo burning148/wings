@@ -30,13 +30,9 @@ from wings.delivery_and_audit import (
     PostgresSpendReader,
 )
 from wings.domain_ledger import (
-    ApprovalRequest,
     ComplianceReview,
-    DispositionPlan,
     Ticket,
     TicketMessage,
-    WorkThread,
-    WorkThreadMessage,
     reset_sandbox_ledger,
 )
 from wings.model_gateway import (
@@ -47,6 +43,8 @@ from wings.model_gateway import (
     ToolCall,
 )
 from wings.model_gateway.demo_fake import build_deterministic_demo_fake_handler
+from wings.platform.hitl import ApprovalRequest, DispositionPlan
+from wings.platform.workspace import WorkThread, WorkThreadMessage
 from wings.shared import (
     ActorRole,
     ApprovalStatus,

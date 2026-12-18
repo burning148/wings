@@ -1,21 +1,15 @@
-"""StaffAccount login, profile, and logout HTTP routes."""
+"""Thin StaffAccount login, profile, and logout HTTP routes (zero SQL)."""
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from wings.api.auth import (
-    SESSION_COOKIE_NAME,
-    AuthenticatedStaff,
-    create_session_token,
-)
+from wings.api.auth import SESSION_COOKIE_NAME, create_session_token
 from wings.api.config import AppSettings
-from wings.domain_ledger import StaffAccount, verify_password
+from wings.platform.workspace import StaffAuthService, StaffPrincipal
 from wings.shared import ActorRole
 
 
@@ -48,7 +42,7 @@ class StaffLogoutResponse(BaseModel):
     ok: bool = True
 
 
-def _to_profile_response(staff: AuthenticatedStaff) -> StaffProfileResponse:
+def _to_profile_response(staff: StaffPrincipal) -> StaffProfileResponse:
     return StaffProfileResponse(
         id=staff.id,
         email=staff.email,
@@ -61,8 +55,8 @@ def _to_profile_response(staff: AuthenticatedStaff) -> StaffProfileResponse:
 def build_auth_router(
     *,
     settings: AppSettings,
-    get_session_factory: Callable[[], async_sessionmaker[AsyncSession]],
-    require_staff: Callable[[Request], Awaitable[AuthenticatedStaff]],
+    get_auth_service: Callable[[], StaffAuthService],
+    require_staff: Callable[[Request], Awaitable[StaffPrincipal]],
 ) -> APIRouter:
     """Create StaffAccount session login, current-user, and logout endpoints."""
     router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -80,35 +74,9 @@ def build_auth_router(
         payload: StaffLoginRequest,
         response: Response,
     ) -> StaffProfileResponse:
-        normalized = payload.account.strip()
-        lowered = normalized.lower()
-        factory = get_session_factory()
-        async with factory() as session:
-            row = await session.scalar(
-                select(StaffAccount).where(
-                    or_(
-                        func.lower(StaffAccount.email) == lowered,
-                        StaffAccount.phone == normalized,
-                    )
-                )
-            )
-
-        if (
-            row is None
-            or not row.is_active
-            or not verify_password(payload.password, row.password_hash)
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="账号或密码错误",
-            )
-
-        staff = AuthenticatedStaff(
-            id=row.id,
-            email=row.email,
-            phone=row.phone,
-            display_name=row.display_name,
-            role=ActorRole(row.role),
+        staff = await get_auth_service().authenticate(
+            account=payload.account,
+            password=payload.password,
         )
         token = create_session_token(
             staff,
@@ -133,7 +101,7 @@ def build_auth_router(
         summary="Return the currently authenticated StaffAccount or 401",
     )
     async def get_current_staff_account(
-        staff: AuthenticatedStaff = Depends(require_staff),
+        staff: StaffPrincipal = Depends(require_staff),
     ) -> StaffProfileResponse:
         return _to_profile_response(staff)
 

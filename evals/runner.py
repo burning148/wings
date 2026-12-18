@@ -53,14 +53,6 @@ from evals.schemas import (
     RegressionEvalCase,
     ScriptedLLMStep,
 )
-from wings.agent_workflow import (
-    COMPLIANCE_TOOL_DEFINITIONS,
-    TICKET_TOOL_DEFINITIONS,
-    ComplianceDispositionDraft,
-    PromptRegistry,
-    TicketDispositionDraft,
-    resolve_git_sha,
-)
 from wings.api.app import create_app
 from wings.api.bootstrap import run_serialized_migrations, to_sync_psycopg_dsn
 from wings.api.config import AppSettings
@@ -100,6 +92,7 @@ from wings.model_gateway import (
     load_routing_config,
 )
 from wings.model_gateway.structured import extract_json_object, validate_model_payload
+from wings.platform.agent_runtime import PromptRegistry, resolve_git_sha
 from wings.shared import (
     AllowedEvidenceItem,
     ComplianceReviewType,
@@ -108,6 +101,14 @@ from wings.shared import (
     OutboundOrigin,
     PiiRedactor,
     RiskLevel,
+)
+from wings.verticals.compliance_reviews import (
+    ComplianceDispositionDraft,
+    get_compliance_tool_definitions,
+)
+from wings.verticals.tickets import (
+    TicketDispositionDraft,
+    get_ticket_tool_definitions,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -1183,7 +1184,7 @@ async def _run_regression_case(
                     turn_no=1,
                 )
                 prompt_tpl = prompt_registry.get("ticket_triage_v1")
-                tools = list(TICKET_TOOL_DEFINITIONS)
+                tools = list(get_ticket_tool_definitions())
                 user_msg = wrap_untrusted_user_input(prescreen.redacted_content)
             else:
                 review_type = ComplianceReviewType(case.review_type or "job_posting")
@@ -1195,7 +1196,7 @@ async def _run_regression_case(
                     knowledge_service=knowledge,
                 )
                 prompt_tpl = prompt_registry.get("compliance_review_v1")
-                tools = list(COMPLIANCE_TOOL_DEFINITIONS)
+                tools = list(get_compliance_tool_definitions())
                 user_msg = wrap_untrusted_compliance_input(prescreen.redacted_content)
 
         # 2. Replay LLM steps feeding frozen tool snapshots verbatim from JSONL (zero live prod DB)

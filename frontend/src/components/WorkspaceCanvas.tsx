@@ -47,8 +47,7 @@ interface WorkspaceCanvasProps {
   onConfirmPrimary: (threadId: string) => void;
   onResolveConfirmCard: (
     threadId: string,
-    confirmId: string,
-    kind: WorkspaceActionConfirm["kind"],
+    confirm: WorkspaceActionConfirm,
   ) => void;
   onSendMessage: (threadId: string, text: string) => void;
   onStartNewChat: () => void;
@@ -326,8 +325,7 @@ export function WorkspaceCanvas({
                                   onConfirm={() =>
                                     onResolveConfirmCard(
                                       activeThread.id,
-                                      msg.action_confirm!.id,
-                                      msg.action_confirm!.kind,
+                                      msg.action_confirm!,
                                     )
                                   }
                                 />

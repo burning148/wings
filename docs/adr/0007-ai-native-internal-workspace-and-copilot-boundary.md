@@ -16,3 +16,5 @@ status: accepted
 
 - **生产产品体验与工程运维彻底分离**：真实用户仅看到围绕 `待你确认` 与自由 `WorkThread` 的对话式工作空间，后端 `agent_run_traces`、`audit_events` 与离线 Eval/导出流程通过 CLI 与服务端静默维护，审计留痕无损保留。
 - **后续实现需补齐真实鉴权与内部只读 Copilot 接口**：上线前需落地 `StaffAccount` 账号登录、岗位鉴权中间件以及面向内部只读查证的 `WorkThread` 对话编排接口。
+
+> **演进注记**：内部员工 `WorkThread` 副驾驶已由 [ADR-0008](./0008-platform-core-and-vertical-workitem-plugins.md) 与 [ADR-0009](./0009-unified-langgraph-runtime-and-policy-gated-write-tools.md) 统一纳入单一 LangGraph 运行时与 `ToolPolicyGate` 分级写工具策略（低风险写工具可确定性直通，中高风险与关键变更仍强制经 `ActionProposal` 确认卡片显式批准）；前端采用后端驱动的通用 `WorkItem` 与 `ActionProposal` 投影。

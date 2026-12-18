@@ -7,8 +7,8 @@ import json
 import sys
 from collections.abc import Sequence
 
-from wings.agent_workflow import prune_expired_checkpoints
 from wings.api.config import AppSettings
+from wings.platform.agent_runtime import prune_expired_checkpoints
 
 
 def _build_parser() -> argparse.ArgumentParser:

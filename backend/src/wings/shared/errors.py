@@ -45,3 +45,27 @@ class ConfigurationError(WingsError):
     """Raised on Fail-Fast startup or runtime configuration violations."""
 
     default_code = "configuration_error"
+
+
+class EntityNotFoundError(WingsError):
+    """Raised when a requested domain record or WorkItem does not exist."""
+
+    default_code = "entity_not_found"
+
+
+class AuthenticationError(WingsError):
+    """Raised when authentication credentials or session state are invalid."""
+
+    default_code = "unauthorized"
+
+
+class InvalidOperationError(WingsError):
+    """Raised when the requested operation is invalid for the target resource or payload."""
+
+    default_code = "bad_request"
+
+
+class ServiceUnavailableError(WingsError):
+    """Raised when a required runtime service dependency is unavailable."""
+
+    default_code = "service_unavailable"

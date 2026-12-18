@@ -18,7 +18,7 @@ from alembic.config import Config
 from wings.api.app import create_app
 from wings.api.config import AppSettings
 from wings.compliance_knowledge import sync_compliance_rules_sync
-from wings.domain_ledger import ensure_default_staff_accounts_sync
+from wings.platform.workspace import ensure_default_staff_accounts_sync
 
 ALEMBIC_MIGRATION_LOCK_ID: int = 7_914_623_001
 

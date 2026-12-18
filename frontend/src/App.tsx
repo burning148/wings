@@ -69,6 +69,11 @@ export function App() {
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
+  const activeThreadIdRef = useRef<string | null>(activeThreadId);
+  const activeThreadRef = useRef<WorkThreadDetail | null>(activeThread);
+  const loadThreadsSeqRef = useRef(0);
+  activeThreadIdRef.current = activeThreadId;
+  activeThreadRef.current = activeThread;
 
   const showToast = useCallback((text: string, tone: ToastMessage["tone"] = "ok") => {
     if (toastTimerRef.current !== null) {
@@ -213,29 +218,40 @@ export function App() {
 
   const loadThreads = useCallback(
     async (query: string, preferredId?: string | null) => {
+      const seq = ++loadThreadsSeqRef.current;
       const data = await refreshThreadLists(query);
-      if (!data) {
+      if (!data || seq !== loadThreadsSeqRef.current) {
         return;
       }
 
       const nextPending = data.pending;
       const nextRecent = data.recent;
       const allItems = [...nextPending, ...nextRecent];
+      const currentId = activeThreadIdRef.current;
       const targetId =
         preferredId !== undefined
           ? preferredId
-          : activeThreadId && allItems.some((item) => item.id === activeThreadId)
-            ? activeThreadId
+          : currentId && allItems.some((item) => item.id === currentId)
+            ? currentId
             : (nextPending[0]?.id ?? nextRecent[0]?.id ?? null);
 
+      activeThreadIdRef.current = targetId;
       setActiveThreadId(targetId);
       if (targetId) {
+        if (
+          preferredId === undefined &&
+          targetId === currentId &&
+          activeThreadRef.current?.id === targetId
+        ) {
+          return;
+        }
         await loadThreadDetail(targetId);
       } else {
+        activeThreadRef.current = null;
         setActiveThread(null);
       }
     },
-    [activeThreadId, loadThreadDetail, refreshThreadLists],
+    [loadThreadDetail, refreshThreadLists],
   );
 
   useEffect(() => {
@@ -282,6 +298,8 @@ export function App() {
 
   const handleSelectThread = useCallback(
     (id: string) => {
+      loadThreadsSeqRef.current += 1;
+      activeThreadIdRef.current = id;
       setActiveThreadId(id);
       void loadThreadDetail(id);
     },
@@ -301,13 +319,19 @@ export function App() {
         return;
       }
       const created = res.data;
+      loadThreadsSeqRef.current += 1;
+      streamAbortRef.current?.abort();
+      streamAbortRef.current = null;
+      clearTraceAndTypewriter();
+      activeThreadIdRef.current = created.id;
+      activeThreadRef.current = created;
       setActiveThreadId(created.id);
       setActiveThread(created);
-      await loadThreads(searchQuery, created.id);
+      await refreshThreadLists(searchQuery);
     } finally {
       setCreatingChat(false);
     }
-  }, [loadThreads, searchQuery, showToast]);
+  }, [clearTraceAndTypewriter, refreshThreadLists, searchQuery, showToast]);
 
   const handleToggleEvidence = useCallback((threadId: string) => {
     setExpandedEvidenceIds((prev) => ({
@@ -382,13 +406,13 @@ export function App() {
   );
 
   const handleResolveConfirmCard = useCallback(
-    async (threadId: string, confirmId: string, kind: WorkspaceActionConfirm["kind"]) => {
+    async (threadId: string, confirm: WorkspaceActionConfirm) => {
       if (resolvingConfirmId !== null) {
         return;
       }
-      setResolvingConfirmId(confirmId);
+      setResolvingConfirmId(confirm.id);
       try {
-        const res = await confirmThreadAction(threadId, confirmId);
+        const res = await confirmThreadAction(threadId, confirm.id);
         if (res.status === 401) {
           setCurrentStaff(null);
           return;
@@ -409,12 +433,15 @@ export function App() {
         setActiveThread(updatedDetail);
         await refreshThreadLists(searchQuery);
 
+        const defaultConfirmToasts: Record<string, string> = {
+          escalate: "已升级转交风控审核员，当前工作会话切换为只读跟进",
+          takeover: "已确认转为人工接管",
+          amend: "已追加发出更正说明并完成存证留痕",
+        };
         const successText =
-          kind === "escalate"
-            ? "已升级转交风控审核员，当前工作会话切换为只读跟进"
-            : kind === "takeover"
-              ? "已确认转为人工接管"
-              : "已追加发出更正说明并完成存证留痕";
+          confirm.success_message ??
+          defaultConfirmToasts[confirm.kind] ??
+          "已完成确认操作并完成存证留痕";
         showToast(successText, "ok");
       } finally {
         setResolvingConfirmId(null);
@@ -690,6 +717,7 @@ export function App() {
   );
 
   const handleLogout = useCallback(async () => {
+    loadThreadsSeqRef.current += 1;
     streamAbortRef.current?.abort();
     streamAbortRef.current = null;
     clearTraceAndTypewriter();
@@ -697,6 +725,8 @@ export function App() {
     setCurrentStaff(null);
     setPendingThreads([]);
     setRecentThreads([]);
+    activeThreadIdRef.current = null;
+    activeThreadRef.current = null;
     setActiveThreadId(null);
     setActiveThread(null);
     setSearchQuery("");
@@ -778,8 +808,8 @@ export function App() {
           onUpdateCopilotDraftText={handleUpdateCopilotDraftText}
           onCopyCopilotDraft={(text) => void handleCopyCopilotDraft(text)}
           onConfirmPrimary={(threadId) => void handleConfirmPrimary(threadId)}
-          onResolveConfirmCard={(threadId, confirmId, kind) =>
-            void handleResolveConfirmCard(threadId, confirmId, kind)
+          onResolveConfirmCard={(threadId, confirm) =>
+            void handleResolveConfirmCard(threadId, confirm)
           }
           onSendMessage={(threadId, text) => void handleSendMessage(threadId, text)}
           onStartNewChat={() => void handleStartNewChat()}

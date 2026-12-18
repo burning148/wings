@@ -24,11 +24,9 @@ from wings.domain_ledger.masking import (
     mask_phone,
 )
 from wings.domain_ledger.models import (
-    ApprovalRequest,
     Client,
     ClientEmployeeDirectory,
     ComplianceReview,
-    DispositionPlan,
     IngestedEvent,
     PayoutItem,
     SettlementBatch,
@@ -38,6 +36,7 @@ from wings.domain_ledger.models import (
     TicketMessage,
     Worker,
 )
+from wings.platform.hitl import ApprovalRequest, DispositionPlan
 
 EVAL_FIXTURE_VERSION = "eval.2026.04.v1"
 EVAL_ANCHOR_DATE = date(2026, 4, 20)

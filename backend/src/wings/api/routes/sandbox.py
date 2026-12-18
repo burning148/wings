@@ -1,4 +1,4 @@
-"""Dual-gated Demo Sandbox reset endpoint (`POST /api/v1/sandbox/reset`)."""
+"""Thin dual-gated Demo Sandbox reset & scenario catalog HTTP routes (zero SQL)."""
 
 from __future__ import annotations
 
@@ -8,15 +8,13 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from wings.api.config import AppSettings
-from wings.delivery_and_audit import reset_sandbox_audit_and_traces
 from wings.domain_ledger.sandbox_seed import (
     DEMO_SCENARIOS,
     SEED_VERSION,
     DemoScenario,
-    reset_sandbox_ledger,
+    SandboxResetSummary,
 )
 
 
@@ -114,6 +112,7 @@ class SandboxResetResponse(BaseModel):
 def build_sandbox_router(
     *,
     settings: AppSettings,
+    reset_sandbox_fn: Callable[[], Awaitable[SandboxResetSummary]],
     verify_token: Callable[[Request], Awaitable[None]],
 ) -> APIRouter:
     """Create the sandbox router enforcing both auth and dual-gate environment checks."""
@@ -150,15 +149,7 @@ def build_sandbox_router(
                 ),
             )
 
-        engine = create_async_engine(settings.database_url, pool_pre_ping=True)
-        session_factory = async_sessionmaker(engine, expire_on_commit=False)
-        try:
-            async with session_factory() as session, session.begin():
-                await reset_sandbox_audit_and_traces(session)
-                summary = await reset_sandbox_ledger(session)
-        finally:
-            await engine.dispose()
-
+        summary = await reset_sandbox_fn()
         return SandboxResetResponse(
             status="reset_completed",
             seed_version=summary.seed_version,

@@ -24,10 +24,14 @@ from wings.shared.enums import (
     TicketStatus,
 )
 from wings.shared.errors import (
+    AuthenticationError,
     AuthorizationError,
     ConfigurationError,
     DomainValidationError,
+    EntityNotFoundError,
     IdempotencyConflictError,
+    InvalidOperationError,
+    ServiceUnavailableError,
     WingsError,
 )
 from wings.shared.idempotency import IdempotencyKey
@@ -50,6 +54,7 @@ __all__ = [
     "AllowedEvidenceItem",
     "ApprovalAction",
     "ApprovalStatus",
+    "AuthenticationError",
     "AuthorizationError",
     "CitationFactValue",
     "ComplianceReviewStatus",
@@ -58,15 +63,18 @@ __all__ = [
     "ComplianceViolation",
     "ConfigurationError",
     "DomainValidationError",
+    "EntityNotFoundError",
     "EvidenceCitation",
     "EvidenceSourceType",
     "EvidenceVerificationStatus",
     "IdempotencyConflictError",
     "IdempotencyKey",
+    "InvalidOperationError",
     "OutboundOrigin",
     "PiiRedactor",
     "PreviousViolationCheck",
     "RiskLevel",
+    "ServiceUnavailableError",
     "TicketStatus",
     "WingsError",
 ]

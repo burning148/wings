@@ -35,7 +35,7 @@ from wings.delivery_and_audit import (
     OutboundMessageRecord,
     VersionAttribution,
 )
-from wings.domain_ledger import DispositionPlan, reset_sandbox_ledger
+from wings.domain_ledger import reset_sandbox_ledger
 from wings.model_gateway import (
     FakeLLMProviderAdapter,
     ProviderName,
@@ -43,6 +43,7 @@ from wings.model_gateway import (
     TokenUsage,
     ToolCall,
 )
+from wings.platform.hitl import DispositionPlan
 from wings.shared import ActorRole, EvidenceSourceType, IdempotencyKey, RiskLevel, TicketStatus
 
 DEFAULT_EVAL_DB_URL = (

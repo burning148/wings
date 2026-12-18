@@ -28,16 +28,14 @@ from wings.delivery_and_audit import (
     OutboundMessageRecord,
 )
 from wings.domain_ledger import (
-    ApprovalRequest,
     ComplianceReview,
-    DispositionPlan,
     Ticket,
     TicketMessage,
-    WorkThread,
-    WorkThreadMessage,
     reset_sandbox_ledger,
 )
 from wings.model_gateway import FakeLLMProviderAdapter, ProviderName
+from wings.platform.hitl import ApprovalRequest, DispositionPlan
+from wings.platform.workspace import WorkThread, WorkThreadMessage
 from wings.shared import (
     ActorRole,
     ApprovalStatus,

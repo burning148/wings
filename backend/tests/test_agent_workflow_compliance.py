@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from typing import Any, cast
 
 import psycopg
 import pytest
@@ -17,17 +18,8 @@ import pytest_asyncio
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from wings.agent_workflow import (
-    ALLOWED_COMPLIANCE_TOOL_NAMES,
-    COMPLIANCE_PROMPT_KEY,
-    COMPLIANCE_TOOL_DEFINITIONS,
-    ComplianceReadOnlyToolExecutor,
-    ComplianceReviewRunInput,
-    PromptRegistry,
-    TicketWorkflowDependencies,
-    run_compliance_review_turn,
-)
 from wings.api.bootstrap import run_serialized_migrations, to_sync_psycopg_dsn
+from wings.api.registry import build_default_tool_registry
 from wings.compliance_knowledge import ComplianceKnowledgeService, sync_compliance_rules
 from wings.delivery_and_audit import (
     AgentRunTraceRecord,
@@ -35,12 +27,7 @@ from wings.delivery_and_audit import (
     InMemoryTelemetryExporter,
     OutboundMessageRecord,
 )
-from wings.domain_ledger import (
-    ApprovalRequest,
-    ComplianceReview,
-    DispositionPlan,
-    reset_sandbox_ledger,
-)
+from wings.domain_ledger import ComplianceReview, reset_sandbox_ledger
 from wings.intake_and_guard import prescreen_compliance_review
 from wings.model_gateway import (
     FakeLLMProviderAdapter,
@@ -52,13 +39,29 @@ from wings.model_gateway import (
     TokenUsage,
     ToolCall,
 )
+from wings.platform.agent_runtime import (
+    CallerTrustScope,
+    PolicyDecision,
+    PromptRegistry,
+    ToolExecutionContext,
+    ToolPolicyGate,
+    WorkflowDependencies,
+)
+from wings.platform.hitl import ApprovalRequest, DispositionPlan
 from wings.shared import (
     ActorRole,
     ComplianceReviewStatus,
     ComplianceReviewType,
     ComplianceVerdict,
+    DomainValidationError,
     EvidenceSourceType,
     RiskLevel,
+)
+from wings.verticals.compliance_reviews import (
+    COMPLIANCE_PROMPT_KEY,
+    ComplianceReviewRunInput,
+    get_compliance_tool_definitions,
+    run_compliance_review_turn,
 )
 
 DEFAULT_EVAL_DB_URL = (
@@ -109,7 +112,7 @@ def _build_deps(
     factory: async_sessionmaker[AsyncSession],
     fake_adapter: FakeLLMProviderAdapter,
     exporter: InMemoryTelemetryExporter,
-) -> TicketWorkflowDependencies:
+) -> WorkflowDependencies:
     gateway = ModelGateway.from_settings(
         ModelGatewaySettings(config_dir=CONFIG_DIR, use_fake_provider=True),
         spend_reader=InMemorySpendReader(),
@@ -119,7 +122,7 @@ def _build_deps(
         },
     )
     registry = PromptRegistry.load_from_dir(CONFIG_DIR / "prompts")
-    return TicketWorkflowDependencies(
+    return WorkflowDependencies(
         session_factory=factory,
         database_url=db_url,
         model_gateway=gateway,
@@ -150,40 +153,71 @@ async def test_compliance_tool_executor_enforces_least_privilege_and_audits_batc
             "search_compliance_rules",
         }
     )
-    assert expected_tools == ALLOWED_COMPLIANCE_TOOL_NAMES
-    assert {t.name for t in COMPLIANCE_TOOL_DEFINITIONS} == ALLOWED_COMPLIANCE_TOOL_NAMES
-    for tool_def in COMPLIANCE_TOOL_DEFINITIONS:
+    compliance_defs = get_compliance_tool_definitions()
+    assert {t.name for t in compliance_defs} == expected_tools
+    for tool_def in compliance_defs:
         props = tool_def.parameters_schema.get("properties", {})
         assert "client_id" not in props
         assert "worker_id" not in props
 
+    registry = build_default_tool_registry()
+    gate = ToolPolicyGate(registry)
+    scoped_specs = registry.list_specs(
+        scope=CallerTrustScope.SUBJECT_SCOPED,
+        tags=frozenset({"compliance_review"}),
+    )
+    assert {spec.name for spec in scoped_specs} == expected_tools
+    assert "get_worker_shift_attendance" not in {spec.name for spec in scoped_specs}
+
     async with factory() as session:
-        executor = ComplianceReadOnlyToolExecutor(session=session, client_id="CL-SZ-001")
-
-        # Worker tool must be strictly rejected
-        rejected = await executor.execute(
-            "get_worker_shift_attendance",
-            {"date_from": "2026-04-10", "date_to": "2026-04-12"},
+        ctx = ToolExecutionContext(
+            trust_scope=CallerTrustScope.SUBJECT_SCOPED,
+            client_id="CL-SZ-001",
+            work_item_type="ComplianceReview",
+            work_item_id="CR-TEST-001",
+            turn_no=1,
         )
-        assert "not permitted" in rejected.content_json
-        assert rejected.evidence_items == []
 
-        # Passing client_id must be rejected by strict extra=forbid schema
-        idor = await executor.execute(
-            "get_settlement_batch_audit",
-            {"batch_id": "BATCH-SH-202604-01", "client_id": "CL-SH-001"},
+        # Worker tool must be strictly rejected due to missing worker_id subject binding
+        with pytest.raises(DomainValidationError):
+            await gate.invoke(
+                tool_name="get_worker_shift_attendance",
+                ctx=ctx,
+                session=session,
+                raw_arguments={"date_from": "2026-04-10", "date_to": "2026-04-12"},
+            )
+
+        # Passing foreign client_id is stripped and overwritten with ctx.client_id (no IDOR leak)
+        idor_verdict, idor_result = await gate.invoke(
+            tool_name="get_settlement_batch_audit",
+            ctx=ctx,
+            session=session,
+            raw_arguments={"batch_id": "BATCH-SH-202604-01", "client_id": "CL-SH-001"},
         )
-        assert "invalid_tool_arguments" in idor.content_json
+        assert idor_verdict.decision == PolicyDecision.AUTO_ALLOW
+        assert idor_result is not None
+        assert idor_result.data.get("data") == []
+        assert idor_result.data.get("empty_reason") == "no_records_in_range"
+        assert idor_result.evidence_items == []
 
         # Auditing SCN-10 batch deterministically reports 4-flow gaps + 2 active overlaps
-        audit = await executor.execute(
-            "get_settlement_batch_audit",
-            {"batch_id": "BATCH-SZ-202604-02"},
+        audit_verdict, audit_result = await gate.invoke(
+            tool_name="get_settlement_batch_audit",
+            ctx=ctx,
+            session=session,
+            raw_arguments={"batch_id": "BATCH-SZ-202604-02"},
         )
-        assert audit.settlement_batch_audited is True
-        assert len(audit.four_flow_gaps) == 4
-        assert audit.active_employee_overlap_count == 2
-        source_types = {ev.source_type for ev in audit.evidence_items}
+        assert audit_verdict.decision == PolicyDecision.AUTO_ALLOW
+        assert audit_result is not None
+        raw_audit_items = audit_result.data.get("data")
+        assert isinstance(raw_audit_items, list)
+        audit_items = cast(list[dict[str, Any]], raw_audit_items)
+        assert len(audit_items) == 1
+        batch_audit = audit_items[0]
+        four_flow_gaps = cast(list[str], batch_audit["four_flow_gaps"])
+        assert len(four_flow_gaps) == 4
+        assert batch_audit["active_employee_overlap_count"] == 2
+        source_types = {ev.source_type for ev in audit_result.evidence_items}
         assert EvidenceSourceType.SETTLEMENT_BATCH in source_types
         assert EvidenceSourceType.CLIENT_EMPLOYEE_DIRECTORY in source_types
 

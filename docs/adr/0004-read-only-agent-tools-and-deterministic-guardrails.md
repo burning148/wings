@@ -17,4 +17,6 @@ status: accepted
 - **事务原子性与审计可追溯**：确定性写节点包裹在单库 ACID 事务内并携带 `(entity_type, entity_id, turn_no, action_type)` 业务幂等键，单步失败可原子回滚；已落盘的 `OutboundMessage` 与审计轨迹采用 Append-Only 禁止物理删除，事后发现误判通过“重开纠偏（`Reopen & Amend`）”追加更正记录，满足劳资争议司法存证要求。
 - **二期受控写能力扩展路径**：未来若开放受控业务写操作（如经审批后同步考勤补录工单），仍沿用本架构——由 LLM 产出结构化纠偏建议载荷，经 `ApprovalRequest` 人工批准后由确定性外层执行节点带幂等键调用下游接口，而非直接向 LLM 暴露裸写 Tool。
 
-> **演进注记**：已鉴权的内部员工 `WorkThread` 对话副驾驶只读查证信任边界已由 [ADR-0007](./0007-ai-native-internal-workspace-and-copilot-boundary.md) 明确延伸（允许已登录员工主动发起跨主体纯只读检索与即席合规检查）；外部事件输入的主体强绑域规则以及“写副作用 100% 收口确定性节点 + 显式人工确认”的合规铁律维持不变。
+> **演进注记**：
+> - 已鉴权的内部员工 `WorkThread` 对话副驾驶只读查证信任边界已由 [ADR-0007](./0007-ai-native-internal-workspace-and-copilot-boundary.md) 明确延伸（允许已登录员工主动发起跨主体纯只读检索与即席合规检查）；外部事件输入的主体强绑域规则以及“写副作用 100% 收口确定性节点 + 显式人工确认”的合规铁律维持不变。
+> - “100% 禁止 LLM 注册写工具”的一刀切限制已由 [ADR-0009](./0009-unified-langgraph-runtime-and-policy-gated-write-tools.md) 正式修订为“允许通过统一 `ToolRegistry` 注册写工具 + 确定性 `ToolPolicyGate`（`AUTO_ALLOW / REQUIRE_APPROVAL / DENY`）分级审批 + 单库 ACID 事务幂等执行”；原有主体强绑域、确定性护栏、业务幂等键与 Append-Only 审计底线继续全量有效。
