@@ -1,4 +1,4 @@
-"""Unified PII-safe streaming primitives and StreamSink protocol (ADR-0009)."""
+"""统一的 PII 脱敏流式原语与 StreamSink 协议（ADR-0009）。"""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ _SIMPLE_ESCAPES: dict[str, str] = {
 
 
 class IncrementalJsonStringFieldExtractor:
-    """Incrementally extract and unescape a single JSON string property from streamed chunks."""
+    """从流式分片中增量提取并反转义单个 JSON 字符串属性。"""
 
     def __init__(self, field_name: str = "reply_text") -> None:
         self._field_pattern = re.compile(rf'"{re.escape(field_name)}"\s*:\s*"')
@@ -43,7 +43,7 @@ class IncrementalJsonStringFieldExtractor:
         return self._state == "done"
 
     def feed(self, chunk: str) -> str:
-        """Consume a raw LLM token chunk and return any newly decoded prose characters."""
+        """消费原始 LLM Token 分片并返回新解码的正文字符。"""
         if not chunk or self._state == "done":
             return ""
         self._buf += chunk
@@ -106,7 +106,7 @@ class IncrementalJsonStringFieldExtractor:
 
 
 class SafeReplyDeltaEmitter:
-    """Redact streamed JSON prose field with a lookahead window before emitting deltas."""
+    """使用前瞻缓冲窗口对流式 JSON 正文字段进行 PII 脱敏后再发射增量。"""
 
     _HOLDBACK_CHARS = 20
 
@@ -168,7 +168,7 @@ async def emit_chunked_reply_deltas(
     *,
     chunk_size: int = 16,
 ) -> None:
-    """Emit redacted reply prose in smooth chunks when live delta extraction emitted nothing."""
+    """当实时增量提取未产出任何内容时，按平滑分块发射已脱敏的答复正文。"""
     if on_delta is None or not reply_text:
         return
     for idx in range(0, len(reply_text), chunk_size):
@@ -213,7 +213,7 @@ async def emit_step_event(
     on_progress: ProgressCallback | None = None,
     detail: str | None = None,
 ) -> None:
-    """Emit a structured business-readable progress step, falling back to plain on_progress."""
+    """发射结构化的业务可读进度步骤，未提供回调时回退到纯文本 on_progress。"""
     if on_step is not None:
         event: dict[str, Any] = {
             "type": "progress",
@@ -232,7 +232,7 @@ async def emit_step_event(
 
 @runtime_checkable
 class StreamSink(Protocol):
-    """Unified streaming event sink consumed by AgentLoopRunner."""
+    """由 AgentLoopRunner 消费的统一流式事件接收器协议。"""
 
     async def emit_step(
         self,
@@ -268,7 +268,7 @@ class StreamSink(Protocol):
 
 
 class NoOpStreamSink:
-    """Silent StreamSink for headless/batch executions."""
+    """用于无头/批处理执行的静默 StreamSink 实现。"""
 
     async def emit_step(
         self,
@@ -309,7 +309,7 @@ class NoOpStreamSink:
 
 
 class CallbackStreamSink:
-    """Bridge StreamSink calls onto step/progress/delta/AG-UI async callbacks."""
+    """将 StreamSink 调用桥接到步骤、进度、增量与 AG-UI 异步回调。"""
 
     def __init__(
         self,

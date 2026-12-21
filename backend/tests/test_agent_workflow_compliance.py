@@ -1,4 +1,4 @@
-"""Real-PostgreSQL tests for ComplianceReview PromptRegistry, tools & LangGraph flow."""
+"""基于真实 PostgreSQL 的 ComplianceReview PromptRegistry、工具与 LangGraph 流程测试。"""
 
 from __future__ import annotations
 
@@ -145,7 +145,7 @@ async def test_compliance_tool_executor_enforces_least_privilege_and_audits_batc
 ) -> None:
     _, factory = eval_env
 
-    # Strict least-privilege: ONLY the 3 B-side read-only tools; NEVER Worker tools!
+    # 严格最小权限：仅允许 3 个 B 端只读工具；严禁暴露零工（Worker）工具！
     expected_tools = frozenset(
         {
             "get_settlement_batch_audit",
@@ -178,7 +178,7 @@ async def test_compliance_tool_executor_enforces_least_privilege_and_audits_batc
             turn_no=1,
         )
 
-        # Worker tool must be strictly rejected due to missing worker_id subject binding
+        # 零工（Worker）工具因缺少 worker_id 主体绑定必须被严格拒绝
         with pytest.raises(DomainValidationError):
             await gate.invoke(
                 tool_name="get_worker_shift_attendance",
@@ -187,7 +187,7 @@ async def test_compliance_tool_executor_enforces_least_privilege_and_audits_batc
                 raw_arguments={"date_from": "2026-04-10", "date_to": "2026-04-12"},
             )
 
-        # Passing foreign client_id is stripped and overwritten with ctx.client_id (no IDOR leak)
+        # 传入越权 client_id 会被剥离并覆写为 ctx.client_id（防止 IDOR 越权泄漏）
         idor_verdict, idor_result = await gate.invoke(
             tool_name="get_settlement_batch_audit",
             ctx=ctx,
@@ -200,7 +200,7 @@ async def test_compliance_tool_executor_enforces_least_privilege_and_audits_batc
         assert idor_result.data.get("empty_reason") == "no_records_in_range"
         assert idor_result.evidence_items == []
 
-        # Auditing SCN-10 batch deterministically reports 4-flow gaps + 2 active overlaps
+        # 审计 SCN-10 结算批次确定性返回四流合一缺口与 2 名在册员工重叠
         audit_verdict, audit_result = await gate.invoke(
             tool_name="get_settlement_batch_audit",
             ctx=ctx,
@@ -228,7 +228,7 @@ async def test_run_compliance_review_green_light_and_immutable_revision_chaining
     db_url, factory = eval_env
     now = datetime.now(tz=UTC)
 
-    # 1. Seed initial violating ComplianceReview (SCN-09) and run -> pending_approval
+    # 1. 预置初始违规的合规预审单（SCN-09）并运行 -> pending_approval
     redline_text = (
         "急招餐饮兼职，限男性35岁以下本地户籍优先，上岗前需缴纳200元工服押金并扣留身份证复印件，"
         "必须服从店长全天候排班考勤考核，迟到一次罚款100元。"
@@ -341,7 +341,7 @@ async def test_run_compliance_review_green_light_and_immutable_revision_chaining
     assert len(res_v1.violations) >= 2
     assert res_v1.prompt_version.startswith("compliance_review_v1@")
 
-    # Verify snapshot of CR-CHAIN-001 before revision
+    # 验证修订前 CR-CHAIN-001 的状态快照
     async with factory() as session:
         prior_before = (
             await session.execute(
@@ -356,7 +356,7 @@ async def test_run_compliance_review_green_light_and_immutable_revision_chaining
             prior_before.updated_at,
         )
 
-    # 2. Submit revised clean posting linked via previous_review_id="CR-CHAIN-001"
+    # 2. 提交修订后的合规岗位文本，通过 previous_review_id="CR-CHAIN-001" 关联前单
     revised_text = (
         "【上海浦东门店周末理货协助】按次承揽短期任务，单次班次4-8小时，服务费30元/小时，"
         "按实际核定完工时长周结直发，无任何押金与报名费，年满18周岁具备健康证者均可自由接单。"
@@ -466,7 +466,7 @@ async def test_run_compliance_review_green_light_and_immutable_revision_chaining
     assert res_v2.outbound_content.startswith("【由 AI 智能助手生成】")
     assert len(res_v2.previous_violation_checks) == 2
 
-    # Confirm prior review's violations & summary were deterministically injected into LLM request!
+    # 确认前次预审单的违规项与摘要已确定性注入 LLM 请求中
     first_req_text = json.dumps(
         fake_v2.recorded_invocations[0].model_dump(mode="json"),
         ensure_ascii=False,
@@ -476,7 +476,7 @@ async def test_run_compliance_review_green_light_and_immutable_revision_chaining
     assert "NAT-DISC-001@v1.0" in first_req_text
     assert "NAT-FEE-001@v1.0" in first_req_text
 
-    # Confirm prior ComplianceReview row was NEVER overwritten!
+    # 确认前次合规预审单（ComplianceReview）记录未被覆写
     async with factory() as session:
         prior_after = (
             await session.execute(
@@ -692,7 +692,7 @@ async def test_compliance_workflow_dynamically_routes_all_three_model_tiers(
                 )
             )
 
-    # 1. Green-light initial job_posting -> FAST
+    # 1. 绿灯初始岗位文本（job_posting）-> FAST 分级
     await _create_review(
         rid="CR-TIER-FAST",
         review_type=ComplianceReviewType.JOB_POSTING,
@@ -729,7 +729,7 @@ async def test_compliance_workflow_dynamically_routes_all_three_model_tiers(
     )
     assert fake_fast.recorded_invocations[0].model_id == "doubao-1-5-lite-32k-250115"
 
-    # 2. Medium-risk rule hit (NAT-AI-001 forced facial recognition) -> STANDARD
+    # 2. 命中中风险规则（NAT-AI-001 强制刷脸）-> STANDARD 分级
     await _create_review(
         rid="CR-TIER-STD",
         review_type=ComplianceReviewType.MANAGEMENT_SCRIPT,
@@ -766,7 +766,7 @@ async def test_compliance_workflow_dynamically_routes_all_three_model_tiers(
     )
     assert fake_std.recorded_invocations[0].model_id == "doubao-1-5-pro-32k-250115"
 
-    # 3. SettlementBatch audit -> REASONING
+    # 3. 结算批次（SettlementBatch）审计 -> REASONING 分级
     await _create_review(
         rid="CR-TIER-REASON",
         review_type=ComplianceReviewType.SETTLEMENT_BATCH,

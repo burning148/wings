@@ -113,7 +113,7 @@ export async function consumeSseStream(options: ConsumeSseOptions): Promise<bool
         const evt = JSON.parse(jsonText) as SseEventEnvelope;
         options.onEvent(evt);
       } catch {
-        // Ignore incomplete SSE fragment
+        // 忽略不完整的 SSE 数据片段
       }
     }
   };

@@ -1,4 +1,4 @@
-"""12-Factor application settings for Wings composition root."""
+"""Wings 组合根的 12-Factor 应用配置。"""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ DEFAULT_DEV_SESSION_SECRET = "wings-local-dev-session-secret-change-in-prod"
 
 
 class AppSettings(BaseSettings):
-    """Runtime settings loaded from environment variables."""
+    """从环境变量加载的运行时配置。"""
 
     model_config = SettingsConfigDict(
         env_file=(str(DEFAULT_CONFIG_DIR.parent / ".env"), ".env"),
@@ -47,7 +47,7 @@ class AppSettings(BaseSettings):
     config_dir: Path = DEFAULT_CONFIG_DIR
     frontend_dist_dir: Path | None = DEFAULT_FRONTEND_DIST_DIR
 
-    # Multi-model provider settings (ADR-0002, all keys SecretStr)
+    # 多模型供应商配置（ADR-0002，所有密钥均使用 SecretStr）
     ark_api_key: SecretStr | None = None
     ark_base_url: str = DEFAULT_ARK_BASE_URL
     ark_proxy_url: str | None = None
@@ -79,11 +79,11 @@ class AppSettings(BaseSettings):
         ),
     )
 
-    # Global LLM budget fuses (CNY)
+    # 全局 LLM 预算熔断阈值（单位：CNY）
     daily_llm_budget_cny: Decimal = Field(default=Decimal("20.00"), gt=Decimal("0"))
     monthly_llm_budget_cny: Decimal = Field(default=Decimal("300.00"), gt=Decimal("0"))
 
-    # Optional OTel OTLP HTTP endpoint (e.g. http://phoenix:6006); disabled by default
+    # 可选的 OTel OTLP HTTP 上报端点（如 http://phoenix:6006）；默认禁用
     otel_exporter_otlp_endpoint: str | None = None
 
     @field_validator(
@@ -121,24 +121,24 @@ class AppSettings(BaseSettings):
 
     @property
     def sandbox_reset_enabled(self) -> bool:
-        """Dual-gate protection: requires APP_ENV in (local, demo) AND ALLOW_SANDBOX_RESET=true."""
+        """双门禁保护：要求 APP_ENV 为 local/demo 且 ALLOW_SANDBOX_RESET=true。"""
         return self.app_env in ("local", "demo") and self.allow_sandbox_reset
 
     @property
     def auth_required(self) -> bool:
-        """Whether DEMO_ACCESS_TOKEN authentication is active."""
+        """是否已启用 DEMO_ACCESS_TOKEN 访问令牌校验。"""
         return self.demo_access_token is not None and bool(
             self.demo_access_token.get_secret_value().strip()
         )
 
     @property
     def effective_session_secret(self) -> str:
-        """Resolved HMAC key for signing StaffAccount session cookies."""
+        """解析后的员工账号（StaffAccount）会话 Cookie HMAC 签名密钥。"""
         raw = self.session_secret.get_secret_value().strip()
         return raw or DEFAULT_DEV_SESSION_SECRET
 
     def to_model_gateway_settings(self) -> ModelGatewaySettings:
-        """Build ModelGatewaySettings from AppSettings without exposing raw secret values."""
+        """基于 AppSettings 构建 ModelGatewaySettings，且不暴露原始密钥明文。"""
         return ModelGatewaySettings(
             config_dir=self.config_dir,
             ark_api_key=self.ark_api_key,

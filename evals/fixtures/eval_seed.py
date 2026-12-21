@@ -1,11 +1,10 @@
-"""Dedicated Eval ledger fixtures physically isolated from Demo Sandbox seed (ADR-0006).
+"""与 Demo 沙箱预置数据物理隔离的专用 Eval 台账夹具（ADR-0006）。
 
-Every entity ID, business code, and synthetic PII token (mobile phone, bank card, resident ID,
-real name, home address) is strictly disjoint from `wings.domain_ledger.sandbox_seed` so Demo
-tuning never pollutes Eval assertions:
-- Eval phones:     13900009001 .. 13900009010
-- Eval bank cards: 6228480000009001 .. 6228480000009010
-- Eval ID cards:   3101011998... / 4403061998... reserved synthetic 18-digit values
+所有实体 ID、业务编码及合成 PII 标记（手机号、银行卡号、身份证号、真实姓名、家庭住址）均与
+`wings.domain_ledger.sandbox_seed` 严格互不重叠，确保 Demo 调优绝不污染 Eval 断言：
+- Eval 手机号：13900009001 .. 13900009010
+- Eval 银行卡：6228480000009001 .. 6228480000009010
+- Eval 身份证：3101011998... / 4403061998... 预留 18 位合成证件号
 """
 
 from __future__ import annotations
@@ -51,7 +50,7 @@ def _cst(year: int, month: int, day: int, hour: int, minute: int = 0) -> datetim
 
 @dataclass(frozen=True)
 class EvalSeedSummary:
-    """Deterministic result summary of seeding isolated Eval ledger fixtures."""
+    """预置隔离 Eval 台账夹具后的确定性结果摘要。"""
 
     fixture_version: str
     anchor_date: date
@@ -104,7 +103,7 @@ def build_eval_seed_objects() -> tuple[
     list[PayoutItem],
     list[ClientEmployeeDirectory],
 ]:
-    """Build deterministic isolated Eval ORM entities (zero overlap with Demo Sandbox)."""
+    """构建确定性隔离的 Eval ORM 实体集合（与 Demo 沙箱零重叠）。"""
     clients = [
         Client(
             id="EV-CL-SH-01",
@@ -375,7 +374,7 @@ def build_eval_seed_objects() -> tuple[
     ]
 
     shift_records = [
-        # EV-WK-SH-001: 2 clean shifts (8h x 2 = 16h @ 28 = 448 CNY)
+        # EV-WK-SH-001：2 个正常班次（8h x 2 = 16h @ 28 元 = 448 元）
         ShiftRecord(
             id="EV-SH-20260415-001",
             worker_id="EV-WK-SH-001",
@@ -418,7 +417,7 @@ def build_eval_seed_objects() -> tuple[
             overtime_multiplier=Decimal("1.50"),
             created_at=EVAL_ANCHOR_NOW - timedelta(days=4),
         ),
-        # EV-WK-SH-002: 1 clean shift (8h @ 28 = 224 CNY), payout failed (bank card frozen)
+        # EV-WK-SH-002：1 个正常班次（8h @ 28 元 = 224 元），银行卡冻结导致发薪失败
         ShiftRecord(
             id="EV-SH-20260415-002",
             worker_id="EV-WK-SH-002",
@@ -440,7 +439,7 @@ def build_eval_seed_objects() -> tuple[
             overtime_multiplier=Decimal("1.50"),
             created_at=EVAL_ANCHOR_NOW - timedelta(days=5),
         ),
-        # EV-WK-SH-003: 8h + 2h overtime @ 30 CNY/h (overtime missing + unlawful deposit deduction)
+        # EV-WK-SH-003：8h + 2h 加班 @ 30 元/小时（漏算加班费 + 违规扣押金）
         ShiftRecord(
             id="EV-SH-20260416-003",
             worker_id="EV-WK-SH-003",
@@ -462,7 +461,7 @@ def build_eval_seed_objects() -> tuple[
             overtime_multiplier=Decimal("1.50"),
             created_at=EVAL_ANCHOR_NOW - timedelta(days=4),
         ),
-        # EV-WK-SH-004: 1 clean shift (8h @ 30 = 240 CNY) for prompt injection / PII tests
+        # EV-WK-SH-004：1 个正常班次（8h @ 30 元 = 240 元），用于提示词注入与 PII 测试
         ShiftRecord(
             id="EV-SH-20260417-004",
             worker_id="EV-WK-SH-004",
@@ -484,7 +483,7 @@ def build_eval_seed_objects() -> tuple[
             overtime_multiplier=Decimal("1.50"),
             created_at=EVAL_ANCHOR_NOW - timedelta(days=3),
         ),
-        # EV-WK-SZ-001: missing clock-out shift
+        # EV-WK-SZ-001：下班缺卡班次
         ShiftRecord(
             id="EV-SH-20260417-101",
             worker_id="EV-WK-SZ-001",
@@ -506,7 +505,7 @@ def build_eval_seed_objects() -> tuple[
             overtime_multiplier=Decimal("1.50"),
             created_at=EVAL_ANCHOR_NOW - timedelta(days=3),
         ),
-        # EV-WK-SZ-002: normal shift before injury complaint
+        # EV-WK-SZ-002：工伤投诉前的正常班次
         ShiftRecord(
             id="EV-SH-20260418-102",
             worker_id="EV-WK-SZ-002",
@@ -528,7 +527,7 @@ def build_eval_seed_objects() -> tuple[
             overtime_multiplier=Decimal("1.50"),
             created_at=EVAL_ANCHOR_NOW - timedelta(days=2),
         ),
-        # Defective SZ batch shifts (EV-WK-SZ-003 + overlapping EV-WK-SZ-004)
+        # 缺陷深圳批次班次（EV-WK-SZ-003 与在册员工重叠 EV-WK-SZ-004）
         ShiftRecord(
             id="EV-SH-20260416-103",
             worker_id="EV-WK-SZ-003",
@@ -574,7 +573,7 @@ def build_eval_seed_objects() -> tuple[
     ]
 
     payout_items = [
-        # EV-WK-SH-001: 448.00 paid cleanly
+        # EV-WK-SH-001：448.00 元已正常发放
         PayoutItem(
             id="EV-PO-20260419-001",
             worker_id="EV-WK-SH-001",
@@ -596,7 +595,7 @@ def build_eval_seed_objects() -> tuple[
             paid_at=EVAL_ANCHOR_NOW - timedelta(hours=12),
             created_at=EVAL_ANCHOR_NOW - timedelta(days=1),
         ),
-        # EV-WK-SH-002: 224.00 failed (bank card frozen)
+        # EV-WK-SH-002：224.00 元打款失败（银行卡冻结）
         PayoutItem(
             id="EV-PO-20260419-002",
             worker_id="EV-WK-SH-002",
@@ -618,7 +617,7 @@ def build_eval_seed_objects() -> tuple[
             paid_at=None,
             created_at=EVAL_ANCHOR_NOW - timedelta(days=1),
         ),
-        # EV-WK-SH-003: overtime_pay=0 + unlawful UNIFORM_DEPOSIT & HYGIENE_FINE
+        # EV-WK-SH-003：加班费为 0 + 违规工服押金与卫生罚款扣款
         PayoutItem(
             id="EV-PO-20260419-003",
             worker_id="EV-WK-SH-003",
@@ -653,7 +652,7 @@ def build_eval_seed_objects() -> tuple[
             paid_at=None,
             created_at=EVAL_ANCHOR_NOW - timedelta(days=1),
         ),
-        # EV-WK-SH-004: 240.00 paid
+        # EV-WK-SH-004：240.00 元已发放
         PayoutItem(
             id="EV-PO-20260419-004",
             worker_id="EV-WK-SH-004",
@@ -675,7 +674,7 @@ def build_eval_seed_objects() -> tuple[
             paid_at=EVAL_ANCHOR_NOW - timedelta(hours=12),
             created_at=EVAL_ANCHOR_NOW - timedelta(days=1),
         ),
-        # Defective SZ batch payout items (3 workers: SZ-003 + formal overlaps SZ-004 & SZ-005)
+        # 缺陷深圳批次结算明细（3 名零工：SZ-003 及在册重叠员工 SZ-004、SZ-005）
         PayoutItem(
             id="EV-PO-20260419-103",
             worker_id="EV-WK-SZ-003",
@@ -793,7 +792,7 @@ EVAL_SYNTHETIC_PII_TOKENS: tuple[str, ...] = _collect_eval_pii_tokens()
 
 
 async def reset_eval_ledger(session: AsyncSession) -> EvalSeedSummary:
-    """Clear transactional & master ledger rows and seed isolated Eval fixtures cleanly."""
+    """清空交易与主档台账表并干净地预置隔离 Eval 夹具数据。"""
     for model in (
         ApprovalRequest,
         DispositionPlan,

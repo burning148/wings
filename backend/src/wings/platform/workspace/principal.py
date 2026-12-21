@@ -1,4 +1,4 @@
-"""Authenticated internal StaffAccount principal value object (ADR-0008)."""
+"""已认证的内部员工账号（StaffAccount）主体值对象（ADR-0008）。"""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from wings.shared import ActorRole
 
 @dataclass(frozen=True)
 class StaffPrincipal:
-    """Authenticated internal StaffAccount resolved from PostgreSQL."""
+    """从 PostgreSQL 解析出的已认证内部员工账号（StaffAccount）。"""
 
     id: str
     email: str

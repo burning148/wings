@@ -1,4 +1,4 @@
-"""Shared workflow dependency container and Git SHA resolver (ADR-0008 / ADR-0009)."""
+"""共享工作流依赖容器与 Git SHA 解析器（ADR-0008 / ADR-0009）。"""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from wings.platform.agent_runtime.tool_registry import ToolRegistry
 
 
 def resolve_git_sha() -> str:
-    """Resolve current commit SHA from env or git metadata without failing startup."""
+    """从环境变量或 git 元数据解析当前提交 SHA，且不阻断启动流程。"""
     env_sha = os.environ.get("WINGS_GIT_SHA") or os.environ.get("GIT_SHA")
     if env_sha and env_sha.strip():
         return env_sha.strip()[:40]
@@ -36,7 +36,7 @@ def resolve_git_sha() -> str:
 
 @dataclass(frozen=True)
 class WorkflowDependencies:
-    """Injected runtime dependencies shared across all WorkItem and Copilot Agent flows."""
+    """在所有处置事项（WorkItem）与 Copilot Agent 流程间共享的注入式运行时依赖。"""
 
     session_factory: async_sessionmaker[AsyncSession]
     database_url: str

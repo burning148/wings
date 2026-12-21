@@ -1,4 +1,4 @@
-"""Composition root registries for WorkItemPlugins and unified ToolSpecs (ADR-0008 / ADR-0009)."""
+"""组合根中用于 WorkItemPlugin 与统一 ToolSpec 的注册表（ADR-0008 / ADR-0009）。"""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from wings.verticals.tickets import TicketWorkItemPlugin
 
 
 def build_default_work_item_registry() -> WorkItemRegistry:
-    """Create a WorkItemRegistry populated with all active vertical WorkItem plugins."""
+    """创建包含所有已启用垂直业务线处置事项（WorkItem）插件的注册表。"""
     registry = WorkItemRegistry()
     registry.register(TicketWorkItemPlugin())
     registry.register(ComplianceReviewWorkItemPlugin())
@@ -25,7 +25,7 @@ def build_default_work_item_registry() -> WorkItemRegistry:
 
 
 def build_default_tool_registry() -> ToolRegistry:
-    """Create a ToolRegistry populated with compliance, ledger, and copilot tools."""
+    """创建包含合规规则、账本查询与 Copilot 工具的统一工具注册表。"""
     registry = ToolRegistry()
     register_compliance_knowledge_tools(registry)
     register_domain_ledger_tools(registry)
@@ -34,17 +34,17 @@ def build_default_tool_registry() -> ToolRegistry:
 
 
 def build_default_policy_gate(tool_registry: ToolRegistry | None = None) -> ToolPolicyGate:
-    """Create a ToolPolicyGate bound to the default or provided ToolRegistry."""
+    """创建绑定到默认或指定 ToolRegistry 的 ToolPolicyGate 策略门控。"""
     return ToolPolicyGate(tool_registry or build_default_tool_registry())
 
 
 @lru_cache(maxsize=1)
 def get_default_work_item_registry() -> WorkItemRegistry:
-    """Return the singleton default WorkItemRegistry for the API process."""
+    """返回 API 进程级单例默认 WorkItemRegistry。"""
     return build_default_work_item_registry()
 
 
 @lru_cache(maxsize=1)
 def get_default_tool_registry() -> ToolRegistry:
-    """Return the singleton default ToolRegistry for the API process."""
+    """返回 API 进程级单例默认 ToolRegistry。"""
     return build_default_tool_registry()

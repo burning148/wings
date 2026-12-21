@@ -1,4 +1,4 @@
-"""3-stage structured output parsing and degradation contracts."""
+"""三阶段结构化输出解析与降级契约。"""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ _CODE_FENCE_RE = re.compile(
 
 @dataclass(frozen=True)
 class StructuredGatewayResponse[OutputModelT: BaseModel]:
-    """Validated structured output along with degradation stage and cumulative cost."""
+    """经校验的结构化输出，附带降级阶段与累计成本。"""
 
     parsed: OutputModelT
     degradation_stage: DegradationStage
@@ -32,7 +32,7 @@ class StructuredGatewayResponse[OutputModelT: BaseModel]:
 
 
 def extract_json_object(raw_text: str) -> dict[str, Any]:
-    """Parse a JSON object from raw model text, safely stripping markdown code fences."""
+    """从模型原始文本中解析 JSON 对象，安全剥离 Markdown 代码围栏。"""
     text = raw_text.strip()
     if not text:
         raise ValueError("Empty response content; expected JSON object")
@@ -44,7 +44,7 @@ def extract_json_object(raw_text: str) -> dict[str, Any]:
     try:
         parsed: Any = json.loads(text)
     except json.JSONDecodeError:
-        # Attempt bounded extraction of the outermost {...} object
+        # 尝试有界提取最外层的 {...} 对象
         start = text.find("{")
         end = text.rfind("}")
         if start == -1 or end == -1 or end <= start:
@@ -61,7 +61,7 @@ def validate_model_payload[OutputModelT: BaseModel](
     output_model: type[OutputModelT],
     payload: dict[str, Any],
 ) -> OutputModelT:
-    """Validate a dictionary against a Pydantic v2 output model."""
+    """按 Pydantic v2 输出模型校验字典载荷。"""
     try:
         return output_model.model_validate(payload)
     except ValidationError as exc:

@@ -1,4 +1,4 @@
-"""Behavior tests for 3-stage structured output degradation and Fail-Closed exhaustion."""
+"""三阶段结构化输出降级与 Fail-Closed 耗尽兜底的行为测试。"""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ REPO_CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
 
 
 class SampleDispositionDraft(BaseModel):
-    """Canonical structured output contract representing a DispositionPlan draft."""
+    """代表拟议处置方案（DispositionPlan）草稿的标准结构化输出契约。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -93,12 +93,12 @@ async def test_degrades_from_strict_schema_to_stage2_tool_calling_extraction() -
     primary = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
-            # Stage 1 returns prose instead of JSON -> fails strict validation
+            # 第 1 阶段返回纯文本而非 JSON -> 严格校验失败
             ScriptedResponse(
                 content="抱歉，该工单存在扣款争议，建议转交人工审批。",
                 usage=TokenUsage(input_tokens=1_000, output_tokens=100),
             ),
-            # Stage 2 returns valid tool call extraction payload
+            # 第 2 阶段返回合法的工具调用抽取载荷
             ScriptedResponse(
                 content="",
                 tool_calls=[
@@ -144,9 +144,9 @@ async def test_degrades_to_stage3_controlled_json_repair_retry_with_markdown_fen
     primary = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
-            # Stage 1 invalid JSON
+            # 第 1 阶段返回非法 JSON
             ScriptedResponse(content="{not valid json"),
-            # Stage 2 missing required field in tool call
+            # 第 2 阶段工具调用缺少必填字段
             ScriptedResponse(
                 tool_calls=[
                     ToolCall(
@@ -156,7 +156,7 @@ async def test_degrades_to_stage3_controlled_json_repair_retry_with_markdown_fen
                     )
                 ]
             ),
-            # Stage 3 controlled JSON repair returns valid JSON wrapped in markdown code fence
+            # 第 3 阶段受控 JSON 修复返回包裹在 Markdown 代码块中的有效 JSON
             ScriptedResponse(
                 content=(
                     "```json\n"

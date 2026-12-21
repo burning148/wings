@@ -1,4 +1,4 @@
-"""Pluggable readiness probes (DB, Alembic, pg_trgm, routing/pricing config, model gateway)."""
+"""可插拔就绪探针（PostgreSQL、Alembic、pg_trgm、路由/定价配置与模型网关）。"""
 
 from __future__ import annotations
 
@@ -21,20 +21,20 @@ from wings.shared import ConfigurationError
 
 @dataclass(frozen=True)
 class ReadinessReport:
-    """Aggregated readiness probe output."""
+    """汇总后的就绪探针检查输出。"""
 
     ready: bool
     checks: dict[str, ReadinessCheckResult]
 
 
 class ReadinessProbe(Protocol):
-    """Seam for readiness verification without issuing any live LLM requests."""
+    """用于在不发起任何真实 LLM 请求的前提下验证服务就绪状态的接缝接口。"""
 
     async def check(self) -> ReadinessReport: ...
 
 
 def validate_routing_and_pricing_configs(config_dir: Path) -> ReadinessCheckResult:
-    """Verify model_routing.yaml and pricing_catalog.yaml exist and cover all active routes."""
+    """校验 model_routing.yaml 与 pricing_catalog.yaml 存在且覆盖全部启用路由。"""
     try:
         routing = load_routing_config(config_dir / "model_routing.yaml")
         pricing = load_pricing_catalog(config_dir / "pricing_catalog.yaml")
@@ -51,7 +51,7 @@ def validate_routing_and_pricing_configs(config_dir: Path) -> ReadinessCheckResu
 
 
 def validate_model_gateway_readiness(settings: ModelGatewaySettings) -> ReadinessCheckResult:
-    """Verify active-route provider keys and pricing catalog without issuing any live LLM call."""
+    """在不发起任何真实 LLM 调用的前提下校验启用路由的供应商密钥与定价目录。"""
     try:
         report = validate_gateway_configuration(settings)
     except ConfigurationError as exc:
@@ -60,9 +60,9 @@ def validate_model_gateway_readiness(settings: ModelGatewaySettings) -> Readines
 
 
 class DatabaseReadinessProbe:
-    """Production readiness probe checking PostgreSQL, Alembic, pg_trgm, and model_gateway.
+    """生产环境就绪探针，检查 PostgreSQL、Alembic、pg_trgm 与 model_gateway。
 
-    Never sends any live LLM provider calls.
+    绝不发起任何真实 LLM 供应商调用。
     """
 
     def __init__(

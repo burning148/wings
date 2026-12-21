@@ -1,8 +1,8 @@
-"""Real-PostgreSQL TDD tests for Ticket #22 (T8): multi-turn rehydration, concurrent pending
-escalation, 4th-turn & ¥0.08 cost circuit breakers, and checkpoint TTL maintenance CLI.
+"""Ticket #22（T8）真实 PostgreSQL TDD 测试：多轮回水、待审并发升级、
+第 4 轮与 ¥0.08 成本熔断及检查点清理 CLI。
 
-Uses ONLY sanctioned seams (FakeLLMProviderAdapter, InMemoryTelemetryExporter) with ZERO
-SQLAlchemy session or repository mocks against real PostgreSQL `wings_eval_t8` / `wings_eval`.
+仅使用受控接缝（FakeLLMProviderAdapter、InMemoryTelemetryExporter），在真实 PostgreSQL
+`wings_eval_t8` / `wings_eval` 上零 SQLAlchemy 会话或仓储层 Mock。
 """
 
 from __future__ import annotations
@@ -132,7 +132,7 @@ async def test_multiturn_edit_approve_rehydration_reuses_citations_and_isolates_
     fake = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
-            # Turn 1 Step 1: fetch shift & payout tools
+            # 第 1 轮第 1 步：调用班次与发薪查询工具
             ScriptedResponse(
                 tool_calls=[
                     ToolCall(
@@ -148,7 +148,7 @@ async def test_multiturn_edit_approve_rehydration_reuses_citations_and_isolates_
                 ],
                 usage=TokenUsage(input_tokens=220, output_tokens=60),
             ),
-            # Turn 1 Step 2: medium risk -> pending_approval (will be Edit & Approved by human)
+            # 第 1 轮第 2 步：中风险 -> 待审批（随后由人工编辑并批准）
             ScriptedResponse(
                 content=json.dumps(
                     {
@@ -180,7 +180,7 @@ async def test_multiturn_edit_approve_rehydration_reuses_citations_and_isolates_
                 ),
                 usage=TokenUsage(input_tokens=300, output_tokens=110),
             ),
-            # Turn 2 Step 1: ZERO tool calls! Reuses Turn-1 verified citations from whitelist
+            # 第 2 轮第 1 步：零工具调用，直接复用第 1 轮白名单中已核验证据引证
             ScriptedResponse(
                 content=json.dumps(
                     {
@@ -215,7 +215,7 @@ async def test_multiturn_edit_approve_rehydration_reuses_citations_and_isolates_
                 ),
                 usage=TokenUsage(input_tokens=260, output_tokens=90),
             ),
-            # Turn 3 Step 1: deferred AG-UI follow-up, still reuses Turn-1 verified citation
+            # 第 3 轮第 1 步：异步 AG-UI 追问，仍复用第 1 轮已核验证据引证
             ScriptedResponse(
                 content=json.dumps(
                     {
@@ -255,7 +255,7 @@ async def test_multiturn_edit_approve_rehydration_reuses_citations_and_isolates_
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        # 1. Turn 1 -> pending_approval
+        # 1. 第 1 轮 -> pending_approval
         r1 = await client.post(
             "/api/v1/events/ticket-messages",
             json={
@@ -278,7 +278,7 @@ async def test_multiturn_edit_approve_rehydration_reuses_citations_and_isolates_
         assert b1["status"] == TicketStatus.PENDING_APPROVAL.value
         assert b1["assigned_role"] == ActorRole.CASE_SPECIALIST.value
 
-        # 2. CaseSpecialist performs Edit & Approve -> Ticket becomes resolved
+        # 2. 处置专员执行编辑并批准 -> 服务工单变为已解决
         edit_resp = await client.post(
             f"/api/v1/approvals/{b1['approval_request_id']}/actions",
             headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
@@ -296,7 +296,7 @@ async def test_multiturn_edit_approve_rehydration_reuses_citations_and_isolates_
         invocations_after_t1 = len(fake.recorded_invocations)
         assert invocations_after_t1 == 2
 
-        # 3. Turn 2 follow-up on resolved Ticket -> reactivates & rehydrates human OutboundMessage
+        # 3. 已解决服务工单迎来第 2 轮追问 -> 重新激活并回水人工终稿对外答复
         r2 = await client.post(
             "/api/v1/events/ticket-messages",
             json={
@@ -320,7 +320,7 @@ async def test_multiturn_edit_approve_rehydration_reuses_citations_and_isolates_
         assert len(b2["evidence_citations"]) == 2
         assert all(c["verification_status"] == "verified" for c in b2["evidence_citations"])
 
-        # Verify Turn 2 LLM received human-edited OutboundMessage (NOT AI draft) & verified evidence
+        # 验证第 2 轮 LLM 收到的是人工编辑终稿（而非 AI 草稿）与已核验证据
         assert len(fake.recorded_invocations) == invocations_after_t1 + 1
         turn2_invocation = fake.recorded_invocations[-1]
         turn2_prompt_text = "\n".join(m.content for m in turn2_invocation.messages)
@@ -332,7 +332,7 @@ async def test_multiturn_edit_approve_rehydration_reuses_citations_and_isolates_
         for raw_pii in synthetic_pii:
             assert raw_pii not in turn2_prompt_text
 
-        # 4. Turn 3 follow-up via deferred + AG-UI SSE
+        # 4. 通过异步模式与 AG-UI SSE 进行第 3 轮追问
         r3 = await client.post(
             "/api/v1/events/ticket-messages",
             json={
@@ -368,13 +368,13 @@ async def test_multiturn_edit_approve_rehydration_reuses_citations_and_isolates_
         assert frames[-1]["type"] == "RUN_FINISHED"
         assert frames[-1]["status"] == TicketStatus.RESOLVED.value
 
-        # Verify Turn 3 prompt includes BOTH Turn 1 human final AND Turn 2 outbound
+        # 验证第 3 轮提示词同时包含第 1 轮人工终稿与第 2 轮对外答复
         turn3_prompt_text = "\n".join(m.content for m in fake.recorded_invocations[-1].messages)
         assert human_edited_final in turn3_prompt_text
         assert discarded_ai_draft not in turn3_prompt_text
         assert "50元夜班补贴将于周五随薪资发放" in turn3_prompt_text
 
-    # 5. Verify PostgreSQL traces (3 isolated threads, 1 unified session_id) + ZERO raw PII
+    # 5. 验证 PostgreSQL 追踪记录（3 个隔离线程、1 个统一 session_id）且零原始 PII
     async with session_factory() as session:
         traces = (
             (
@@ -427,7 +427,7 @@ async def test_multiturn_edit_approve_rehydration_reuses_citations_and_isolates_
             .all()
         )
 
-    # Scan LangGraph checkpoints + traces + audits + outbounds + OTel spans for ZERO raw PII
+    # 扫描 LangGraph 检查点、追踪、审计、对外答复与 OTel Span，确认零原始 PII
     with psycopg.connect(to_sync_psycopg_dsn(db_url)) as conn:
         cp_rows = conn.execute(
             "SELECT thread_id, checkpoint::text, metadata::text "
@@ -496,7 +496,7 @@ async def test_concurrent_message_during_pending_approval_zero_llm_marks_new_and
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        # Create two medium-risk pending_approval Tickets (A older, B newer)
+        # 创建两张中风险待审批服务工单（A 较早，B 较新）
         ra = await client.post(
             "/api/v1/events/ticket-messages",
             json={
@@ -533,7 +533,7 @@ async def test_concurrent_message_during_pending_approval_zero_llm_marks_new_and
 
         invocations_before = len(fake.recorded_invocations)
 
-        # 1. Non-escalating concurrent message in DEFERRED mode -> returns 200 immediately, 0 LLM!
+        # 1. 异步模式下的非升级并发消息 -> 立即返回 200，零 LLM 调用
         c1_evt_id = f"evt-conc-low-{uuid.uuid4().hex[:8]}"
         rc1 = await client.post(
             "/api/v1/events/ticket-messages",
@@ -555,7 +555,7 @@ async def test_concurrent_message_during_pending_approval_zero_llm_marks_new_and
         assert bc1["assigned_role"] == ActorRole.CASE_SPECIALIST.value
         assert len(fake.recorded_invocations) == invocations_before
 
-        # ApprovalRequest B now has has_new_pending_message=True in PostgreSQL
+        # PostgreSQL 中人工审批单 B 的 has_new_pending_message 已置为 True
         async with session_factory() as db_sess:
             appr_b_row = (
                 await db_sess.execute(
@@ -570,7 +570,7 @@ async def test_concurrent_message_during_pending_approval_zero_llm_marks_new_and
             assert appr_b_row.has_new_pending_message is True
             assert appr_a_row.has_new_pending_message is False
 
-        # 2. High-risk concurrent message during pending_approval -> in-place escalation!
+        # 2. 待审批期间收到高风险并发消息 -> 就地风险升级
         c2_evt_id = f"evt-conc-high-{uuid.uuid4().hex[:8]}"
         rc2 = await client.post(
             "/api/v1/events/ticket-messages",
@@ -595,12 +595,12 @@ async def test_concurrent_message_during_pending_approval_zero_llm_marks_new_and
         assert bc2["assigned_role"] == ActorRole.COMPLIANCE_REVIEWER.value
         assert len(fake.recorded_invocations) == invocations_before
 
-        # Tightened SLA due_at (<= 30 min from now, strictly earlier than original 4h due_at)
+        # 收紧 SLA 截止时间 due_at（距今 <=30 分钟，严格早于原 4 小时截止时间）
         new_due_b = datetime.fromisoformat(bc2["due_at"])
         assert new_due_b < orig_due_b
         assert (new_due_b - datetime.now(tz=UTC)).total_seconds() / 60.0 <= 31.0
 
-        # Idempotent replay of c2_evt_id returns same escalated response with zero side effects
+        # c2_evt_id 幂等重放返回相同的升级结果，且零副作用
         rc2_dup = await client.post(
             "/api/v1/events/ticket-messages",
             json={
@@ -616,7 +616,7 @@ async def test_concurrent_message_during_pending_approval_zero_llm_marks_new_and
         assert rc2_dup.json()["idempotent_replay"] is True
         assert rc2_dup.json()["assigned_role"] == ActorRole.COMPLIANCE_REVIEWER.value
 
-        # CaseSpecialist is now blocked by strict role gate (403); ComplianceReviewer owns it
+        # 处置专员受严格角色门禁拦截（403）；当前由风控审核员接管
         cs_try = await client.post(
             f"/api/v1/approvals/{appr_b_id}/actions",
             headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
@@ -624,8 +624,8 @@ async def test_concurrent_message_during_pending_approval_zero_llm_marks_new_and
         )
         assert cs_try.status_code == 403
 
-        # Verify DB state directly: escalated to ComplianceReviewer, 3 redacted worker messages,
-        # escalation AuditEvent, and zero raw PII
+        # 直接校验数据库状态：已升级至风控审核员、3 条脱敏零工消息、
+        # 升级审计事件，且零原始 PII
         async with session_factory() as db_sess:
             appr_row = (
                 await db_sess.execute(
@@ -684,7 +684,7 @@ async def test_concurrent_message_during_pending_approval_zero_llm_marks_new_and
             assert "林清河" not in detail_blob
             assert "13800001001" not in detail_blob
 
-    # Verify DB still has strictly 1 AgentRunTrace for tid_b (zero LLM re-run)
+    # 验证数据库对 tid_b 仍严格只有 1 条 AgentRunTrace（零 LLM 重跑）
     async with session_factory() as session:
         traces_b = (
             (
@@ -728,7 +728,7 @@ async def test_fourth_turn_and_explicit_human_request_zero_token_circuit_breaker
     fake = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
-            # Ticket 1 Turn 1: tool + reply
+            # 工单 1 第 1 轮：工具调用 + 回复
             ScriptedResponse(
                 tool_calls=[
                     ToolCall(
@@ -740,10 +740,10 @@ async def test_fourth_turn_and_explicit_human_request_zero_token_circuit_breaker
                 usage=TokenUsage(input_tokens=120, output_tokens=40),
             ),
             _low_reply("第1轮：本期实发672元已到账。"),
-            # Ticket 1 Turn 2 & Turn 3: reuse Turn 1 verified citation
+            # 工单 1 第 2、3 轮：复用第 1 轮已核验证据引证
             _low_reply("第2轮：再次确认实发672元已到账。"),
             _low_reply("第3轮：第三次确认实发672元已到账。"),
-            # Ticket 2 Turn 1: tool + reply
+            # 工单 2 第 1 轮：工具调用 + 回复
             ScriptedResponse(
                 tool_calls=[
                     ToolCall(
@@ -762,7 +762,7 @@ async def test_fourth_turn_and_explicit_human_request_zero_token_circuit_breaker
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        # Part A: Complete Turns 1, 2, 3 -> resolved
+        # A 部分：完成第 1、2、3 轮 -> 已解决
         r1 = await client.post(
             "/api/v1/events/ticket-messages",
             json={
@@ -795,7 +795,7 @@ async def test_fourth_turn_and_explicit_human_request_zero_token_circuit_breaker
 
         invocations_after_t3 = len(fake.recorded_invocations)
 
-        # Turn 4 (even with execution="deferred") short-circuits ZERO tokens -> human_takeover!
+        # 第 4 轮（即使 execution="deferred"）零 Token 短路 -> 人工接管
         r4 = await client.post(
             "/api/v1/events/ticket-messages",
             json={
@@ -815,7 +815,7 @@ async def test_fourth_turn_and_explicit_human_request_zero_token_circuit_breaker
         assert "max_turns_exceeded" in b4["guardrail_reasons"]
         assert len(fake.recorded_invocations) == invocations_after_t3
 
-        # Sending another message while in human_takeover appends with ZERO LLM calls
+        # 处于人工接管状态时继续发消息仅追加记录，零 LLM 调用
         r5 = await client.post(
             "/api/v1/events/ticket-messages",
             json={
@@ -831,7 +831,7 @@ async def test_fourth_turn_and_explicit_human_request_zero_token_circuit_breaker
         assert r5.json()["status"] == TicketStatus.HUMAN_TAKEOVER.value
         assert len(fake.recorded_invocations) == invocations_after_t3
 
-        # Part B: Explicit human request on Turn 2 (deferred) -> ZERO tokens -> human_takeover!
+        # B 部分：第 2 轮（异步模式）明确要求转人工 -> 零 Token -> 人工接管
         rh1 = await client.post(
             "/api/v1/events/ticket-messages",
             json={
@@ -864,7 +864,7 @@ async def test_fourth_turn_and_explicit_human_request_zero_token_circuit_breaker
         assert "explicit_human_request" in bh2["guardrail_reasons"]
         assert len(fake.recorded_invocations) == invocations_before_hr
 
-    # Verify DB Trace for Turn 4 has 0 tokens, 0 cost, unified session_id, and human_takeover audit
+    # 验证第 4 轮数据库追踪为 0 Token、0 成本、统一 session_id 且记有人工接管审计
     async with session_factory() as session:
         t4_trace = (
             await session.execute(
@@ -925,18 +925,18 @@ async def test_per_ticket_cumulative_cost_cap_0_08_cny_triggers_fail_closed(
             usage=TokenUsage(input_tokens=in_tok, output_tokens=out_tok),
         )
 
-    # 3-tier pricing:
-    # - FAST (doubao-1-5-lite-32k-250115): input=0.30, output=0.60 CNY/1M
-    # - STANDARD (doubao-1-5-pro-32k-250115): input=0.80, output=2.00 CNY/1M
-    # - REASONING (doubao-1-5-thinking-pro-250415): input=4.00, output=16.00 CNY/1M
-    # Turn 1: FAST tool(10k/5k = 0.006) + STANDARD reply(15k/10k = 0.032) = 0.038 CNY (< 0.04)
-    # Turn 2: REASONING reply(3k/1.5k = 0.036 CNY) -> cumulative = 0.074 CNY (< 0.08 -> resolved)
-    # Turn 3: REASONING reply(2k/1k = 0.024 CNY) -> cumulative = 0.098 CNY >= 0.08 (mid-turn)
-    # Ticket B tests pre-turn breaker (already >= 0.08 -> 0 LLM calls)
+    # 3 档定价：
+    # - FAST (doubao-1-5-lite-32k-250115)：输入=0.30、输出=0.60 CNY/1M
+    # - STANDARD (doubao-1-5-pro-32k-250115)：输入=0.80、输出=2.00 CNY/1M
+    # - REASONING (doubao-1-5-thinking-pro-250415)：输入=4.00、输出=16.00 CNY/1M
+    # 第 1 轮：FAST 工具 (10k/5k = 0.006) + STANDARD 回复 (15k/10k = 0.032) = 0.038 CNY (< 0.04)
+    # 第 2 轮：REASONING 回复 (3k/1.5k = 0.036 CNY) -> 累计 = 0.074 CNY (< 0.08 -> 已解决)
+    # 第 3 轮：REASONING 回复 (2k/1k = 0.024 CNY) -> 累计 = 0.098 CNY >= 0.08（轮中熔断）
+    # 工单 B 测试轮前熔断（初始已 >= 0.08 -> 零 LLM 调用）
     fake = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
-            # Ticket A Turn 1 (0.038 CNY)
+            # 工单 A 第 1 轮（0.038 CNY）
             ScriptedResponse(
                 tool_calls=[
                     ToolCall(
@@ -948,11 +948,11 @@ async def test_per_ticket_cumulative_cost_cap_0_08_cny_triggers_fail_closed(
                 usage=TokenUsage(input_tokens=10_000, output_tokens=5_000),
             ),
             _costly_low_reply("第1轮确认672元。", 15_000, 10_000),
-            # Ticket A Turn 2 (+0.036 = 0.074 CNY -> still resolved)
+            # 工单 A 第 2 轮（+0.036 = 0.074 CNY -> 仍已解决）
             _costly_low_reply("第2轮确认672元。", 3_000, 1_500),
-            # Ticket A Turn 3 (+0.024 = 0.098 CNY >= 0.08 -> Fail-Closed ApprovalRequest!)
+            # 工单 A 第 3 轮（+0.024 = 0.098 CNY >= 0.08 -> Fail-Closed 人工审批单）
             _costly_low_reply("第3轮确认672元。", 2_000, 1_000),
-            # Ticket B Turn 1: FAST 0.036 + STANDARD 0.046 = 0.082 CNY -> mid-turn breaker
+            # 工单 B 第 1 轮：FAST 0.036 + STANDARD 0.046 = 0.082 CNY -> 轮中熔断
             ScriptedResponse(
                 tool_calls=[
                     ToolCall(
@@ -961,9 +961,9 @@ async def test_per_ticket_cumulative_cost_cap_0_08_cny_triggers_fail_closed(
                         arguments={"date_from": "2026-04-08", "date_to": "2026-04-14"},
                     )
                 ],
-                usage=TokenUsage(input_tokens=50_000, output_tokens=35_000),  # 0.036 CNY
+                usage=TokenUsage(input_tokens=50_000, output_tokens=35_000),  # 成本 0.036 CNY
             ),
-            _costly_low_reply("B第1轮。", 25_000, 13_000),  # +0.046 = 0.082 CNY >= 0.08!
+            _costly_low_reply("B第1轮。", 25_000, 13_000),  # 累计 +0.046 = 0.082 CNY >= 0.08
         ],
     )
     app = _make_test_app(db_url=db_url, fake_adapter=fake)
@@ -971,7 +971,7 @@ async def test_per_ticket_cumulative_cost_cap_0_08_cny_triggers_fail_closed(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        # Ticket A: Turn 1 & Turn 2 stay under ¥0.08 -> resolved
+        # 工单 A：第 1、2 轮均低于 ¥0.08 -> 已解决
         ra1 = await client.post(
             "/api/v1/events/ticket-messages",
             json={
@@ -1000,7 +1000,7 @@ async def test_per_ticket_cumulative_cost_cap_0_08_cny_triggers_fail_closed(
         assert ra2.status_code == 200
         assert ra2.json()["status"] == TicketStatus.RESOLVED.value
 
-        # Ticket A Turn 3 pushes cumulative cost >= ¥0.08 -> Fail-Closed ApprovalRequest!
+        # 工单 A 第 3 轮使累计成本 >= ¥0.08 -> Fail-Closed 人工审批单
         ra3 = await client.post(
             "/api/v1/events/ticket-messages",
             json={
@@ -1019,8 +1019,8 @@ async def test_per_ticket_cumulative_cost_cap_0_08_cny_triggers_fail_closed(
         assert "ticket_cost_cap_exceeded" in ba3["guardrail_reasons"]
         assert ba3["approval_request_id"] is not None
 
-        # Ticket B: Turn 1 crosses ¥0.08 -> pending_approval -> CaseSpecialist approves -> Turn 2
-        # starts with prior_ticket_cost >= ¥0.08 -> PRE-TURN ZERO-LLM circuit breaker!
+        # 工单 B：第 1 轮突破 ¥0.08 -> 待审批 -> 处置专员批准 -> 第 2 轮
+        # 起始 prior_ticket_cost >= ¥0.08 -> 触发轮前零 LLM 熔断
         rb1 = await client.post(
             "/api/v1/events/ticket-messages",
             json={
@@ -1063,7 +1063,7 @@ async def test_per_ticket_cumulative_cost_cap_0_08_cny_triggers_fail_closed(
         assert bb2["status"] == TicketStatus.PENDING_APPROVAL.value
         assert "budget_circuit_open" in bb2["guardrail_reasons"]
         assert "ticket_cost_cap_exceeded" in bb2["guardrail_reasons"]
-        # ZERO LLM calls on Turn 2 because pre-turn cumulative cost was already >= ¥0.08!
+        # 第 2 轮零 LLM 调用，因轮前累计成本已 >= ¥0.08
         assert len(fake.recorded_invocations) == invocations_before_b2
 
 
@@ -1146,7 +1146,7 @@ async def test_maintenance_prune_checkpoints_cli_deletes_only_old_terminal_langg
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        # 1. Old resolved Ticket (will be pruned)
+        # 1. 历史已解决服务工单（将被清理）
         r_old_res = await client.post(
             "/api/v1/events/ticket-messages",
             json={
@@ -1162,7 +1162,7 @@ async def test_maintenance_prune_checkpoints_cli_deletes_only_old_terminal_langg
         thr_old_resolved = r_old_res.json()["thread_id"]
         assert r_old_res.json()["status"] == TicketStatus.RESOLVED.value
 
-        # 2. Old pending_approval Ticket (MUST be preserved!)
+        # 2. 历史待审批服务工单（必须保留）
         r_old_pend = await client.post(
             "/api/v1/events/ticket-messages",
             json={
@@ -1177,7 +1177,7 @@ async def test_maintenance_prune_checkpoints_cli_deletes_only_old_terminal_langg
         thr_old_pending = r_old_pend.json()["thread_id"]
         assert r_old_pend.json()["status"] == TicketStatus.PENDING_APPROVAL.value
 
-        # 3. Recent resolved Ticket (MUST be preserved because < 7 days old!)
+        # 3. 近期已解决服务工单（未满 7 天，必须保留）
         r_recent_res = await client.post(
             "/api/v1/events/ticket-messages",
             json={
@@ -1192,8 +1192,8 @@ async def test_maintenance_prune_checkpoints_cli_deletes_only_old_terminal_langg
         thr_recent_resolved = r_recent_res.json()["thread_id"]
         assert r_recent_res.json()["status"] == TicketStatus.RESOLVED.value
 
-    # Backdate Ticket 1 (resolved) & Ticket 2 (pending_approval) checkpoints to 10 days ago
-    # and insert an old terminal compliance_review checkpoint thread
+    # 将工单 1（已解决）与工单 2（待审批）的检查点时间回溯至 10 天前，
+    # 并插入一条历史终态合规预审检查点线程
     ten_days_ago_iso = (datetime.now(tz=UTC) - timedelta(days=10)).isoformat()
     thr_old_cr = f"compliance_review:CR-OLD-{uuid.uuid4().hex[:6]}:turn:1"
     sync_dsn = to_sync_psycopg_dsn(db_url)
@@ -1220,7 +1220,7 @@ async def test_maintenance_prune_checkpoints_cli_deletes_only_old_terminal_langg
             (thr_old_cr, ten_days_ago_iso),
         )
 
-        # Snapshot all public domain & audit row counts before pruning
+        # 清理前记录所有 public 领域表与审计表的行数快照
         public_tables = (
             "tickets",
             "ticket_messages",
@@ -1235,12 +1235,12 @@ async def test_maintenance_prune_checkpoints_cli_deletes_only_old_terminal_langg
             for tbl in public_tables
         }
 
-    # Execute actual CLI `wings maintenance prune-checkpoints --older-than-days 7`
+    # 执行真实 CLI 命令 wings maintenance prune-checkpoints --older-than-days 7
     backend_dir = Path(__file__).resolve().parents[1]
     env = dict(os.environ)
     env["DATABASE_URL"] = db_url
 
-    # 1. Dry run reports eligible threads without deleting anything
+    # 1. 演练模式（dry-run）仅报告符合条件的线程而不删除任何数据
     dry_proc = subprocess.run(
         [
             sys.executable,
@@ -1267,7 +1267,7 @@ async def test_maintenance_prune_checkpoints_cli_deletes_only_old_terminal_langg
     assert thr_old_pending in dry_report["preserved_active_threads"]
     assert thr_recent_resolved in dry_report["preserved_recent_threads"]
 
-    # Confirm dry-run deleted ZERO rows
+    # 确认演练模式（dry-run）未删除任何数据
     with psycopg.connect(sync_dsn) as conn:
         old_cnt_after_dry = conn.execute(
             "SELECT COUNT(*) FROM langgraph.checkpoints WHERE thread_id = %s",
@@ -1275,7 +1275,7 @@ async def test_maintenance_prune_checkpoints_cli_deletes_only_old_terminal_langg
         ).fetchone()
         assert old_cnt_after_dry is not None and old_cnt_after_dry[0] > 0
 
-    # 2. Real CLI execution via installed `wings` console script entrypoint
+    # 2. 通过已安装的 wings 控制台脚本入口执行真实 CLI
     wings_script = Path(sys.executable).with_name(
         "wings.exe" if sys.platform == "win32" else "wings"
     )
@@ -1327,8 +1327,8 @@ async def test_maintenance_prune_checkpoints_cli_deletes_only_old_terminal_langg
     assert thr_recent_resolved in report["preserved_recent_threads"]
     assert report["deleted_checkpoints"] >= 2
 
-    # Verify DB state: old terminal threads gone from all 3 langgraph tables,
-    # active pending_approval & recent threads intact, ALL public tables 100% untouched!
+    # 验证数据库状态：历史终态线程已从 3 张 langgraph 表清除，
+    # 活跃待审批与近期线程完好保留，所有 public 表 100% 未受影响
     with psycopg.connect(sync_dsn) as conn:
         for tbl in ("checkpoints", "checkpoint_blobs", "checkpoint_writes"):
             rem_old = conn.execute(
@@ -1354,7 +1354,7 @@ async def test_maintenance_prune_checkpoints_cli_deletes_only_old_terminal_langg
             for tbl in public_tables
         }
         assert counts_after == counts_before
-        # Double-check Ticket 1's trace & audit rows still exist in public
+        # 复核工单 1 的追踪与审计记录仍在 public 表中
         t1_traces = conn.execute(
             "SELECT COUNT(*) FROM public.agent_run_traces WHERE entity_id = %s",
             (tid_old_resolved,),
@@ -1371,7 +1371,7 @@ async def test_rehydration_reopen_amend_excludes_unverified_citations_and_guards
     fake = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
-            # Turn 1: payout tool + 1 verified & 1 hallucinated citation -> pending_approval
+            # 第 1 轮：发薪工具 + 1 条已核验引证与 1 条幻觉引证 -> 待审批
             ScriptedResponse(
                 tool_calls=[
                     ToolCall(
@@ -1410,7 +1410,7 @@ async def test_rehydration_reopen_amend_excludes_unverified_citations_and_guards
                 ),
                 usage=TokenUsage(input_tokens=150, output_tokens=50),
             ),
-            # Turn 2: tries to cite the unverified PO-FAKE-999 -> MUST still fail citation_mismatch!
+            # 第 2 轮：尝试引用未核验的 PO-FAKE-999 -> 仍必须触发 citation_mismatch
             ScriptedResponse(
                 content=json.dumps(
                     {
@@ -1438,7 +1438,7 @@ async def test_rehydration_reopen_amend_excludes_unverified_citations_and_guards
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        # Turn 1 -> pending_approval due to citation_mismatch on PO-FAKE-999
+        # 第 1 轮 -> 因 PO-FAKE-999 的 citation_mismatch 进入待审批
         r1 = await client.post(
             "/api/v1/events/ticket-messages",
             json={
@@ -1455,7 +1455,7 @@ async def test_rehydration_reopen_amend_excludes_unverified_citations_and_guards
         assert b1["status"] == TicketStatus.PENDING_APPROVAL.value
         assert "citation_mismatch" in b1["guardrail_reasons"]
 
-        # Approve Turn 1 -> resolved
+        # 批准第 1 轮 -> 已解决
         ap = await client.post(
             f"/api/v1/approvals/{b1['approval_request_id']}/actions",
             headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
@@ -1464,7 +1464,7 @@ async def test_rehydration_reopen_amend_excludes_unverified_citations_and_guards
         assert ap.status_code == 200
         assert ap.json()["entity_status"] == TicketStatus.RESOLVED.value
 
-        # Reopen & Amend with finalize_after_amend=True -> resolved with human_amend OutboundMessage
+        # 重开并更正（finalize_after_amend=True）-> 已解决并生成 human_amend 对外答复
         am = await client.post(
             f"/api/v1/entities/Ticket/{tid}/reopen-amend",
             headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
@@ -1477,7 +1477,7 @@ async def test_rehydration_reopen_amend_excludes_unverified_citations_and_guards
         assert am.status_code == 200
         assert am.json()["entity_status"] == TicketStatus.RESOLVED.value
 
-        # Cross-worker boundary guard -> 403 Forbidden
+        # 跨零工主体越权拦截 -> 返回 403 Forbidden
         cross = await client.post(
             "/api/v1/events/ticket-messages",
             json={
@@ -1491,7 +1491,7 @@ async def test_rehydration_reopen_amend_excludes_unverified_citations_and_guards
         )
         assert cross.status_code == 403
 
-        # Turn 2: rehydrates amend_text, excludes PO-FAKE-999 from whitelist -> citation_mismatch!
+        # 第 2 轮：回水 amend_text，将 PO-FAKE-999 排除出白名单 -> 触发 citation_mismatch
         r2 = await client.post(
             "/api/v1/events/ticket-messages",
             json={
@@ -1514,7 +1514,7 @@ async def test_rehydration_reopen_amend_excludes_unverified_citations_and_guards
         assert "PO-20260414-001" in turn2_prompt
         assert "PO-FAKE-999" not in turn2_prompt
 
-        # Deferred Turn 1 creates a `processing` Ticket -> sending another message gets 409 Conflict
+        # 异步第 1 轮创建 processing 状态服务工单 -> 再发消息返回 409 Conflict
         r_proc = await client.post(
             "/api/v1/events/ticket-messages",
             json={

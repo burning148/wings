@@ -1,4 +1,4 @@
-"""Platform WorkThread HITL confirmation, command routing, and SSE progress (ADR-0008)."""
+"""平台工作会话（WorkThread）HITL 确认、指令路由与 SSE 进度服务（ADR-0008）。"""
 
 from __future__ import annotations
 
@@ -85,7 +85,7 @@ def translate_ag_ui_event_to_progress(
     *,
     entity_type: str,
 ) -> str | None:
-    """Translate raw internal AG-UI frames into calm, business-readable progress prose."""
+    """将内部原始 AG-UI 帧事件翻译为平稳、业务可读的进度文案。"""
     evt_type = str(event.get("type") or "")
     if evt_type == "RUN_STARTED":
         return "正在发起核查…"
@@ -120,7 +120,7 @@ def translate_ag_ui_event_to_progress(
 
 
 class WorkspaceActionService:
-    """Thread confirmation (HITL delegation) and human-readable SSE progress streaming."""
+    """工作会话确认（HITL 委托执行）与人类可读 SSE 进度流服务。"""
 
     def __init__(
         self,
@@ -158,7 +158,7 @@ class WorkspaceActionService:
         thread_id: str,
         payload: ConfirmWorkThreadRequest | None = None,
     ) -> WorkThreadDetail:
-        """Confirm a pending Ticket or ComplianceReview draft via HitlApprovalService."""
+        """通过 HitlApprovalService 确认待办服务工单或合规预审单草稿。"""
         edited_content = payload.edited_content if payload is not None else None
         decision_note = payload.decision_note if payload is not None else None
 
@@ -334,7 +334,7 @@ class WorkspaceActionService:
         on_delta: DeltaCallback | None = None,
         on_step: StepEventCallback | None = None,
     ) -> WorkspaceThreadMutationResponse:
-        """Orchestrate natural-language chat-as-action commands on Ticket/ComplianceReview."""
+        """编排服务工单或合规预审单上的自然语言「对话即操作」指令。"""
         cleaned_content = payload.content.strip()
         if not cleaned_content:
             raise DomainValidationError("消息内容不能为空")
@@ -600,7 +600,7 @@ class WorkspaceActionService:
         thread_id: str,
         payload: SendThreadMessageRequest,
     ) -> AsyncIterator[str]:
-        """Validate thread command upfront and stream progress, delta, and done SSE frames."""
+        """前置校验工作会话指令并返回产出 progress、delta 与 done 帧的 SSE 流。"""
         cleaned_content = payload.content.strip()
         if not cleaned_content:
             raise DomainValidationError("消息内容不能为空")
@@ -672,7 +672,7 @@ class WorkspaceActionService:
         thread_id: str,
         confirm_id: str,
     ) -> WorkspaceThreadMutationResponse:
-        """Execute a pending escalate / takeover / amend confirmation card deterministically."""
+        """确定性执行待确认的升级、接管或更正确认卡片动作。"""
         workspace_service = self._workspace_service()
         current_detail = await workspace_service.get_thread_detail(staff=staff, thread_id=thread_id)
         if (
@@ -872,7 +872,7 @@ class WorkspaceActionService:
         staff: StaffPrincipal,
         thread_id: str,
     ) -> AsyncIterator[str]:
-        """Validate permissions and return an SSE stream yielding clean progress + final detail."""
+        """校验权限并返回产出精简进度与最终详情的 SSE 流。"""
         workspace_service = self._workspace_service()
         initial_detail = await workspace_service.get_thread_detail(staff=staff, thread_id=thread_id)
 

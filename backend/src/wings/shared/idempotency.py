@@ -1,4 +1,4 @@
-"""Business idempotency key value object (ADR-0003 / ADR-0004)."""
+"""业务幂等键（IdempotencyKey）值对象（ADR-0003 / ADR-0004）。"""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ def _normalize_segment(value: str, field_name: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class IdempotencyKey:
-    """Collision-free business idempotency key: (entity_type, entity_id, turn_no, action_type)."""
+    """无碰撞的业务幂等键：(entity_type, entity_id, turn_no, action_type)。"""
 
     entity_type: str
     entity_id: str
@@ -46,16 +46,16 @@ class IdempotencyKey:
 
     @property
     def storage_key(self) -> str:
-        """Canonical string representation for DB unique constraints."""
+        """用于数据库唯一约束的规范字符串表示形式。"""
         return f"{self.entity_type}:{self.entity_id}:{self.turn_no}:{self.action_type}"
 
     def as_tuple(self) -> tuple[str, str, int, str]:
-        """Return components as a 4-tuple."""
+        """将各组成部分以四元组形式返回。"""
         return (self.entity_type, self.entity_id, self.turn_no, self.action_type)
 
     @classmethod
     def parse(cls, raw: str) -> IdempotencyKey:
-        """Parse a canonical storage key back into an IdempotencyKey."""
+        """将规范存储字符串反向解析为 IdempotencyKey 实例。"""
         parts = raw.split(":")
         if len(parts) != 4:
             raise DomainValidationError(

@@ -1,4 +1,4 @@
-"""Enable pg_trgm extension for deterministic structured ComplianceRule search.
+"""启用 pg_trgm 扩展，用于确定性结构化合规规则（ComplianceRule）检索。
 
 Revision ID: 20260401_0001
 Revises:

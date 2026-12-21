@@ -1,4 +1,4 @@
-"""Deterministic OpenAPI 3.1 exporter and zero-drift checker for Wings backend."""
+"""Wings 后端确定性 OpenAPI 3.1 导出器与零漂移校验脚本。"""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ DEFAULT_OUTPUT_PATH = (
 
 
 def render_openapi_json() -> str:
-    """Generate deterministic, LF-terminated OpenAPI 3.1 JSON from the FastAPI app."""
+    """从 FastAPI 应用生成确定性、LF 换行的 OpenAPI 3.1 JSON。"""
     app = create_app(
         AppSettings(
             app_env="local",

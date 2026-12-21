@@ -1,5 +1,5 @@
-# Wings Shenzhen (SZ) Municipal Labor Parameters & ComplianceRule Catalog
-# Authoritative local baseline for Shenzhen Sites (city_code = "SZ").
+# Wings 深圳市（SZ）地方用工参数与合规规则目录
+# 深圳市用工站点（city_code = "SZ"）的权威本地基线。
 catalog_version: "2026.04"
 rules:
   - rule_code: "CITY-SZ-MINWAGE-001"

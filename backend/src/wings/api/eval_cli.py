@@ -1,4 +1,4 @@
-"""Thin console launcher for `eval` CLI without coupling the runtime image to `evals/`."""
+"""轻量级 `eval` 命令行启动器，避免将运行时镜像与 `evals/` 强耦合。"""
 
 from __future__ import annotations
 
@@ -10,12 +10,12 @@ from typing import cast
 
 
 def _resolve_repo_root() -> Path:
-    # backend/src/wings/api/eval_cli.py -> parents[4] is monorepo root
+    # backend/src/wings/api/eval_cli.py -> parents[4] 为单体仓库根目录
     return Path(__file__).resolve().parents[4]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Delegate `uv run eval ...` directly to `<repo_root>/evals/cli.py:main`."""
+    """将 `uv run eval ...` 直接委托给 `<repo_root>/evals/cli.py:main`。"""
     repo_root = _resolve_repo_root()
     evals_dir = repo_root / "evals"
     if not evals_dir.is_dir():

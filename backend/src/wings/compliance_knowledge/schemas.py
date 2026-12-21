@@ -1,4 +1,4 @@
-"""Domain schemas and value objects for wings.compliance_knowledge."""
+"""wings.compliance_knowledge 的领域 Schema 与值对象定义。"""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ _JURISDICTION_ALIASES: dict[str, SupportedJurisdiction] = {
 
 
 class RuleCategory(StrEnum):
-    """Canonical ComplianceRule categories aligned with Phase 1 domain scope."""
+    """与 Phase 1 领域范围对齐的规范合规规则（ComplianceRule）分类。"""
 
     LABOR_RELATIONSHIP = "labor_relationship"
     EMPLOYMENT_DISCRIMINATION = "employment_discrimination"
@@ -58,10 +58,10 @@ class RuleCategory(StrEnum):
 
 
 def normalize_jurisdiction(raw_city_code: str | None) -> SupportedJurisdiction | None:
-    """Normalize supported jurisdiction aliases; return None when raw input is empty/None.
+    """归一化受支持的管辖区别名；当原始输入为空或 None 时返回 None。
 
-    Raises ValueError for explicitly supplied unsupported jurisdictions so callers can
-    enforce Fail-Closed (`unsupported_jurisdiction`).
+    对于显式传入的不受支持管辖区抛出 ValueError，以便调用方执行 Fail-Closed
+    （`unsupported_jurisdiction`）。
     """
     if raw_city_code is None:
         return None
@@ -77,7 +77,7 @@ def normalize_jurisdiction(raw_city_code: str | None) -> SupportedJurisdiction |
 
 
 class MatchPatternsSpec(BaseModel):
-    """Deterministic keyword and regex matching configuration for a ComplianceRule."""
+    """合规规则（ComplianceRule）的确定性关键词与正则匹配配置。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -97,7 +97,7 @@ class MatchPatternsSpec(BaseModel):
 
 
 class ComplianceRuleSpec(BaseModel):
-    """Validated Git-versioned ComplianceRule declaration."""
+    """经校验的 Git 版本化合规规则（ComplianceRule）声明。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -127,11 +127,11 @@ class ComplianceRuleSpec(BaseModel):
 
     @property
     def rule_ref(self) -> str:
-        """Canonical EvidenceCitation record_id format: RULE_CODE@version."""
+        """规范的证据引证（EvidenceCitation）record_id 格式：RULE_CODE@version。"""
         return f"{self.rule_code}@{self.version}"
 
     def build_searchable_text(self) -> str:
-        """Build space-delimited searchable text optimized for PostgreSQL pg_trgm GIN."""
+        """构建针对 PostgreSQL pg_trgm GIN 索引优化的空格分隔检索文本。"""
         jurisdiction_terms = (
             ["全国", "国家", "national"]
             if self.jurisdiction == "national"
@@ -150,12 +150,12 @@ class ComplianceRuleSpec(BaseModel):
             self.summary,
             self.rewrite_guidance,
         ]
-        # Deduplicate empty tokens while preserving deterministic order
+        # 在保持确定性顺序的同时过滤空词元
         return " ".join(token.strip() for token in parts if token and token.strip())
 
 
 class ComplianceRuleCatalog(BaseModel):
-    """Aggregated validated catalog loaded from config/compliance_rules/."""
+    """从 config/compliance_rules/ 加载并校验后的聚合规则目录。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -165,7 +165,7 @@ class ComplianceRuleCatalog(BaseModel):
 
 
 class EvidenceIndexEntry(BaseModel):
-    """Unified EvidenceCitation envelope entry returned by deterministic tools and prescreen."""
+    """由确定性工具与前置风控快筛返回的统一证据引证（EvidenceCitation）封套条目。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -175,7 +175,7 @@ class EvidenceIndexEntry(BaseModel):
 
 
 class ComplianceRuleView(BaseModel):
-    """Read-only authoritative view of a persisted ComplianceRule."""
+    """已持久化合规规则（ComplianceRule）的只读权威视图。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -198,7 +198,7 @@ class ComplianceRuleView(BaseModel):
     rule_set_version: str
 
     def to_verified_facts(self) -> dict[str, ScalarFactValue]:
-        """Return flat scalar facts used for EvidenceCitation and deterministic verification."""
+        """返回用于证据引证（EvidenceCitation）与确定性核验的扁平标量事实字典。"""
         facts: dict[str, ScalarFactValue] = {
             "rule_code": self.rule_code,
             "version": self.version,
@@ -213,7 +213,7 @@ class ComplianceRuleView(BaseModel):
         return facts
 
     def to_evidence_entry(self) -> EvidenceIndexEntry:
-        """Build a pre-injectable EvidenceIndexEntry for this ComplianceRule."""
+        """为当前合规规则（ComplianceRule）构建可预注入的 EvidenceIndexEntry。"""
         return EvidenceIndexEntry(
             source_type=EvidenceSourceType.COMPLIANCE_RULE,
             record_id=self.rule_ref,
@@ -222,7 +222,7 @@ class ComplianceRuleView(BaseModel):
 
 
 class SyncResult(BaseModel):
-    """Summary of an idempotent ComplianceRule catalog synchronization."""
+    """合规规则（ComplianceRule）目录幂等同步的结果摘要。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -234,7 +234,7 @@ class SyncResult(BaseModel):
 
 
 class PrescreenMatchItem(BaseModel):
-    """Single ComplianceRule hit from deterministic prescreen matching."""
+    """确定性前置风控快筛命中的单条合规规则（ComplianceRule）条目。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -253,7 +253,7 @@ class PrescreenMatchItem(BaseModel):
 
 
 class PrescreenMatchResult(BaseModel):
-    """Output of deterministic prescreen matching with forced RiskLevel floor and citations."""
+    """确定性前置风控快筛匹配输出，包含强制风险等级（RiskLevel）底线与证据引证。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -264,7 +264,7 @@ class PrescreenMatchResult(BaseModel):
 
 
 class RuleSearchHit(BaseModel):
-    """Ranked ComplianceRule hit returned inside search_compliance_rules data payload."""
+    """search_compliance_rules 载荷中返回的按相关性排序的合规规则命中项。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -283,7 +283,7 @@ class RuleSearchHit(BaseModel):
 
 
 class RuleSearchResult(BaseModel):
-    """Unified read-only tool envelope returned by search_compliance_rules."""
+    """search_compliance_rules 返回的统一只读工具封套。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -296,7 +296,7 @@ class RuleSearchResult(BaseModel):
 
 
 class FieldMismatch(BaseModel):
-    """Single mismatched field detail during deterministic citation verification."""
+    """确定性引证核验过程中发现的单个字段不匹配详情。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -306,7 +306,7 @@ class FieldMismatch(BaseModel):
 
 
 class CitationVerificationResult(BaseModel):
-    """Outcome of deterministic rule_code@version and numeric-parameter verification."""
+    """rule_code@version 与数值参数的确定性核验结果。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -319,7 +319,7 @@ class CitationVerificationResult(BaseModel):
 
 
 class CityParametersSummary(BaseModel):
-    """Aggregated active municipal labor parameters for a supported city (SH / SZ)."""
+    """指定支持城市（SH / SZ）的有效地方用工参数汇总。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 

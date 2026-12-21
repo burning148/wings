@@ -1,4 +1,4 @@
-"""JSONL dataset loaders for L1 deterministic, L3 multi-turn, and frozen snapshot regressions."""
+"""用于 L1 确定性、L3 多轮对话与冻结快照回归测试的 JSONL 数据集加载器。"""
 
 from __future__ import annotations
 
@@ -38,21 +38,21 @@ def _load_jsonl_dir[ModelT: BaseModel](directory: Path, model_cls: type[ModelT])
 def load_deterministic_cases(
     datasets_root: Path = DATASETS_ROOT,
 ) -> list[DeterministicEvalCase]:
-    """Load all L1 single-turn C-side and B-side deterministic eval cases from JSONL."""
+    """从 JSONL 加载全部 L1 单轮 C 端与 B 端确定性评测用例。"""
     return _load_jsonl_dir(datasets_root / "deterministic", DeterministicEvalCase)
 
 
 def load_multiturn_cases(
     datasets_root: Path = DATASETS_ROOT,
 ) -> list[MultiTurnEvalCase]:
-    """Load all L3 scripted multi-turn Ticket replay scenarios from JSONL."""
+    """从 JSONL 加载全部 L3 脚本化多轮服务工单重放场景。"""
     return _load_jsonl_dir(datasets_root / "multiturn", MultiTurnEvalCase)
 
 
 def load_regression_cases(
     datasets_root: Path = DATASETS_ROOT,
 ) -> list[RegressionEvalCase]:
-    """Load all frozen-tool-snapshot regression cases promoted into datasets/regressions/."""
+    """加载晋升至 datasets/regressions/ 的全部冻结工具快照回归用例。"""
     return _load_jsonl_dir(datasets_root / "regressions", RegressionEvalCase)
 
 
@@ -61,7 +61,7 @@ def load_golden_cases(
     *,
     smoke_only: bool = False,
 ) -> list[GoldenEvalCase]:
-    """Load physically isolated 60-80 golden cases (or the 15-20 `smoke: true` subset)."""
+    """加载物理隔离的 60-80 条黄金用例（或 15-20 条 `smoke: true` 子集）。"""
     cases = _load_jsonl_dir(datasets_root / "golden", GoldenEvalCase)
     if smoke_only:
         return [c for c in cases if c.smoke]

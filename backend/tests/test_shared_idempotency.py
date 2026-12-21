@@ -1,4 +1,4 @@
-"""Behavior tests for wings.shared.IdempotencyKey."""
+"""wings.shared.IdempotencyKey 的行为测试。"""
 
 import pytest
 

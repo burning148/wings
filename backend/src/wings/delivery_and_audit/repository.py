@@ -1,4 +1,4 @@
-"""Append-Only ACID idempotent repository for wings.delivery_and_audit (ADR-0004 / ADR-0006)."""
+"""wings.delivery_and_audit 的只追加写 ACID 幂等仓储（ADR-0004 / ADR-0006）。"""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ TraceStatus = Literal["completed", "interrupted", "human_takeover", "failed"]
 
 @dataclass(frozen=True, slots=True)
 class VersionAttribution:
-    """Mandatory 5-tuple attribution attached to every AgentRunTrace (ADR-0006)."""
+    """每条 AgentRunTrace 强制附带的五元组版本归因（ADR-0006）。"""
 
     git_sha: str
     prompt_version: str
@@ -40,7 +40,7 @@ class VersionAttribution:
 
 
 class DeliveryAuditRepository:
-    """Append-Only persistence facade accepting caller-managed AsyncSession for single-TX ACID."""
+    """接收调用方管理的 AsyncSession 以保证单事务 ACID 的只追加写持久化门面。"""
 
     def __init__(self, *, redactor: PiiRedactor | None = None) -> None:
         self._redactor = redactor or PiiRedactor()
@@ -59,7 +59,7 @@ class DeliveryAuditRepository:
         amended_from_message_id: str | None = None,
         created_at: datetime | None = None,
     ) -> OutboundMessageRecord:
-        """Idempotently append an OutboundMessage with mandatory code-level AI label."""
+        """幂等追加一条携带强制代码级 AI 标识的对外答复（OutboundMessage）。"""
         storage_key = idempotency_key.storage_key
         existing = (
             await session.execute(
@@ -122,7 +122,7 @@ class DeliveryAuditRepository:
         known_names: Sequence[str] = (),
         created_at: datetime | None = None,
     ) -> AuditEventRecord:
-        """Idempotently append a redacted immutable AuditEvent."""
+        """幂等追加一条已脱敏的不可变审计事件（AuditEvent）。"""
         storage_key = idempotency_key.storage_key
         existing = (
             await session.execute(
@@ -188,7 +188,7 @@ class DeliveryAuditRepository:
         known_names: Sequence[str] = (),
         created_at: datetime | None = None,
     ) -> tuple[AgentRunTraceRecord, bool]:
-        """Idempotently append an AgentRunTrace and return `(record, newly_inserted)`."""
+        """幂等追加一条 AgentRunTrace 并返回 `(record, newly_inserted)`。"""
         storage_key = idempotency_key.storage_key
         existing = (
             await session.execute(
@@ -279,7 +279,7 @@ class DeliveryAuditRepository:
         known_names: Sequence[str] = (),
         created_at: datetime | None = None,
     ) -> AgentRunTraceRecord:
-        """Idempotently append a redacted AgentRunTrace with full version attribution 5-tuple."""
+        """幂等追加一条携带完整五元组版本归因的已脱敏 AgentRunTrace。"""
         record, _ = await self.append_agent_run_trace_with_status(
             session,
             thread_id=thread_id,
@@ -310,7 +310,7 @@ class DeliveryAuditRepository:
         entity_type: str,
         entity_id: str,
     ) -> list[OutboundMessageRecord]:
-        """List immutable OutboundMessages for an entity in chronological order."""
+        """按时间正序列出指定实体的不可变对外答复（OutboundMessage）。"""
         rows = (
             await session.execute(
                 select(OutboundMessageRecord)
@@ -330,7 +330,7 @@ class DeliveryAuditRepository:
         entity_type: str,
         entity_id: str,
     ) -> OutboundMessageRecord | None:
-        """Return the most recent OutboundMessage for an entity, if any."""
+        """返回指定实体的最新一条对外答复（OutboundMessage），若无则返回 None。"""
         return (
             await session.execute(
                 select(OutboundMessageRecord)
@@ -348,7 +348,7 @@ class DeliveryAuditRepository:
         session: AsyncSession,
         message_id: str,
     ) -> OutboundMessageRecord | None:
-        """Lookup a single OutboundMessage by ID."""
+        """按 ID 查询单条对外答复（OutboundMessage）。"""
         return (
             await session.execute(
                 select(OutboundMessageRecord).where(OutboundMessageRecord.id == message_id)
@@ -362,7 +362,7 @@ class DeliveryAuditRepository:
         entity_type: str,
         entity_id: str,
     ) -> list[AuditEventRecord]:
-        """List immutable AuditEvents for an entity in chronological order."""
+        """按时间正序列出指定实体的不可变审计事件（AuditEvent）。"""
         rows = (
             await session.execute(
                 select(AuditEventRecord)
@@ -382,7 +382,7 @@ class DeliveryAuditRepository:
         entity_type: str,
         entity_id: str,
     ) -> list[AgentRunTraceRecord]:
-        """List immutable AgentRunTraces for an entity in chronological order."""
+        """按时间正序列出指定实体的不可变 AgentRunTrace。"""
         rows = (
             await session.execute(
                 select(AgentRunTraceRecord)
@@ -403,7 +403,7 @@ class DeliveryAuditRepository:
         since: datetime | None = None,
         until: datetime | None = None,
     ) -> HumanOpsTelemetrySummary:
-        """Aggregate adoption/edit rate, edit diff, and AHT from persisted AuditEvents."""
+        """基于持久化审计事件（AuditEvent）聚合采纳率/修改率、改写差异与 AHT。"""
         stmt = select(AuditEventRecord).order_by(
             AuditEventRecord.created_at.asc(), AuditEventRecord.id.asc()
         )

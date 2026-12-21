@@ -1,4 +1,4 @@
-"""Alembic migration environment managing public schema while ignoring langgraph schema."""
+"""管理 public Schema 的 Alembic 迁移环境（同时忽略 langgraph Schema）。"""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def _resolve_database_url() -> str:
 
 
 def run_migrations_offline() -> None:
-    """Run migrations in offline mode without an active DB connection."""
+    """在无活跃数据库连接的情况下以离线模式运行迁移。"""
     url = _resolve_database_url()
     context.configure(
         url=url,
@@ -57,7 +57,7 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
-    """Run migrations in online mode against PostgreSQL."""
+    """针对 PostgreSQL 以在线模式运行迁移。"""
     section = config.get_section(config.config_ini_section) or {}
     section["sqlalchemy.url"] = _resolve_database_url()
 

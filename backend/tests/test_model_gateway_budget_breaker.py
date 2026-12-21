@@ -1,4 +1,4 @@
-"""Behavior tests for 3-layer cost & budget circuit breaker and 5s TTL-cached SpendReader."""
+"""三层成本与预算熔断器及 5 秒 TTL 缓存 SpendReader 的行为测试。"""
 
 from __future__ import annotations
 
@@ -80,7 +80,7 @@ async def test_per_turn_and_per_ticket_caps_fail_closed_before_calling_provider(
     reader = InMemorySpendReader(daily_spend_cny=Decimal("1.00"), monthly_spend_cny=Decimal("10.0"))
     gateway, doubao = _make_budget_gateway(spend_reader=reader)
 
-    # Layer 1: Per-turn cap (default ¥0.04)
+    # 第 1 层：单轮成本上限（默认 ¥0.04）
     with pytest.raises(BudgetCircuitOpenError) as turn_exc:
         await gateway.invoke(
             GatewayRequest(
@@ -95,7 +95,7 @@ async def test_per_turn_and_per_ticket_caps_fail_closed_before_calling_provider(
     assert turn_exc.value.scope == "turn"
     assert len(doubao.recorded_invocations) == 0
 
-    # Layer 2: Per-Ticket cumulative cap (default ¥0.08)
+    # 第 2 层：单张服务工单累计成本上限（默认 ¥0.08）
     with pytest.raises(BudgetCircuitOpenError) as ticket_exc:
         await gateway.invoke(
             GatewayRequest(
@@ -111,7 +111,7 @@ async def test_per_turn_and_per_ticket_caps_fail_closed_before_calling_provider(
 
 
 async def test_global_daily_and_monthly_caps_trip_fail_closed_circuit_breaker() -> None:
-    # Daily cap reached (¥20.00)
+    # 达到每日预算上限（¥20.00）
     daily_reader = InMemorySpendReader(
         daily_spend_cny=Decimal("20.00"),
         monthly_spend_cny=Decimal("50.00"),
@@ -127,7 +127,7 @@ async def test_global_daily_and_monthly_caps_trip_fail_closed_circuit_breaker() 
     assert daily_exc.value.budget_status.circuit_open is True
     assert len(daily_doubao.recorded_invocations) == 0
 
-    # Monthly cap reached (¥300.00) even though daily spend is low
+    # 即使当日支出较低，仍达到每月预算上限（¥300.00）
     monthly_reader = InMemorySpendReader(
         daily_spend_cny=Decimal("2.00"),
         monthly_spend_cny=Decimal("300.00"),
@@ -145,7 +145,7 @@ async def test_global_daily_and_monthly_caps_trip_fail_closed_circuit_breaker() 
 
 
 async def test_exposes_80_percent_warning_threshold_before_circuit_opens() -> None:
-    # 80% of ¥20.00 daily budget = ¥16.00
+    # 每日预算 ¥20.00 的 80% = ¥16.00
     reader = InMemorySpendReader(
         daily_spend_cny=Decimal("16.00"),
         monthly_spend_cny=Decimal("100.00"),
@@ -159,7 +159,7 @@ async def test_exposes_80_percent_warning_threshold_before_circuit_opens() -> No
     assert status.circuit_open is False
     assert status.circuit_reason is None
 
-    # Calls still proceed while below 100%, returning updated budget_status with warning_active=True
+    # 低于 100% 时调用仍可继续，并返回 warning_active=True 的更新后 budget_status
     resp = await gateway.invoke(
         GatewayRequest(tier=ModelTier.FAST, messages=[GatewayMessage(role="user", content="hi")])
     )
@@ -184,14 +184,14 @@ async def test_spend_reader_is_cached_for_5_seconds_and_refreshes_after_ttl() ->
         ],
     )
 
-    # First call populates TTL cache (1 daily + 1 monthly read)
+    # 首次调用填充 TTL 缓存（1 次日支出读取 + 1 次月支出读取）
     await gateway.invoke(
         GatewayRequest(tier=ModelTier.FAST, messages=[GatewayMessage(role="user", content="c1")])
     )
     assert reader.daily_calls == 1
     assert reader.monthly_calls == 1
 
-    # Simulate external spend spike in backing store within 5s window -> cache hit avoids DB query
+    # 模拟 5 秒窗口内底层存储支出激增 -> 命中缓存，避免查询数据库
     reader.daily_spend_cny = Decimal("25.00")
     clock.advance(4.9)
     await gateway.invoke(
@@ -200,7 +200,7 @@ async def test_spend_reader_is_cached_for_5_seconds_and_refreshes_after_ttl() ->
     assert reader.daily_calls == 1
     assert reader.monthly_calls == 1
 
-    # Advance past 5s TTL -> refreshes SpendReader and trips Fail-Closed breaker
+    # 超过 5 秒 TTL 后 -> 刷新 SpendReader 并触发 Fail-Closed 熔断器
     clock.advance(0.2)
     with pytest.raises(BudgetCircuitOpenError) as exc_info:
         await gateway.invoke(

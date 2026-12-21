@@ -1,4 +1,4 @@
-"""Tests for unified ToolSpec registration across compliance_knowledge and domain_ledger."""
+"""compliance_knowledge 与 domain_ledger 统一 ToolSpec 注册测试。"""
 
 from __future__ import annotations
 

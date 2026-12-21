@@ -1,4 +1,4 @@
-"""Base domain error hierarchy for Wings (zero DB / zero LLM imports)."""
+"""Wings 基础领域异常层级（零数据库 / 零 LLM 导入）。"""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from typing import Any
 
 
 class WingsError(Exception):
-    """Base domain exception with machine-readable code and optional details."""
+    """携带机器可读错误码与可选明细的基础领域异常。"""
 
     default_code: str = "wings_error"
 
@@ -24,48 +24,48 @@ class WingsError(Exception):
 
 
 class DomainValidationError(WingsError):
-    """Raised when domain invariants or value-object constraints are violated."""
+    """当违反领域不变量或值对象约束时抛出。"""
 
     default_code = "domain_validation_error"
 
 
 class AuthorizationError(WingsError):
-    """Raised when an operator role lacks permission for the requested action."""
+    """当操作员角色缺少执行目标动作的权限时抛出。"""
 
     default_code = "authorization_error"
 
 
 class IdempotencyConflictError(WingsError):
-    """Raised when an idempotent write conflicts with an existing persisted operation."""
+    """当幂等写入与已持久化的历史操作发生冲突时抛出。"""
 
     default_code = "idempotency_conflict"
 
 
 class ConfigurationError(WingsError):
-    """Raised on Fail-Fast startup or runtime configuration violations."""
+    """当启动或运行时配置校验违反快速失败（Fail-Fast）约束时抛出。"""
 
     default_code = "configuration_error"
 
 
 class EntityNotFoundError(WingsError):
-    """Raised when a requested domain record or WorkItem does not exist."""
+    """当请求的领域记录或处置事项（WorkItem）不存在时抛出。"""
 
     default_code = "entity_not_found"
 
 
 class AuthenticationError(WingsError):
-    """Raised when authentication credentials or session state are invalid."""
+    """当身份认证凭据或会话状态无效时抛出。"""
 
     default_code = "unauthorized"
 
 
 class InvalidOperationError(WingsError):
-    """Raised when the requested operation is invalid for the target resource or payload."""
+    """当请求的操作对目标资源或载荷无效时抛出。"""
 
     default_code = "bad_request"
 
 
 class ServiceUnavailableError(WingsError):
-    """Raised when a required runtime service dependency is unavailable."""
+    """当所需的运行时服务依赖不可用时抛出。"""
 
     default_code = "service_unavailable"

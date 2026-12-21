@@ -1,4 +1,4 @@
-"""Gateway-specific domain errors inheriting from wings.shared.WingsError."""
+"""继承自 wings.shared.WingsError 的网关领域异常。"""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from wings.shared import WingsError
 
 
 class ProviderCallError(WingsError):
-    """Raised when an upstream LLM provider call fails."""
+    """上游 LLM 厂商调用失败时抛出。"""
 
     default_code = "provider_call_error"
 
@@ -41,7 +41,7 @@ class ProviderCallError(WingsError):
 
 
 class ProviderTimeoutError(ProviderCallError):
-    """Raised when connect (5s), first-token (10s), or total (30s) timeout is exceeded."""
+    """建连（5s）、首 Token（10s）或总耗时（30s）超时后抛出。"""
 
     default_code = "provider_timeout"
 
@@ -68,7 +68,7 @@ class ProviderTimeoutError(ProviderCallError):
 
 
 class BudgetCircuitOpenError(WingsError):
-    """Fail-Closed budget circuit breaker exception (turn / Ticket / daily / monthly)."""
+    """Fail-Closed 预算熔断异常（单轮 / 服务工单 / 每日 / 每月）。"""
 
     default_code = "budget_circuit_open"
 
@@ -96,7 +96,7 @@ class BudgetCircuitOpenError(WingsError):
 
 
 class StructuredOutputDegradationError(WingsError):
-    """Raised when all 3 structured output degradation stages fail (Fail-Closed to HITL)."""
+    """三阶段结构化输出降级全部失败时抛出（Fail-Closed 转入 HITL）。"""
 
     default_code = "structured_output_degradation_failed"
 

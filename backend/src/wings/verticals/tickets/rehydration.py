@@ -1,15 +1,13 @@
-"""Deterministic multi-turn Ticket context rehydration from PostgreSQL domain tables (ADR-0005).
+"""从 PostgreSQL 领域表确定性重水合多轮服务工单上下文（ADR-0005）。
 
-Assembles a compact, strictly redacted context packet for Turns 2 and 3 directly from
-authoritative PostgreSQL tables:
-1. Prior redacted Worker `TicketMessage` turns (`domain_ledger.ticket_messages`).
-2. Actual persisted `OutboundMessage` final texts (`delivery_and_audit.outbound_messages`),
-   NEVER reading AI drafts from `DispositionPlan.proposed_reply` or prior LangGraph checkpoints.
-3. Prior verified `EvidenceCitation` key-value ledger (`verification_status == 'verified'`)
-   for BOTH prompt context and `intake_and_guard.evaluate_post_guardrail` whitelist reuse.
+直接从权威 PostgreSQL 表为第 2、3 轮组装紧凑且严格脱敏的上下文数据包：
+1. 前序轮次已脱敏的零工 `TicketMessage` 记录（`domain_ledger.ticket_messages`）。
+2. 实际持久化发出的 `OutboundMessage` 终稿文本（`delivery_and_audit.outbound_messages`），
+   绝不读取 `DispositionPlan.proposed_reply` 中的 AI 草稿或历史 LangGraph 检查点。
+3. 前序已核验的 `EvidenceCitation` 键值台账（`verification_status == 'verified'`），
+   同时用于提示词上下文与 `intake_and_guard.evaluate_post_guardrail` 白名单复用。
 
-Zero LLM summarization, zero cross-turn checkpoint reuse, zero reversible PII map,
-and zero cross-Ticket long-term memory.
+零 LLM 摘要、零跨轮检查点复用、零可逆 PII 映射表，且零跨服务工单长期记忆。
 """
 
 from __future__ import annotations
@@ -36,7 +34,7 @@ from wings.shared import (
 
 
 class PriorOutboundRecord(BaseModel):
-    """Formal persisted OutboundMessage sent on a prior turn (final human/AI truth)."""
+    """前序轮次正式持久化发出的 OutboundMessage 记录（最终人工/AI 权威文本）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -63,7 +61,7 @@ def _empty_allowed_evidence() -> list[AllowedEvidenceItem]:
 
 
 class PriorTurnContext(BaseModel):
-    """Compact deterministic summary of one completed prior turn."""
+    """单个已完成前序轮次的紧凑确定性摘要。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -73,7 +71,7 @@ class PriorTurnContext(BaseModel):
 
 
 class RehydratedTicketContext(BaseModel):
-    """Compact rehydrated multi-turn context packet assembled strictly from PostgreSQL."""
+    """严格从 PostgreSQL 组装的紧凑多轮重水合上下文数据包。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -93,7 +91,7 @@ async def rehydrate_ticket_context(
     known_names: Sequence[str] = (),
     redactor: PiiRedactor | None = None,
 ) -> RehydratedTicketContext:
-    """Deterministically rehydrate prior redacted turns & verified evidence from PostgreSQL."""
+    """从 PostgreSQL 确定性重水合前序已脱敏轮次与已核验证据。"""
     if current_turn_no <= 1:
         return RehydratedTicketContext(ticket_id=ticket_id, current_turn_no=current_turn_no)
 
@@ -216,7 +214,7 @@ async def rehydrate_ticket_context(
 
 
 def render_rehydrated_context_block(ctx: RehydratedTicketContext) -> str:
-    """Render a compact, strictly redacted prompt block for Turns 2 and 3."""
+    """为第 2 轮和第 3 轮渲染紧凑且严格脱敏的提示词上下文块。"""
     if not ctx.prior_turns and not ctx.prior_verified_evidence:
         return ""
 

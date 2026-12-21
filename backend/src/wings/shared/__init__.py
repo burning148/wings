@@ -1,6 +1,6 @@
-"""Pure domain kernel: canonical enums, PII redaction, idempotency keys, and base errors.
+"""纯领域内核：规范枚举、PII 脱敏、幂等键与基础异常定义。
 
-Zero DB imports and zero LLM imports.
+零数据库导入且零 LLM 导入。
 """
 
 from wings.shared.citations import (

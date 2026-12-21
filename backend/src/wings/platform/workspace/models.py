@@ -1,4 +1,4 @@
-"""Platform workspace ORM models (`StaffAccount`, `WorkThread`, `WorkThreadMessage`)."""
+"""平台工作空间 ORM 模型（`StaffAccount`、`WorkThread`、`WorkThreadMessage`）。"""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from wings.platform.db import JSONB_VARIANT, WingsOrmBase
 
 
 class StaffAccount(WingsOrmBase):
-    """Authenticated internal staff credential bound to a fixed ActorRole."""
+    """绑定到固定 ActorRole 的已认证内部员工账号凭证。"""
 
     __tablename__ = "staff_accounts"
     __table_args__ = (
@@ -42,7 +42,7 @@ class StaffAccount(WingsOrmBase):
 
 
 class WorkThread(WingsOrmBase):
-    """Unified internal workspace conversation ledger (`WorkThread` / 工作会话)."""
+    """统一的内部工作空间对话台账（工作会话 / `WorkThread`）。"""
 
     __tablename__ = "work_threads"
     __table_args__ = (
@@ -93,7 +93,7 @@ class WorkThread(WingsOrmBase):
 
 
 class WorkThreadMessage(WingsOrmBase):
-    """Single message turn inside a WorkThread conversation."""
+    """工作会话（WorkThread）对话中的单条消息轮次。"""
 
     __tablename__ = "work_thread_messages"
     __table_args__ = (

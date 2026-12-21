@@ -1,4 +1,4 @@
-"""Core value objects and contracts for wings.model_gateway (zero DB dependencies)."""
+"""wings.model_gateway 核心值对象与契约（零数据库依赖）。"""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class ModelTier(StrEnum):
-    """Capability routing tiers exposed to business modules (never raw model IDs)."""
+    """向业务模块暴露的能力路由层级（严禁直接使用原始模型 ID）。"""
 
     FAST = "fast"
     STANDARD = "standard"
@@ -19,12 +19,12 @@ class ModelTier(StrEnum):
 
 
 class ProviderName(StrEnum):
-    """Supported and reserved model provider identifiers."""
+    """已支持及预留的模型厂商标识符。"""
 
     DOUBAO_ARK = "doubao_ark"
     GOOGLE_GEMINI = "google_gemini"
     FAKE = "fake"
-    # Reserved configuration slots for future activation (ADR-0002)
+    # 预留给后续阶段启用的厂商配置槽位（ADR-0002）
     OPENAI = "openai"
     ANTHROPIC = "anthropic"
     DEEPSEEK = "deepseek"
@@ -40,7 +40,7 @@ RESERVED_PROVIDERS: frozenset[ProviderName] = frozenset(
 
 
 class TimeoutPolicy(BaseModel):
-    """Segmented hard timeouts enforced on every single LLM call."""
+    """每次 LLM 调用强制执行的分段硬超时策略。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -50,7 +50,7 @@ class TimeoutPolicy(BaseModel):
 
 
 class TokenUsage(BaseModel):
-    """Normalized token accounting returned by provider adapters."""
+    """由厂商适配器返回的标准化 Token 用量统计。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -65,7 +65,7 @@ class TokenUsage(BaseModel):
 
 
 class ToolDefinition(BaseModel):
-    """Read-only tool specification forwarded to an LLM provider."""
+    """转发给 LLM 厂商的只读工具规格定义。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -75,7 +75,7 @@ class ToolDefinition(BaseModel):
 
 
 class ToolCall(BaseModel):
-    """Structured tool invocation emitted by an LLM provider."""
+    """LLM 厂商返回的结构化工具调用指令。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -97,7 +97,7 @@ def _empty_attempts() -> list[GatewayAttempt]:
 
 
 class GatewayMessage(BaseModel):
-    """Normalized chat message passed through ModelGateway."""
+    """经 ModelGateway 传递的标准化对话消息。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -111,7 +111,7 @@ class GatewayMessage(BaseModel):
 
 
 class BudgetStatus(BaseModel):
-    """Snapshot of global daily/monthly budget consumption and warning/breaker state."""
+    """全局日/月预算消耗及预警/熔断器状态快照。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -131,7 +131,7 @@ StructuredMode = Literal["none", "strict_schema", "tool_calling", "json_object"]
 
 
 class GatewayRequest(BaseModel):
-    """Business-facing LLM invocation request (strictly tier-based, no raw model IDs)."""
+    """面向业务的 LLM 调用请求（严格基于层级路由，不含原始模型 ID）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -152,7 +152,7 @@ class GatewayRequest(BaseModel):
 
 
 class ProviderInvocation(BaseModel):
-    """Adapter-level invocation payload crossing the LLMProviderAdapter seam."""
+    """跨越 LLMProviderAdapter 接缝的适配器级调用载荷。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -178,7 +178,7 @@ class ProviderInvocation(BaseModel):
 
 
 class ProviderResponse(BaseModel):
-    """Adapter-level normalized output returned across the LLMProviderAdapter seam."""
+    """跨越 LLMProviderAdapter 接缝返回的适配器级标准化输出。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -196,7 +196,7 @@ class ProviderResponse(BaseModel):
 
 
 class GatewayAttempt(BaseModel):
-    """Audit record of a single provider attempt inside ModelGateway."""
+    """ModelGateway 内部单次厂商尝试的审计记录。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -212,7 +212,7 @@ class GatewayAttempt(BaseModel):
 
 
 class GatewayResponse(BaseModel):
-    """Business-facing LLM response with normalized usage, cost, and fallback audit trail."""
+    """面向业务的 LLM 响应，包含标准化用量、成本与回退审计轨迹。"""
 
     model_config = ConfigDict(extra="forbid")
 

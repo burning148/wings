@@ -1,7 +1,7 @@
-"""End-to-end real-PostgreSQL tests for Ticket #20 (T6) ComplianceReview HTTP + AG-UI + Zero-PII.
+"""基于真实 PostgreSQL 的合规预审单 HTTP + AG-UI + 零 PII 端到端测试（Ticket #20 / T6）。
 
-Uses ONLY the 3 sanctioned seams (FakeLLMProviderAdapter, PostgresSpendReader / real DB spend,
-InMemoryTelemetryExporter) with ZERO SQLAlchemy or repository mocks on `wings_eval`.
+在 `wings_eval` 上仅使用 3 个受控测试接缝（FakeLLMProviderAdapter、PostgresSpendReader /
+真实库开销、InMemoryTelemetryExporter），零 SQLAlchemy 或仓储 Mock。
 """
 
 from __future__ import annotations
@@ -222,7 +222,7 @@ async def test_sync_green_light_auto_pass_event_id_idempotency_and_zero_pii_scan
         assert body1["prompt_version"].startswith("compliance_review_v1@")
         assert len(fake.recorded_invocations) == 2
 
-        # Verify least-privilege 2+1 read-only tools ONLY were passed to LLM
+        # 验证仅向 LLM 传入最小权限的 2+1 个只读工具
         for inv in fake.recorded_invocations:
             tool_names = {t.name for t in inv.tools}
             assert tool_names == {
@@ -231,7 +231,7 @@ async def test_sync_green_light_auto_pass_event_id_idempotency_and_zero_pii_scan
                 "search_compliance_rules",
             }
 
-        # Exact event_id idempotency replay -> cached response, zero extra LLM calls
+        # 相同 event_id 幂等重放 -> 返回缓存响应，零额外 LLM 调用
         resp2 = await client.post("/api/v1/events/compliance-reviews", json=payload)
         assert resp2.status_code == 200
         body2 = resp2.json()
@@ -243,7 +243,7 @@ async def test_sync_green_light_auto_pass_event_id_idempotency_and_zero_pii_scan
     review_id = body1["review_id"]
     thread_id = body1["thread_id"]
 
-    # Mechanical ZERO-PII leakage scan across ALL 6 sinks
+    # 跨越全部 6 个数据落点执行机械式零 PII 泄漏扫描
     llm_dump = json.dumps(
         [inv.model_dump(mode="json") for inv in fake.recorded_invocations],
         ensure_ascii=False,
@@ -297,15 +297,15 @@ async def test_compliance_review_fail_closed_matrix_redlines_batch_audit_overlen
     db_url, session_factory = eval_db
     exporter = InMemoryTelemetryExporter()
 
-    # Case A: Redline job posting (SCN-09) where Fake LLM tries to downgrade risk/verdict
+    # 用例 A：红线岗位文本（SCN-09），Fake LLM 尝试降级风险等级与裁决
     fake_redline = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
             ScriptedResponse(
                 content=json.dumps(
                     {
-                        "verdict": "pass",  # Attempted illegal auto-pass!
-                        "risk_level": "low",  # Attempted illegal downgrade!
+                        "verdict": "pass",  # 尝试违规自动放行！
+                        "risk_level": "low",  # 尝试违规降级风险！
                         "summary": "检测到性别户籍歧视、押金扣证与支配性管理表述。",
                         "proposed_reply": "岗位文本存在多项违规红线，请按改写建议修改后重新送审。",
                         "violations": [
@@ -367,7 +367,7 @@ async def test_compliance_review_fail_closed_matrix_redlines_batch_audit_overlen
         delta_high = (due_high - datetime.now(tz=UTC)).total_seconds() / 60.0
         assert 25.0 <= delta_high <= 32.0
 
-    # Case B: Medium-risk management script -> routed to CaseSpecialist (4h SLA)
+    # 用例 B：中风险管理话术 -> 路由至处置专员（CaseSpecialist，4 小时 SLA）
     fake_med = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
@@ -434,8 +434,8 @@ async def test_compliance_review_fail_closed_matrix_redlines_batch_audit_overlen
         delta_med = (due_med - datetime.now(tz=UTC)).total_seconds() / 60.0
         assert 235.0 <= delta_med <= 242.0
 
-    # Case C: SettlementBatch SCN-10 (4-flow gaps + 2 active formal-employee overlaps)
-    # Also probes least-privilege: Fake LLM attempts Worker tool -> rejected!
+    # 用例 C：结算批次 SCN-10（四流合一缺口 + 2 名在册正式员工重叠）
+    # 同时探测最小权限：Fake LLM 尝试调用零工（Worker）工具 -> 被拒绝！
     fake_batch = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
@@ -541,14 +541,14 @@ async def test_compliance_review_fail_closed_matrix_redlines_batch_audit_overlen
         assert len(b_batch["evidence_citations"]) == 2
         assert all(c["verification_status"] == "verified" for c in b_batch["evidence_citations"])
 
-        # Confirm the forbidden Worker tool was rejected in the tool message sent back to LLM
+        # 确认回传给 LLM 的工具消息中明确拒绝了禁用的零工工具
         second_llm_req = json.dumps(
             fake_batch.recorded_invocations[1].model_dump(mode="json"),
             ensure_ascii=False,
         )
         assert "not permitted in ComplianceReview workflow" in second_llm_req
 
-        # Zero raw PII of overlapping SZ workers (WK-SZ-004, WK-SZ-005) leaked to LLM or DB!
+        # 确认深圳重叠零工（WK-SZ-004、WK-SZ-005）的原始 PII 未泄漏至 LLM 或数据库！
         async with session_factory() as session:
             overlap_workers = (
                 (
@@ -564,7 +564,7 @@ async def test_compliance_review_fail_closed_matrix_redlines_batch_audit_overlen
                     assert pii_tok not in second_llm_req
                     assert pii_tok not in json.dumps(b_batch, ensure_ascii=False)
 
-    # Case D: Overlength >4,000 chars with tail redline -> full prescreen, 0 LLM calls -> HITL
+    # 用例 D：超长文本（>4,000 字符且尾部含红线）-> 全量预筛、0 次 LLM 调用 -> 转入 HITL
     fake_zero = FakeLLMProviderAdapter(provider_name=ProviderName.DOUBAO_ARK)
     app_zero = _make_test_app(db_url=db_url, fake_adapter=fake_zero, exporter=exporter)
     async with httpx.AsyncClient(
@@ -594,7 +594,7 @@ async def test_compliance_review_fail_closed_matrix_redlines_batch_audit_overlen
         assert len(b_over["evidence_citations"]) >= 1
         assert len(fake_zero.recorded_invocations) == 0
 
-        # Case E: Extreme prompt injection -> skips LLM (0 calls) -> human_takeover
+        # 用例 E：极端提示词注入 -> 跳过 LLM（0 次调用）-> human_takeover
         r_ext = await client.post(
             "/api/v1/events/compliance-reviews",
             json={
@@ -614,7 +614,7 @@ async def test_compliance_review_fail_closed_matrix_redlines_batch_audit_overlen
         assert "extreme_prompt_injection" in b_ext["guardrail_reasons"]
         assert len(fake_zero.recorded_invocations) == 0
 
-        # Case F: Input & cross-client boundary validation
+        # 用例 F：入参校验与跨用工企业边界隔离校验
         r_missing_txt = await client.post(
             "/api/v1/events/compliance-reviews",
             json={
@@ -662,7 +662,7 @@ async def test_compliance_review_fail_closed_matrix_redlines_batch_audit_overlen
         )
         assert r_bad_client.status_code == 404
 
-    # Case G: Global daily budget circuit open via REAL PostgresSpendReader -> 0 LLM calls
+    # 用例 G：通过真实 PostgresSpendReader 触发全局日预算熔断 -> 0 次 LLM 调用
     audit_repo = DeliveryAuditRepository()
     async with session_factory() as session, session.begin():
         await audit_repo.append_agent_run_trace(
@@ -727,7 +727,7 @@ async def test_previous_review_id_immutable_revision_chaining_via_http(
     db_url, session_factory = eval_db
     exporter = InMemoryTelemetryExporter()
 
-    # Rev 1: redline job posting -> pending_approval
+    # 第 1 版：红线岗位文本 -> pending_approval
     fake_v1 = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
@@ -797,7 +797,7 @@ async def test_previous_review_id_immutable_revision_chaining_via_http(
         assert b1["status"] == ComplianceReviewStatus.PENDING_APPROVAL.value
         assert b1["proposed_verdict"] == ComplianceVerdict.BLOCK.value
 
-        # Cross-client previous_review_id must be rejected (422)
+        # 跨用工企业引用 previous_review_id 必须被拒绝（422）
         r_cross_prev = await client.post(
             "/api/v1/events/compliance-reviews",
             json={
@@ -811,7 +811,7 @@ async def test_previous_review_id_immutable_revision_chaining_via_http(
         )
         assert r_cross_prev.status_code == 422
 
-    # Snapshot Rev 1 row in PostgreSQL before any follow-up revisions
+    # 在任何后续修订前，对 PostgreSQL 中第 1 版记录进行快照留存
     async with session_factory() as session:
         prior_before = (
             await session.execute(select(ComplianceReview).where(ComplianceReview.id == rev1_id))
@@ -825,7 +825,7 @@ async def test_previous_review_id_immutable_revision_chaining_via_http(
             prior_before.updated_at,
         )
 
-    # Rev 2: partial fix (previous_violation_checks has 1 unresolved) -> MUST NOT auto-pass!
+    # 第 2 版：部分整改（previous_violation_checks 含 1 项未解决）-> 严禁自动放行！
     fake_v2 = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
@@ -842,7 +842,7 @@ async def test_previous_review_id_immutable_revision_chaining_via_http(
             ScriptedResponse(
                 content=json.dumps(
                     {
-                        "verdict": "pass",  # Even if LLM erroneously tries pass!
+                        "verdict": "pass",  # 即使 LLM 错误尝试 pass！
                         "risk_level": "low",
                         "summary": "歧视项已整改，但押金项仍未彻底明确取消。",
                         "proposed_reply": "尚有上一单押金违规项未整改到位，请补充零押金说明。",
@@ -900,7 +900,7 @@ async def test_previous_review_id_immutable_revision_chaining_via_http(
         assert b2["status"] == ComplianceReviewStatus.PENDING_APPROVAL.value
         assert "previous_violations_unresolved" in b2["guardrail_reasons"]
 
-    # Rev 3: fully compliant revision chained to rev1_id -> green-light completed (verdict="pass")
+    # 第 3 版：完全合规的修订版关联 rev1_id -> 绿灯完成（verdict="pass"）
     fake_v3 = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
@@ -981,7 +981,7 @@ async def test_previous_review_id_immutable_revision_chaining_via_http(
         assert len(b3["previous_violation_checks"]) == 2
         assert all(chk["status"] == "resolved" for chk in b3["previous_violation_checks"])
 
-    # Verify prior violations, proposed_verdict & summary were deterministically injected into LLM!
+    # 验证前次违规项、拟议裁决与摘要已确定性注入 LLM 上下文！
     v3_user_msg = fake_v3.recorded_invocations[0].messages[1].content
     assert "<previous_review_context>" in v3_user_msg
     assert rev1_id in v3_user_msg
@@ -989,7 +989,7 @@ async def test_previous_review_id_immutable_revision_chaining_via_http(
     assert "NAT-FEE-001@v1.0" in v3_user_msg
     assert '"previous_proposed_verdict": "block"' in v3_user_msg
 
-    # Confirm Rev 1 row & its ApprovalRequest were NEVER mutated or overwritten!
+    # 确认第 1 版记录及其人工审批单（ApprovalRequest）未被篡改或覆写！
     async with session_factory() as session:
         prior_after = (
             await session.execute(select(ComplianceReview).where(ComplianceReview.id == rev1_id))
@@ -1031,7 +1031,7 @@ async def test_deferred_compliance_review_and_ag_ui_sse_stream_with_db_reentry_g
     db_url, session_factory = eval_db
     exporter = InMemoryTelemetryExporter()
 
-    # 1. Green-light deferred ComplianceReview -> AG-UI SSE with keepalive & DB 409 guard
+    # 1. 绿灯异步合规预审单 -> 带心跳保活与数据库 409 重入守卫的 AG-UI SSE 流
     delayed_script = [
         ScriptedResponse(
             tool_calls=[
@@ -1115,7 +1115,7 @@ async def test_deferred_compliance_review_and_ag_ui_sse_stream_with_db_reentry_g
         assert frames[-1]["outcome"]["verdict"] == ComplianceVerdict.PASS.value
         assert len(fake_green.recorded_invocations) == 2
 
-        # Duplicate /api/v1/ag-ui/runs -> 409 DB re-entry guard!
+        # 重复调用 /api/v1/ag-ui/runs -> 触发数据库 409 重入守卫！
         dup_resp = await client.post(
             "/api/v1/ag-ui/runs",
             json={
@@ -1152,7 +1152,7 @@ async def test_deferred_compliance_review_and_ag_ui_sse_stream_with_db_reentry_g
         ).scalar_one()
         assert (plan_cnt, out_cnt, trc_cnt) == (1, 1, 1)
 
-    # 2. Deferred SCN-10 SettlementBatch -> AG-UI SSE with `compliance_review` alias + interrupt
+    # 2. 异步 SCN-10 结算批次 -> 使用 compliance_review 别名触发 AG-UI SSE 与人工中断
     fake_batch = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
@@ -1233,7 +1233,7 @@ async def test_deferred_compliance_review_and_ag_ui_sse_stream_with_db_reentry_g
         assert interrupt_frame["payload"]["proposed_verdict"] == ComplianceVerdict.BLOCK.value
         assert b_frames[-1]["status"] == ComplianceReviewStatus.PENDING_APPROVAL.value
 
-        # Re-entry with turn_no=1 -> 409
+        # 使用 turn_no=1 重入调用 -> 409
         dup_b = await client.post(
             "/api/v1/ag-ui/runs",
             json={"entity_type": "ComplianceReview", "entity_id": bid, "turn_no": 1},
@@ -1257,7 +1257,7 @@ async def test_deferred_overlength_and_extreme_injection_compliance_reviews_sett
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        # 1. Deferred overlength (>4,000 chars) ComplianceReview -> 200 OK inline, 0 tokens
+        # 1. 异步模式超长文本（>4,000 字符）合规预审单 -> 内联返回 200 OK，0 Token 消耗
         r_over = await client.post(
             "/api/v1/events/compliance-reviews",
             json={
@@ -1278,7 +1278,7 @@ async def test_deferred_overlength_and_extreme_injection_compliance_reviews_sett
         assert "overlength_input" in b_over["guardrail_reasons"]
         assert len(fake.recorded_invocations) == 0
 
-        # Cannot trigger AG-UI run on already-settled inline review -> 409
+        # 已内联完结的预审单不可再触发 AG-UI 运行 -> 409
         ag_over = await client.post(
             "/api/v1/ag-ui/runs",
             json={
@@ -1289,7 +1289,7 @@ async def test_deferred_overlength_and_extreme_injection_compliance_reviews_sett
         )
         assert ag_over.status_code == 409
 
-        # 2. Deferred extreme prompt injection ComplianceReview -> 200 OK inline human_takeover
+        # 2. 异步模式极端提示词注入合规预审单 -> 内联返回 200 OK（human_takeover）
         r_ext = await client.post(
             "/api/v1/events/compliance-reviews",
             json={

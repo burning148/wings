@@ -1,5 +1,5 @@
-# Wings Shanghai (SH) Municipal Labor Parameters & ComplianceRule Catalog
-# Authoritative local baseline for Shanghai Sites (city_code = "SH").
+# Wings 上海市（SH）地方用工参数与合规规则目录
+# 上海市用工站点（city_code = "SH"）的权威本地基线。
 catalog_version: "2026.04"
 rules:
   - rule_code: "CITY-SH-MINWAGE-001"

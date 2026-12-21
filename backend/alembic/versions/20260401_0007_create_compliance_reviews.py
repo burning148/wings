@@ -1,4 +1,4 @@
-"""Create compliance_reviews table in public schema with immutable revision self-FK.
+"""在 public Schema 中创建带不可变修订自外键的 compliance_reviews 表。
 
 Revision ID: 20260401_0007
 Revises: 20260401_0006

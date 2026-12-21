@@ -150,7 +150,7 @@ export function WorkspaceCanvas({
         setCopiedMsgId((curr) => (curr === msgId ? null : curr));
       }, 1800);
     } catch {
-      // Ignore clipboard failures
+      // 忽略剪贴板写入失败
     }
   };
 

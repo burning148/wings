@@ -1,4 +1,4 @@
-"""Central HTTP exception mapping from WingsError domain hierarchy (ADR-0008)."""
+"""将 WingsError 领域异常体系集中映射为 HTTP 异常响应（ADR-0008）。"""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from wings.shared import (
 
 
 def register_domain_error_handlers(app: FastAPI) -> None:
-    """Register global FastAPI exception handlers for platform/domain errors."""
+    """为平台与领域异常注册全局 FastAPI 异常处理器。"""
 
     @app.exception_handler(EntityNotFoundError)
     async def handle_not_found(request: Request, exc: EntityNotFoundError) -> JSONResponse:

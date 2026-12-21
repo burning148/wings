@@ -17,8 +17,8 @@ export interface TypewriterStreamHandle {
 }
 
 /**
- * 60fps requestAnimationFrame typewriter queue with adaptive catch-up pacing.
- * Avoids React 19 automatic batching collapsing burst SSE deltas into a single paint.
+ * 基于 60fps requestAnimationFrame 的打字机流式队列，支持自适应追赶节奏。
+ * 避免 React 19 自动批处理将突发到达的 SSE 增量片段合并为单次绘制。
  */
 export function useTypewriterStream(): TypewriterStreamHandle {
   const [displayedText, setDisplayedText] = useState("");

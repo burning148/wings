@@ -1,4 +1,4 @@
-"""ComplianceReview vertical unified LangGraph workflow (ADR-0008 / ADR-0009)."""
+"""合规预审单垂直领域统一 LangGraph 工作流（ADR-0008 / ADR-0009）。"""
 
 from __future__ import annotations
 
@@ -95,7 +95,7 @@ def _build_default_compliance_registry() -> ToolRegistry:
 def get_compliance_tool_definitions(
     tool_registry: ToolRegistry | None = None,
 ) -> tuple[ToolDefinition, ...]:
-    """Export subject-scoped read-only ToolDefinitions for the ComplianceReview vertical."""
+    """导出合规预审单垂直领域受主体范围约束的只读 ToolDefinition。"""
     registry = tool_registry or _build_default_compliance_registry()
     return registry.export_tool_definitions(
         scope=CallerTrustScope.SUBJECT_SCOPED,
@@ -113,7 +113,7 @@ def select_compliance_model_tier(
     four_flow_gaps: Sequence[str] = (),
     active_employee_overlap_count: int = 0,
 ) -> ModelTier:
-    """Select `fast`, `standard`, or `reasoning` tier for a ComplianceReview reasoning step."""
+    """为合规预审单推理步骤选择 `fast`、`standard` 或 `reasoning` 模型层级。"""
     has_prior_violations = bool(
         previous_review_context is not None and previous_review_context.get("previous_violations")
     )
@@ -152,7 +152,7 @@ def _empty_previous_checks() -> list[PreviousViolationCheck]:
 
 
 class ComplianceDispositionDraft(BaseModel):
-    """Structured LLM compliance pre-review draft validated before deterministic post-guardrail."""
+    """在确定性后置护栏校验前验证的结构化 LLM 合规预审草稿。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -168,7 +168,7 @@ class ComplianceDispositionDraft(BaseModel):
 
 
 class ComplianceReviewRunInput(BaseModel):
-    """Input identifying a persisted ComplianceReview ready for LangGraph execution."""
+    """标识已持久化合规预审单、准备进入 LangGraph 执行的输入载荷。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -177,7 +177,7 @@ class ComplianceReviewRunInput(BaseModel):
 
 
 class ComplianceReviewRunResult(BaseModel):
-    """Final redacted outcome returned after completing or suspending a ComplianceReview run."""
+    """合规预审单运行完成或挂起中断后返回的脱敏最终结果。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -214,7 +214,7 @@ class ComplianceReviewRunResult(BaseModel):
 
 
 class _RequiredComplianceGraphState(TypedDict):
-    """Required base keys guaranteed present on every LangGraph node invocation."""
+    """每次 LangGraph 节点调用保证存在的基础必填状态键。"""
 
     review_id: str
     review_code: str
@@ -229,7 +229,7 @@ class _RequiredComplianceGraphState(TypedDict):
 
 
 class ComplianceReviewGraphState(_RequiredComplianceGraphState, total=False):
-    """Redacted-only LangGraph state persisted in `langgraph` schema checkpoints."""
+    """持久化在 `langgraph` Schema 检查点中的纯脱敏 LangGraph 状态。"""
 
     allowed_evidence_index: list[dict[str, Any]]
     tool_empty_reasons: list[str]
@@ -321,7 +321,7 @@ def _default_fallback_reply(
 
 
 async def _load_client_known_worker_names(session: AsyncSession, client_id: str) -> list[str]:
-    """Load synthetic Worker real names under the Client for defense-in-depth PII scrubbing."""
+    """加载用工企业下的合成零工真实姓名，用于纵深防御 PII 脱敏。"""
     stmt = (
         select(Worker.real_name)
         .join(Site, Worker.primary_site_id == Site.id)
@@ -334,7 +334,7 @@ async def _load_client_known_worker_names(session: AsyncSession, client_id: str)
 async def _load_previous_review_context(
     session: AsyncSession, previous_review_id: str | None
 ) -> dict[str, Any] | None:
-    """Deterministically load prior ComplianceReview's persisted violations & verdict summary."""
+    """确定性加载前序合规预审单的持久化违规项与裁决摘要。"""
     if not previous_review_id:
         return None
 
@@ -384,7 +384,7 @@ async def run_compliance_review_turn(
     run_input: ComplianceReviewRunInput,
     on_ag_ui_event: AgUiEventCallback | None = None,
 ) -> ComplianceReviewRunResult:
-    """Execute one complete LangGraph ComplianceReview workflow with ACID persistence & OTel."""
+    """执行一次完整的合规预审单 LangGraph 工作流，含 ACID 持久化与 OTel 遥测。"""
     turn_started_mono = time.monotonic()
     turn_started_ns = time.time_ns()
     run_id = f"run_{uuid.uuid4().hex[:12]}"
@@ -773,7 +773,7 @@ async def run_compliance_review_turn(
         }
 
     async def persist_outcome_node(state: ComplianceReviewGraphState) -> dict[str, Any]:
-        """Single PostgreSQL ACID transaction writing domain_ledger + delivery_and_audit."""
+        """写入 domain_ledger 与 delivery_and_audit 的单次 PostgreSQL ACID 事务。"""
         persist_start_ns = time.time_ns()
         await _emit(build_step_started_event(step_name="persist_outcome"))
 
@@ -1151,7 +1151,7 @@ async def run_compliance_review_turn(
         return "__end__"
 
     async def hitl_interrupt_node(state: ComplianceReviewGraphState) -> dict[str, Any]:
-        """Dedicated interrupt() node with ZERO DB writes (ADR-0003 idempotency iron rule)."""
+        """零数据库写入的专用 `interrupt()` 节点（ADR-0003 幂等铁律）。"""
         guard = CompliancePostGuardResult.model_validate(state.get("post_guard") or {})
         interrupt_payload: dict[str, Any] = {
             "entity_type": "ComplianceReview",

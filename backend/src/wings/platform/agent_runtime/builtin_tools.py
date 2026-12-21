@@ -1,4 +1,4 @@
-"""Built-in platform compliance-knowledge ToolSpecs (ADR-0009)."""
+"""平台内置合规知识 ToolSpec 注册模块（ADR-0009）。"""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from wings.shared import AllowedEvidenceItem, EvidenceSourceType
 
 
 class SearchComplianceRulesToolInput(BaseModel):
-    """Unified input schema for `search_compliance_rules`."""
+    """`search_compliance_rules` 工具的统一输入模型。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -59,7 +59,7 @@ async def _handle_search_compliance_rules(
 
 
 def register_compliance_knowledge_tools(registry: ToolRegistry) -> None:
-    """Register versioned compliance rule search tool into a ToolRegistry."""
+    """向 ToolRegistry 注册带版本控制的合规规则检索工具。"""
     registry.register(
         ToolSpec(
             name="search_compliance_rules",

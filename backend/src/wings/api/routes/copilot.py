@@ -1,4 +1,4 @@
-"""Thin internal free Copilot HTTP routes protected by StaffAccount session (zero SQL)."""
+"""受员工账号（StaffAccount）会话保护的轻量级内部自由 Copilot HTTP 路由（零 SQL）。"""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ def build_copilot_router(
     get_copilot_service: Callable[[], CopilotSessionService],
     require_staff: Callable[[Request], Awaitable[StaffPrincipal]],
 ) -> APIRouter:
-    """Create thin StaffAccount-authenticated internal Copilot conversation endpoints."""
+    """创建受员工账号（StaffAccount）鉴权的轻量级内部 Copilot 对话路由。"""
     router = APIRouter(prefix="/api/v1/workspace/copilot", tags=["workspace"])
 
     @router.post(

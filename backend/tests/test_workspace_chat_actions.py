@@ -1,4 +1,4 @@
-"""Real-PostgreSQL HTTP API TDD tests for T4 (#31): Chat-as-Action loop & Confirm Cards."""
+"""T4（#31）真实 PostgreSQL HTTP API TDD 测试：对话即操作循环与确认卡片。"""
 
 from __future__ import annotations
 
@@ -255,7 +255,7 @@ async def test_rewrite_draft_and_read_only_followup_never_send_outbound(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        # Unauthenticated must 401
+        # 未认证请求必须返回 401
         unauth = await client.post(
             f"/api/v1/workspace/threads/{thread_id}/messages",
             json={"content": "语气柔和点"},
@@ -264,14 +264,14 @@ async def test_rewrite_draft_and_read_only_followup_never_send_outbound(
 
         await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
 
-        # Blank content must 422
+        # 空白内容必须返回 422
         blank_resp = await client.post(
             f"/api/v1/workspace/threads/{thread_id}/messages",
             json={"content": "   "},
         )
         assert blank_resp.status_code == 422
 
-        # 1. rewrite_draft with raw PII in instruction -> rewritten draft scrubbed, zero outbound
+        # 1. 指令含原始 PII 的改写草稿（rewrite_draft）-> 草稿已脱敏，零对外发送
         rw_resp = await client.post(
             f"/api/v1/workspace/threads/{thread_id}/messages",
             json={
@@ -297,7 +297,7 @@ async def test_rewrite_draft_and_read_only_followup_never_send_outbound(
         assert len(ai_msgs) >= 2
         assert any("脱敏" in m["text"] or "护栏" in m["text"] for m in ai_msgs)
 
-        # Verify ZERO OutboundMessage created & ApprovalRequest remains pending
+        # 验证未生成 OutboundMessage 且人工审批单保持待审状态
         async with session_factory() as session:
             out_cnt = (
                 await session.execute(select(func.count()).select_from(OutboundMessageRecord))
@@ -310,7 +310,7 @@ async def test_rewrite_draft_and_read_only_followup_never_send_outbound(
             ).scalar_one()
             assert appr_row.status == ApprovalStatus.PENDING.value
 
-        # 2. read_only_followup -> returns fact_summary_card & NEVER alters pending draft
+        # 2. 只读追问（read_only_followup）-> 返回事实摘要卡且绝不修改待审草稿
         fu_resp = await client.post(
             f"/api/v1/workspace/threads/{thread_id}/messages",
             json={"content": "再核对下扣款记录，上个月有类似情况吗？"},
@@ -329,14 +329,14 @@ async def test_rewrite_draft_and_read_only_followup_never_send_outbound(
         for leak in FORBIDDEN_LEAKS:
             assert leak not in serialized_fu
 
-        # Still zero outbound messages
+        # 对外答复数仍为零
         async with session_factory() as session:
             out_cnt2 = (
                 await session.execute(select(func.count()).select_from(OutboundMessageRecord))
             ).scalar_one()
             assert int(out_cnt2) == 0
 
-        # 3. Confirming without editing textarea sends the AI-rewritten draft!
+        # 3. 未编辑文本框直接确认时，发出 AI 改写后的草稿
         conf_resp = await client.post(
             f"/api/v1/workspace/threads/{thread_id}/confirm",
             json={},
@@ -363,7 +363,7 @@ async def test_escalate_confirm_card_transfers_to_compliance_reviewer_and_locks_
     ) as client:
         await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
 
-        # 1. Escalate command creates confirm card WITHOUT executing escalation yet
+        # 1. 升级指令仅生成确认卡片，暂不执行升级
         esc_cmd = await client.post(
             f"/api/v1/workspace/threads/{thread_id}/messages",
             json={"content": "涉及仲裁风险，请升级转交风控处理"},
@@ -381,7 +381,7 @@ async def test_escalate_confirm_card_transfers_to_compliance_reviewer_and_locks_
         assert card["resolved"] is False
         confirm_id = card["id"]
 
-        # DB must still show CaseSpecialist & pending
+        # 数据库中仍须显示处置专员与待审状态
         async with session_factory() as session:
             appr_before = (
                 await session.execute(
@@ -391,7 +391,7 @@ async def test_escalate_confirm_card_transfers_to_compliance_reviewer_and_locks_
             assert appr_before.assigned_role == ActorRole.CASE_SPECIALIST.value
             assert appr_before.status == ApprovalStatus.PENDING.value
 
-        # 2. Click confirm-action -> executes HitlApprovalService.ESCALATE
+        # 2. 点击确认操作 -> 执行 HitlApprovalService.ESCALATE
         exec_resp = await client.post(
             f"/api/v1/workspace/threads/{thread_id}/confirm-action/{confirm_id}"
         )
@@ -406,13 +406,13 @@ async def test_escalate_confirm_card_transfers_to_compliance_reviewer_and_locks_
         assert resolved_card["resolved"] is True
         assert any(m["sender"] == "system" for m in detail2["messages"])
 
-        # Duplicate confirm must 409
+        # 重复确认必须返回 409
         dup_resp = await client.post(
             f"/api/v1/workspace/threads/{thread_id}/confirm-action/{confirm_id}"
         )
         assert dup_resp.status_code in (403, 409)
 
-        # Guardrail: read-only CaseSpecialist cannot issue mutating/confirm commands now
+        # 护栏：只读态处置专员此时不可发起变更或确认指令
         blocked_rw = await client.post(
             f"/api/v1/workspace/threads/{thread_id}/messages",
             json={"content": "语气柔和点改一下草稿"},
@@ -425,14 +425,14 @@ async def test_escalate_confirm_card_transfers_to_compliance_reviewer_and_locks_
         )
         assert blocked_tk.status_code in (403, 409)
 
-        # Specialist sidebar: moved from pending -> recent
+        # 专员侧边栏：由待处理移至近期记录
         cs_list = (await client.get("/api/v1/workspace/threads")).json()
         assert all(it["id"] != thread_id for it in cs_list["pending"])
         assert any(
             it["id"] == thread_id and it["status"] == "escalated" for it in cs_list["recent"]
         )
 
-        # Switch to ComplianceReviewer -> pending, upgraded HIGH, cannot escalate again
+        # 切换为风控审核员 -> 处于待处理、已升至高风险、不可再次升级
         await client.post("/api/v1/auth/logout")
         await _login(client, account="chen.mo@wings-hr.cn", password="wings-risk-123")
 
@@ -451,12 +451,12 @@ async def test_escalate_confirm_card_transfers_to_compliance_reviewer_and_locks_
         )
         assert cr_esc.status_code == 403
 
-        # ComplianceReviewer resolves the escalated ticket
+        # 风控审核员办结该已升级服务工单
         cr_confirm = await client.post(f"/api/v1/workspace/threads/{thread_id}/confirm", json={})
         assert cr_confirm.status_code == 200
         assert cr_confirm.json()["status"] == "resolved"
 
-        # CaseSpecialist must STILL remain read-only even after ComplianceReviewer resolves it!
+        # 即使风控审核员已办结，处置专员视角仍必须保持只读
         await client.post("/api/v1/auth/logout")
         await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
         cs_after_resolve = await client.get(f"/api/v1/workspace/threads/{thread_id}")
@@ -499,14 +499,14 @@ async def test_takeover_confirm_card_terminates_draft_without_sending(
         assert card["confirm_label"] == "确认人工接管"
         assert card["resolved"] is False
 
-        # Not yet taken over in DB
+        # 数据库中尚未变更为接管状态
         async with session_factory() as session:
             appr = (
                 await session.execute(select(ApprovalRequest).where(ApprovalRequest.id == appr_id))
             ).scalar_one()
             assert appr.status == ApprovalStatus.PENDING.value
 
-        # Confirm takeover
+        # 确认人工接管
         exec_resp = await client.post(
             f"/api/v1/workspace/threads/{thread_id}/confirm-action/{card['id']}"
         )
@@ -519,7 +519,7 @@ async def test_takeover_confirm_card_terminates_draft_without_sending(
         )
         assert resolved_card["resolved"] is True
 
-        # Verify DB state & zero outbound messages
+        # 验证数据库状态且零对外发送
         async with session_factory() as session:
             appr_after = (
                 await session.execute(select(ApprovalRequest).where(ApprovalRequest.id == appr_id))
@@ -550,12 +550,12 @@ async def test_post_send_amend_confirm_card_performs_append_only_reopen_and_amen
     ) as client:
         await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
 
-        # First confirm and send original reply
+        # 先确认并发送初始答复
         conf = await client.post(f"/api/v1/workspace/threads/{thread_id}/confirm", json={})
         assert conf.status_code == 200
         assert conf.json()["status"] == "resolved"
 
-        # 1. Request post-send amendment -> prepares action_confirm without executing amend
+        # 1. 发起发后更正请求 -> 仅准备确认卡片，暂不执行更正
         amd_cmd = await client.post(
             f"/api/v1/workspace/threads/{thread_id}/messages",
             json={"content": "刚才算错了，补发更正说明：应补发加班费56元"},
@@ -568,7 +568,7 @@ async def test_post_send_amend_confirm_card_performs_append_only_reopen_and_amen
         assert card["resolved"] is False
         assert "56元" in card["description"]
 
-        # Verify still only 1 OutboundMessageRecord (no amend yet)
+        # 验证此时仍仅有 1 条 OutboundMessageRecord（尚未执行更正）
         async with session_factory() as session:
             outs_before = (
                 (
@@ -585,7 +585,7 @@ async def test_post_send_amend_confirm_card_performs_append_only_reopen_and_amen
             orig_out_id = outs_before[0].id
             orig_out_content = outs_before[0].content
 
-        # 2. Confirm append-only amendment
+        # 2. 确认追加式更正
         exec_resp = await client.post(
             f"/api/v1/workspace/threads/{thread_id}/confirm-action/{card['id']}"
         )
@@ -602,7 +602,7 @@ async def test_post_send_amend_confirm_card_performs_append_only_reopen_and_amen
         )
         assert resolved_card["resolved"] is True
 
-        # Verify Append-Only: original OutboundMessage untouched + HUMAN_AMEND linked to original
+        # 验证仅追加（Append-Only）：原对外答复未改，新增 HUMAN_AMEND 关联至原记录
         async with session_factory() as session:
             outs_after = (
                 (
@@ -688,7 +688,7 @@ async def test_scripted_adapter_and_resilient_fallback_on_compliance_review(
     scripted_adapter = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
-            # Turn 1: scripted read_only_followup with Compliance + search_compliance_rules tools
+            # 第 1 轮：脚本化只读追问，调用合规档案与规则检索工具
             ScriptedResponse(
                 content="",
                 tool_calls=[
@@ -733,7 +733,7 @@ async def test_scripted_adapter_and_resilient_fallback_on_compliance_review(
     ) as client:
         await _login(client, account="chen.mo@wings-hr.cn", password="wings-risk-123")
 
-        # 1. Scripted read_only_followup calling profile + search_compliance_rules
+        # 1. 脚本化只读追问，调用企业合规档案与 search_compliance_rules
         r1 = await client.post(
             "/api/v1/workspace/threads/cr-CR-CHAT-SCRIPT-1/messages",
             json={"content": "再查一下这个用工企业的历史合规档案和对应规则"},
@@ -746,7 +746,7 @@ async def test_scripted_adapter_and_resilient_fallback_on_compliance_review(
         assert any(ev["label"] == "合规规则" for ev in d1["evidence_items"])
         assert len(scripted_adapter.recorded_invocations) >= 1
 
-        # 2. Script queue exhausted -> deterministic fallback handles rewrite_draft cleanly
+        # 2. 脚本队列耗尽 -> 确定性兜底平滑处理改写草稿
         r2 = await client.post(
             "/api/v1/workspace/threads/cr-CR-CHAT-SCRIPT-1/messages",
             json={"content": "语气正式一点，补充提醒不收取任何押金和证件"},
@@ -756,7 +756,7 @@ async def test_scripted_adapter_and_resilient_fallback_on_compliance_review(
         assert d2["draft"]["content"] != d1["draft"]["content"]
         assert "押金" in d2["draft"]["content"] or "证件" in d2["draft"]["content"]
 
-        # 3. Deterministic client profile followup -> zero English risk_tier / backticks
+        # 3. 确定性企业合规档案追问 -> 无英文 risk_tier 或反引号泄露
         r3 = await client.post(
             "/api/v1/workspace/threads/cr-CR-CHAT-SCRIPT-1/messages",
             json={"content": "再查一下历史合规档案"},
@@ -804,7 +804,7 @@ async def test_guardrails_block_hallucinated_payout_high_risk_amend_and_bad_targ
         ticket_id="TKT-CHAT-GRD-1",
     )
 
-    # Seed a HIGH-risk resolved Ticket that CaseSpecialist escalated earlier
+    # 预置一条曾由处置专员升级的高风险已解决服务工单
     now = datetime.now(tz=UTC)
     async with session_factory() as session, session.begin():
         t_high = Ticket(
@@ -889,7 +889,7 @@ async def test_guardrails_block_hallucinated_payout_high_risk_amend_and_bad_targ
     ) as client:
         await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
 
-        # 1. Hallucinated 888元 + raw PII + forged AI tag blocked by deterministic guardrail
+        # 1. 确定性护栏拦截幻觉金额 888 元、原始 PII 及伪造 AI 标识
         rw = await client.post(
             f"/api/v1/workspace/threads/{thread_id}/messages",
             json={"content": "语气柔和点，加上致歉"},
@@ -902,20 +902,20 @@ async def test_guardrails_block_hallucinated_payout_high_risk_amend_and_bad_targ
         assert "【由人工专员回复】" not in draft_txt
         assert "2小时" in draft_txt
 
-        # 2. CaseSpecialist cannot amend a HIGH-risk resolved thread -> 403
+        # 2. 处置专员不可更正高风险已解决工作会话 -> 返回 403
         high_amd = await client.post(
             "/api/v1/workspace/threads/tkt-TKT-CHAT-HIGH-DONE/messages",
             json={"content": "刚才算错了，补发更正说明"},
         )
         assert high_amd.status_code == 403
 
-        # 3. Missing confirm_id -> 404
+        # 3. confirm_id 缺失 -> 返回 404
         missing_conf = await client.post(
             f"/api/v1/workspace/threads/{thread_id}/confirm-action/act-does-not-exist"
         )
         assert missing_conf.status_code == 404
 
-        # 4. Copilot thread rejected on /threads/{id}/messages -> 400
+        # 4. /threads/{id}/messages 拒绝 Copilot 工作会话 -> 返回 400
         cp_id = (await client.post("/api/v1/workspace/threads", json={})).json()["id"]
         cp_bad = await client.post(
             f"/api/v1/workspace/threads/{cp_id}/messages",

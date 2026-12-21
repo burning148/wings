@@ -1,6 +1,6 @@
-"""Pluggable TelemetryExporter Protocol Seam (Aux Test Seam #3, ADR-0006).
+"""可插拔 TelemetryExporter 协议接缝（辅助测试接缝 #3，ADR-0006）。
 
-Guarantees zero raw PII and zero auth-header leakage across No-Op, In-Memory, and OTLP exporters.
+确保在 No-Op、In-Memory 与 OTLP 导出器下均无原始 PII 或认证请求头泄漏。
 """
 
 from __future__ import annotations
@@ -64,7 +64,7 @@ def _sanitize_attributes(
 
 
 class TelemetrySpan(BaseModel):
-    """Immutable, PII-redacted, auth-stripped OTel-compatible span record."""
+    """不可变、已脱敏 PII 且剥离鉴权信息的 OTel 兼容 Span 记录。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -91,7 +91,7 @@ class TelemetrySpan(BaseModel):
         attributes: Mapping[str, Any] | None = None,
         known_names: Sequence[str] = (),
     ) -> TelemetrySpan:
-        """Build a TelemetrySpan after stripping auth keys and redacting strong PII."""
+        """剥离鉴权键并脱敏强 PII 后构建 TelemetrySpan。"""
         attr_map: Mapping[str, Any] = attributes if attributes is not None else {}
         return cls(
             trace_id=trace_id,
@@ -106,20 +106,20 @@ class TelemetrySpan(BaseModel):
 
 
 class TelemetryExporter(Protocol):
-    """Aux Test Seam #3: pluggable OTel span exporter."""
+    """辅助测试接缝 #3：可插拔 OTel Span 导出器协议。"""
 
     async def export_spans(self, spans: Sequence[TelemetrySpan]) -> None: ...
 
 
 class NoOpTelemetryExporter:
-    """Default zero-overhead telemetry exporter when OTLP observability is disabled."""
+    """禁用 OTLP 可观测性时使用的默认零开销遥测导出器。"""
 
     async def export_spans(self, spans: Sequence[TelemetrySpan]) -> None:
         del spans
 
 
 class InMemoryTelemetryExporter:
-    """In-memory span collector for deterministic verification of redacted spans & 5-tuple."""
+    """用于确定性验证脱敏 Span 与五元组归因的内存级 Span 收集器。"""
 
     def __init__(self) -> None:
         self.exported_spans: list[TelemetrySpan] = []
@@ -142,7 +142,7 @@ def _to_otlp_attribute(key: str, value: SpanAttributeValue) -> dict[str, Any]:
 
 
 class OtlpTelemetryExporter:
-    """Standard OTLP/HTTP JSON exporter targeting Arize Phoenix or Langfuse (zero auth capture)."""
+    """面向 Arize Phoenix 或 Langfuse 的标准 OTLP/HTTP JSON 导出器（零鉴权信息采集）。"""
 
     def __init__(
         self,
@@ -159,7 +159,7 @@ class OtlpTelemetryExporter:
         self._http_client = http_client
 
     def build_otlp_payload(self, spans: Sequence[TelemetrySpan]) -> dict[str, Any]:
-        """Serialize redacted TelemetrySpans into standard OTLP/HTTP JSON resourceSpans."""
+        """将脱敏后的 TelemetrySpan 序列化为标准 OTLP/HTTP JSON resourceSpans。"""
         otlp_spans: list[dict[str, Any]] = []
         for span in spans:
             safe_attrs = _sanitize_attributes(span.attributes)
@@ -194,7 +194,7 @@ class OtlpTelemetryExporter:
         }
 
     async def export_spans(self, spans: Sequence[TelemetrySpan]) -> None:
-        """Best-effort async export so observability outages never disrupt business flows."""
+        """尽最大努力异步导出遥测数据，确保可观测性故障绝不阻断业务流。"""
         if not spans:
             return
         payload = self.build_otlp_payload(spans)

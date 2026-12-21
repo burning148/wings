@@ -1,4 +1,4 @@
-"""Pure Pydantic DTOs for WorkThreads, Copilot, and ThreadCommands (ADR-0008)."""
+"""工作会话（WorkThread）、Copilot 与 ThreadCommand 的纯 Pydantic DTO（ADR-0008）。"""
 
 from __future__ import annotations
 
@@ -59,7 +59,7 @@ def _empty_copilot_evidence() -> list[CopilotEvidenceItem]:
 
 
 class CopilotFactPair(BaseModel):
-    """Single key-value item inside an inline conversation fact card."""
+    """会话内嵌事实卡片中的单个键值对条目。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -69,7 +69,7 @@ class CopilotFactPair(BaseModel):
 
 
 class CopilotFactCard(BaseModel):
-    """Structured fact summary card embedded inside a Copilot AI message."""
+    """嵌入 Copilot AI 消息中的结构化事实摘要卡片。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -78,7 +78,7 @@ class CopilotFactCard(BaseModel):
 
 
 class CopilotDiffItem(BaseModel):
-    """Before/after compliance rewrite comparison row for ad-hoc pre-review."""
+    """即席合规预审的前后合规改写对比行。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -88,7 +88,7 @@ class CopilotDiffItem(BaseModel):
 
 
 class CopilotEvidenceItem(BaseModel):
-    """Clean business-readable evidence citation without raw JSON/trace fields."""
+    """不含原始 JSON/轨迹字段的清晰业务可读证据引证。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -99,7 +99,7 @@ class CopilotEvidenceItem(BaseModel):
 
 
 class CopilotDraftPayload(BaseModel):
-    """Copyable and editable ad-hoc compliance rewrite card (zero DB write side effects)."""
+    """可复制和编辑的即席合规改写卡片（零数据库写副作用）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -113,7 +113,7 @@ class CopilotDraftPayload(BaseModel):
 
 
 class CopilotTurnResult(BaseModel):
-    """Final PII-scrubbed, zero-leak outcome returned to CopilotSessionService."""
+    """返回给 CopilotSessionService 的最终 PII 脱敏、零泄漏结果。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -129,7 +129,7 @@ class CopilotTurnResult(BaseModel):
 
 
 class ThreadCommandActionConfirm(BaseModel):
-    """Prepared inline action confirmation card (not yet executed)."""
+    """已准备好的内联动作确认卡片（尚未执行）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -143,7 +143,7 @@ class ThreadCommandActionConfirm(BaseModel):
 
 
 class ThreadCommandResult(BaseModel):
-    """Final PII-scrubbed, guardrail-verified outcome returned to WorkspaceActionService."""
+    """返回给 WorkspaceActionService 的最终 PII 脱敏且通过护栏校验的结果。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -158,7 +158,7 @@ class ThreadCommandResult(BaseModel):
 
 
 class WorkspaceFactPair(BaseModel):
-    """Single key-value pair displayed inside a conversation fact card."""
+    """展示在会话事实卡片中的单个键值对。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -168,7 +168,7 @@ class WorkspaceFactPair(BaseModel):
 
 
 class WorkspaceFactCard(BaseModel):
-    """Structured fact summary card embedded inside an AI message."""
+    """嵌入 AI 消息中的结构化事实摘要卡片。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -177,7 +177,7 @@ class WorkspaceFactCard(BaseModel):
 
 
 class WorkspaceActionConfirm(BaseModel):
-    """Lightweight inline confirmation card driven by backend ActionProposal metadata."""
+    """由后端拟议动作（ActionProposal）元数据驱动的轻量内联确认卡片。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -191,7 +191,7 @@ class WorkspaceActionConfirm(BaseModel):
 
 
 class WorkspaceDiffItem(BaseModel):
-    """Before/after compliance rewrite comparison row."""
+    """合规改写前后对比行。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -201,7 +201,7 @@ class WorkspaceDiffItem(BaseModel):
 
 
 class WorkspaceEvidenceItem(BaseModel):
-    """Clean business-readable evidence citation (zero raw technical/trace fields)."""
+    """清晰业务可读的证据引证（零原始技术/轨迹字段）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -212,7 +212,7 @@ class WorkspaceEvidenceItem(BaseModel):
 
 
 class WorkspaceDraftView(BaseModel):
-    """Editable draft card waiting for explicit human confirmation."""
+    """等待人工显式确认的可编辑草稿卡片。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -228,7 +228,7 @@ class WorkspaceDraftView(BaseModel):
 
 
 class WorkThreadMessageView(BaseModel):
-    """Single message turn in a WorkThread conversation stream."""
+    """工作会话（WorkThread）对话流中的单条消息轮次。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -243,7 +243,7 @@ class WorkThreadMessageView(BaseModel):
 
 
 class WorkThreadSummary(BaseModel):
-    """Sidebar thread item under 待你确认 or 近期记录."""
+    """侧边栏「待你确认」或「近期记录」分组下的工作会话条目。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -262,7 +262,7 @@ class WorkThreadSummary(BaseModel):
 
 
 class WorkThreadListResponse(BaseModel):
-    """Role-scoped thread list grouped into pending and recent sections."""
+    """按角色作用域筛选的工作会话列表，分为待办与近期两组。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -271,7 +271,7 @@ class WorkThreadListResponse(BaseModel):
 
 
 class WorkThreadDetail(BaseModel):
-    """Unified conversation detail for Variant A workspace canvas."""
+    """Variant A 工作空间画布使用的统一会话详情视图。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -300,7 +300,7 @@ class WorkThreadDetail(BaseModel):
 
 
 class CreateWorkThreadRequest(BaseModel):
-    """Optional payload to create a new Copilot WorkThread."""
+    """创建新 Copilot 工作会话（WorkThread）的可选请求载荷。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -308,7 +308,7 @@ class CreateWorkThreadRequest(BaseModel):
 
 
 class ConfirmWorkThreadRequest(BaseModel):
-    """Payload for single primary CTA confirmation on a pending WorkThread."""
+    """待确认工作会话（WorkThread）上单一主操作按钮的确认载荷。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -317,7 +317,7 @@ class ConfirmWorkThreadRequest(BaseModel):
 
 
 class SendThreadMessageRequest(BaseModel):
-    """Natural-language conversational action command on a Ticket or ComplianceReview thread."""
+    """服务工单或合规预审单会话上的自然语言对话操作指令。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -325,7 +325,7 @@ class SendThreadMessageRequest(BaseModel):
 
 
 class WorkspaceThreadMutationResponse(BaseModel):
-    """Unified thread mutation response returning refreshed WorkThreadDetail."""
+    """返回刷新后 WorkThreadDetail 的统一会话变更响应。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -333,7 +333,7 @@ class WorkspaceThreadMutationResponse(BaseModel):
 
 
 class CopilotMessageRequest(BaseModel):
-    """User message submitted inside a Copilot WorkThread."""
+    """在 Copilot 工作会话（WorkThread）中提交的用户消息。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -341,7 +341,7 @@ class CopilotMessageRequest(BaseModel):
 
 
 class CopilotMessageResponse(BaseModel):
-    """Updated WorkThreadDetail plus optional copyable ad-hoc compliance draft."""
+    """更新后的 WorkThreadDetail 及可选的可复制即席合规草稿。"""
 
     model_config = ConfigDict(extra="forbid")
 

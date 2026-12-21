@@ -1,4 +1,4 @@
-"""Platform-owned HITL SQLAlchemy ORM models (`DispositionPlan`, `ApprovalRequest`)."""
+"""平台自持的 HITL SQLAlchemy ORM 模型（`DispositionPlan`、`ApprovalRequest`）。"""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from wings.platform.db import JSONB_VARIANT, WingsOrmBase
 
 
 class DispositionPlan(WingsOrmBase):
-    """Structured Agent disposition conclusion (`DispositionPlan` / 拟议处置方案)."""
+    """结构化 Agent 处置结论（拟议处置方案 / `DispositionPlan`）。"""
 
     __tablename__ = "disposition_plans"
     __table_args__ = (
@@ -55,7 +55,7 @@ class DispositionPlan(WingsOrmBase):
 
 
 class ApprovalRequest(WingsOrmBase):
-    """HITL pending/decided approval unit (`ApprovalRequest` / 人工审批单)."""
+    """HITL 待审/已决审批单元（人工审批单 / `ApprovalRequest`）。"""
 
     __tablename__ = "approval_requests"
     __table_args__ = (

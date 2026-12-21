@@ -1,5 +1,5 @@
-# Wings model routing configuration (ADR-0002)
-# Business modules route strictly by capability tier: fast | standard | reasoning.
+# Wings 模型路由配置（ADR-0002）
+# 业务模块严格按能力档位路由：fast | standard | reasoning。
 routing_version: "2026-04-v1"
 
 tiers:
@@ -25,7 +25,7 @@ tiers:
       provider: "google_gemini"
       model_id: "gemini-2.5-pro"
 
-# Reserved configuration slots for future activation (zero business-layer changes):
+# 预留的未来扩展配置槽位（启用时业务层零改动）：
 # - openai
 # - anthropic
 # - deepseek

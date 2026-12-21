@@ -1,4 +1,4 @@
-"""Create Ticket workflow domain tables and delivery_and_audit Append-Only tables in public schema.
+"""在 public Schema 中创建服务工单（Ticket）工作流领域表与仅追加审计投递表。
 
 Revision ID: 20260401_0004
 Revises: 20260401_0003
@@ -20,7 +20,7 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    # 1. ingested_events (global event_id idempotency)
+    # 1. ingested_events（全局 event_id 幂等表）
     op.create_table(
         "ingested_events",
         sa.Column("id", sa.String(length=64), nullable=False),
@@ -63,7 +63,7 @@ def upgrade() -> None:
         schema="public",
     )
 
-    # 2. tickets
+    # 2. tickets（服务工单表）
     op.create_table(
         "tickets",
         sa.Column("id", sa.String(length=64), nullable=False),
@@ -127,7 +127,7 @@ def upgrade() -> None:
         schema="public",
     )
 
-    # 3. ticket_messages
+    # 3. ticket_messages（服务工单消息表）
     op.create_table(
         "ticket_messages",
         sa.Column("id", sa.String(length=64), nullable=False),
@@ -161,7 +161,7 @@ def upgrade() -> None:
         schema="public",
     )
 
-    # 4. disposition_plans
+    # 4. disposition_plans（拟议处置方案表）
     op.create_table(
         "disposition_plans",
         sa.Column("id", sa.String(length=64), nullable=False),
@@ -208,7 +208,7 @@ def upgrade() -> None:
         schema="public",
     )
 
-    # 5. approval_requests
+    # 5. approval_requests（人工审批单表）
     op.create_table(
         "approval_requests",
         sa.Column("id", sa.String(length=64), nullable=False),
@@ -274,7 +274,7 @@ def upgrade() -> None:
         schema="public",
     )
 
-    # 6. outbound_messages (Append-Only)
+    # 6. outbound_messages（对外答复表，仅追加）
     op.create_table(
         "outbound_messages",
         sa.Column("id", sa.String(length=64), nullable=False),
@@ -304,7 +304,7 @@ def upgrade() -> None:
         schema="public",
     )
 
-    # 7. audit_events (Append-Only)
+    # 7. audit_events（审计事件表，仅追加）
     op.create_table(
         "audit_events",
         sa.Column("id", sa.String(length=64), nullable=False),
@@ -340,7 +340,7 @@ def upgrade() -> None:
         schema="public",
     )
 
-    # 8. agent_run_traces (Append-Only)
+    # 8. agent_run_traces（智能体运行轨迹表，仅追加）
     op.create_table(
         "agent_run_traces",
         sa.Column("id", sa.String(length=64), nullable=False),

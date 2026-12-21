@@ -1,6 +1,6 @@
-"""Delivery and audit module: Append-Only records, mandatory AI labels, OTel, and SpendReader.
+"""交付与审计模块：只追加写记录、强制 AI 显式标识、OTel 遥测与 SpendReader。
 
-Depends strictly on `wings.shared` (enforced by AST module DAG guard).
+严格依赖 `wings.shared`（由 AST 模块依赖有向无环图守卫强制约束）。
 """
 
 from wings.delivery_and_audit.diff import (

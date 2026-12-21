@@ -1,4 +1,4 @@
-"""Idempotent startup and test synchronization of Git-versioned ComplianceRules to PostgreSQL."""
+"""在启动与测试阶段将 Git 版本化合规规则（ComplianceRule）幂等同步至 PostgreSQL。"""
 
 from __future__ import annotations
 
@@ -45,11 +45,10 @@ async def sync_compliance_rules(
     *,
     config_dir: Path | None = None,
 ) -> SyncResult:
-    """Idempotently synchronize Git-versioned ComplianceRule catalog into public.compliance_rules.
+    """将 Git 版本化合规规则（ComplianceRule）目录幂等同步至 public.compliance_rules。
 
-    Existing `(rule_code, version)` rows are updated only when content changes; previously active
-    versions removed from the catalog are deactivated (`is_active = False`) without deletion to
-    preserve historical audit trail references.
+    仅当内容发生变更时才更新既有 `(rule_code, version)` 记录；对已从目录移除的旧生效版本，
+    仅标记停用（`is_active = False`）而不删除，以保留历史审计轨迹引用。
     """
     catalog = load_compliance_rule_catalog(config_dir)
     existing_rows = list((await session.execute(select(ComplianceRuleRecord))).scalars().all())
@@ -106,7 +105,7 @@ def sync_compliance_rules_sync(
     *,
     config_dir: Path | None = None,
 ) -> SyncResult:
-    """Synchronous startup helper for bootstrap entrypoint (runs under Alembic advisory lock)."""
+    """供引导入口使用的同步启动辅助函数（在 Alembic 咨询锁保护下运行）。"""
     catalog = load_compliance_rule_catalog(config_dir)
     engine = create_engine(database_url, pool_pre_ping=True)
     try:

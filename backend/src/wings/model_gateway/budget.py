@@ -1,4 +1,4 @@
-"""SpendReader Protocol (Aux Seam #2), 5s TTL cache, and 3-layer budget circuit breaker."""
+"""SpendReader 协议（辅助接缝 #2）、5 秒 TTL 缓存及三层预算熔断器。"""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from wings.model_gateway.types import BudgetStatus
 
 
 class SpendReader(Protocol):
-    """Aux Test Seam #2: reads cumulative daily & monthly LLM spend (CNY) without DB coupling."""
+    """辅助测试接缝 #2：在不耦合数据库的情况下读取日/月累计 LLM 消费（CNY）。"""
 
     async def get_daily_spend_cny(self, now: datetime) -> Decimal: ...
 
@@ -22,7 +22,7 @@ class SpendReader(Protocol):
 
 
 class InMemorySpendReader:
-    """In-memory SpendReader stub for unit tests and zero-DB verification."""
+    """用于单元测试与无数据库验证的内存版 SpendReader 桩实现。"""
 
     def __init__(
         self,
@@ -46,14 +46,14 @@ class InMemorySpendReader:
         return self.monthly_spend_cny
 
     def add_spend(self, amount_cny: Decimal) -> None:
-        """Increment both daily and monthly simulated spend."""
+        """同时累加模拟的每日与每月消费额度。"""
         self.daily_spend_cny += amount_cny
         self.monthly_spend_cny += amount_cny
 
 
 @dataclass(frozen=True)
 class BudgetPolicy:
-    """3-layer cost & budget circuit breaker thresholds (CNY)."""
+    """三层成本与预算熔断阈值配置（人民币 CNY）。"""
 
     per_turn_cap_cny: Decimal = Decimal("0.04")
     per_ticket_cap_cny: Decimal = Decimal("0.08")
@@ -68,7 +68,7 @@ def _utc_now() -> datetime:
 
 
 class BudgetGuard:
-    """Enforces per-turn, per-Ticket, and TTL-cached global daily/monthly Fail-Closed caps."""
+    """强制执行单轮、单服务工单以及带 TTL 缓存的全局日/月 Fail-Closed 预算上限。"""
 
     def __init__(
         self,
@@ -136,7 +136,7 @@ class BudgetGuard:
         )
 
     async def get_status(self) -> BudgetStatus:
-        """Return current global daily/monthly budget status (non-raising, for workbench banner)."""
+        """返回当前全局日/月预算状态（不抛出异常，供工作台横幅展示）。"""
         daily_spent, monthly_spent = await self._read_global_spend()
         return self._build_status(daily_spent, monthly_spent)
 
@@ -146,7 +146,7 @@ class BudgetGuard:
         turn_spent_cny: Decimal,
         ticket_spent_cny: Decimal,
     ) -> BudgetStatus:
-        """Fail-Closed pre-flight budget verification before every LLM invocation."""
+        """在每次 LLM 调用前执行 Fail-Closed 预算预检。"""
         daily_spent, monthly_spent = await self._read_global_spend()
         status = self._build_status(daily_spent, monthly_spent)
 
@@ -197,11 +197,11 @@ class BudgetGuard:
         return status
 
     def record_local_spend(self, cost_cny: Decimal) -> None:
-        """Record completed call cost into the active TTL window without extra SpendReader calls."""
+        """将已完成调用的费用记入当前 TTL 窗口，避免额外查询 SpendReader。"""
         if cost_cny > Decimal("0"):
             self._local_delta_cny += cost_cny
 
     def invalidate_cache(self) -> None:
-        """Force the next read to refresh from SpendReader."""
+        """强制下次读取时从 SpendReader 刷新全局消费数据。"""
         self._cache_timestamp = None
         self._local_delta_cny = Decimal("0")

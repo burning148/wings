@@ -1,4 +1,4 @@
-"""Declarative ToolSpec & ToolRegistry with trust-scope schema projection (ADR-0009)."""
+"""声明式 ToolSpec、ToolRegistry 及信任作用域 Schema 投影（ADR-0009）。"""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ _ALLOWED_SUBJECT_BOUND_FIELDS: frozenset[str] = frozenset({"worker_id", "client_
 
 @dataclass(frozen=True, slots=True)
 class ToolSpec:
-    """Single declarative definition of a read or controlled-write tool."""
+    """单个只读或受控写操作工具的声明式定义。"""
 
     name: str
     description: str
@@ -97,13 +97,13 @@ class ToolSpec:
 
 
 class ToolRegistry:
-    """Unified registry managing tool metadata, scope schema projection, and validation."""
+    """统一管理工具元数据、作用域 Schema 投影与参数校验的注册表。"""
 
     def __init__(self) -> None:
         self._specs: dict[str, ToolSpec] = {}
 
     def register(self, spec: ToolSpec) -> None:
-        """Register a ToolSpec; rejects duplicate names."""
+        """注册 ToolSpec；拒绝重复的工具名称。"""
         if spec.name in self._specs:
             raise DomainValidationError(
                 f"Duplicate ToolSpec registration for '{spec.name}'",
@@ -112,7 +112,7 @@ class ToolRegistry:
         self._specs[spec.name] = spec
 
     def get(self, name: str) -> ToolSpec:
-        """Retrieve a registered ToolSpec by name."""
+        """按名称检索已注册的 ToolSpec。"""
         spec = self._specs.get(name)
         if spec is None:
             raise DomainValidationError(
@@ -128,7 +128,7 @@ class ToolRegistry:
         tags: frozenset[str] | None = None,
         include_write: bool = True,
     ) -> tuple[ToolSpec, ...]:
-        """Filter registered ToolSpecs by trust scope, tags, and side-effect capability."""
+        """按信任作用域、标签与副作用能力筛选已注册的 ToolSpec。"""
         matched: list[ToolSpec] = []
         for spec in self._specs.values():
             if scope is not None and scope not in spec.allowed_scopes:
@@ -147,7 +147,7 @@ class ToolRegistry:
         tags: frozenset[str] | None = None,
         include_write: bool = True,
     ) -> tuple[ToolDefinition, ...]:
-        """Project ToolDefinitions for an LLM, physically stripping subject-bound fields."""
+        """为 LLM 导出 ToolDefinition，并物理剥离主体绑定字段。"""
         definitions: list[ToolDefinition] = []
         for spec in self.list_specs(scope=scope, tags=tags, include_write=include_write):
             schema = copy.deepcopy(spec.input_schema.model_json_schema())
@@ -179,7 +179,7 @@ class ToolRegistry:
         ctx: ToolExecutionContext,
         raw_arguments: Mapping[str, Any],
     ) -> BaseModel:
-        """Enforce CallerTrustScope access, inject subject-bound fields, and validate input."""
+        """强制执行 CallerTrustScope 访问控制、注入主体绑定字段并校验输入。"""
         if ctx.trust_scope not in spec.allowed_scopes:
             raise AuthorizationError(
                 f"Caller scope '{ctx.trust_scope.value}' is not permitted to invoke '{spec.name}'",
@@ -189,7 +189,7 @@ class ToolRegistry:
         merged: dict[str, Any] = dict(raw_arguments)
         if ctx.trust_scope == CallerTrustScope.SUBJECT_SCOPED and spec.subject_bound_fields:
             for field_name in spec.subject_bound_fields:
-                # Strip any caller-supplied subject IDs to neutralize prompt-injection overrides
+                # 剥离调用方传入的任何主体 ID，以中和 Prompt 注入覆写攻击
                 merged.pop(field_name, None)
                 bound_val = getattr(ctx, field_name, None)
                 if bound_val is None or (isinstance(bound_val, str) and not bound_val.strip()):
@@ -221,7 +221,7 @@ class ToolRegistry:
         original_arguments: Mapping[str, Any],
         edited_fields: Mapping[str, Any],
     ) -> BaseModel:
-        """Validate Edit & Approve overrides against editable_fields and Pydantic schema."""
+        """根据 editable_fields 与 Pydantic Schema 校验「编辑并批准」覆写字段。"""
         disallowed = set(edited_fields.keys()) - spec.editable_fields
         if disallowed:
             raise DomainValidationError(

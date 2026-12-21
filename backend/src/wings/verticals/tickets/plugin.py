@@ -1,4 +1,4 @@
-"""Ticket vertical WorkItemPlugin & WorkItemWorkspacePlugin implementation (ADR-0008)."""
+"""服务工单垂直领域 WorkItemPlugin 与 WorkItemWorkspacePlugin 实现（ADR-0008）。"""
 
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ from wings.verticals.tickets.workflow import TicketTurnInput, run_ticket_turn
 
 
 class TicketWorkItemHandle:
-    """Row-locked WorkItemHandle backed by a Ticket ORM record."""
+    """基于 Ticket ORM 记录的行锁 WorkItemHandle。"""
 
     def __init__(
         self,
@@ -206,7 +206,7 @@ class TicketWorkItemHandle:
 
 
 class TicketWorkItemPlugin:
-    """Vertical WorkItemPlugin & WorkItemWorkspacePlugin for C-side Worker Tickets."""
+    """面向 C 端零工服务工单的垂直领域 WorkItemPlugin 与 WorkItemWorkspacePlugin。"""
 
     @property
     def work_item_type(self) -> str:

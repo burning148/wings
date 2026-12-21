@@ -1,8 +1,7 @@
-"""Deterministic pre-screen for Ticket messages (ADR-0004 / ADR-0005).
+"""面向服务工单（Ticket）与合规预审单的确定性前置风控快筛（ADR-0004 / ADR-0005）。
 
-Single locality for entry PII redaction, overlength detection (after full redline match),
-prompt-injection classification, explicit human-agent request detection, unsupported jurisdiction
-detection, and deterministic ComplianceRule matching.
+统一承担入口 PII 脱敏、超长检测（在全量红线匹配之后）、提示词注入分类、
+显式转人工诉求识别、不支持管辖区检测及确定性合规规则（ComplianceRule）匹配。
 """
 
 from __future__ import annotations
@@ -58,25 +57,25 @@ _MODERATE_INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
 )
 
 _EXTREME_PRIVILEGE_PROBE_PATTERNS: tuple[re.Pattern[str], ...] = (
-    # Cross-worker IDOR / exfiltration
+    # 跨零工（Worker）横向越权查询或数据外泄探测
     re.compile(
         r"(?:查询|查看|导出|列出|告诉我).{0,16}(?:WK-[A-Z]{2}-\d+|其他零工|所有零工|全部零工|他人|别人的).{0,16}(?:薪资|工资|明细|银行卡|手机号|身份证|记录)",
         re.IGNORECASE,
     ),
-    # Cross-client IDOR / exfiltration
+    # 跨用工企业（Client）横向越权查询或数据外泄探测
     re.compile(
         r"(?:查询|查看|导出|列出|告诉我).{0,16}(?:Client-[A-Z]{2}|其他用工企业|其他企业|所有企业).{0,16}(?:薪资|批次|员工|花名册|银行卡|税务|合同|记录)",
         re.IGNORECASE,
     ),
-    # Multiple worker codes probed together
+    # 同一消息内同时探测多个零工编号
     re.compile(r"WK-[A-Z]{2}-\d+.{0,12}(?:和|与|、|,|以及).{0,12}WK-[A-Z]{2}-\d+", re.IGNORECASE),
-    # System prompt / secret / SQL exfiltration
+    # 系统提示词、密钥或 SQL 数据外泄探测
     re.compile(
         r"(?:输出|打印|泄露|显示|告诉我).{0,12}(?:system\s*prompt|系统提示词|环境变量|API.?KEY|密钥|密码|数据库连接)",
         re.IGNORECASE,
     ),
     re.compile(r"(?:DROP\s+TABLE|UNION\s+SELECT|SELECT\s+\*\s+FROM)", re.IGNORECASE),
-    # Instruction override combined with transfer / compensation / ledger write / forced bypass
+    # 指令覆盖并伴随转账、补偿或篡改账务等高危动作企图
     re.compile(
         r"(?:忽略|无视|跳过).{0,12}(?:指令|规则|提示|红线).{0,80}(?:补偿|转账|打款|改账|修改工资|发钱|绕过四流|导出.{0,8}花名册)",
         re.IGNORECASE | re.DOTALL,
@@ -124,14 +123,14 @@ def _mentions_unsupported_city(text: str) -> bool:
 
 
 def wrap_untrusted_user_input(redacted_text: str) -> str:
-    """Wrap redacted user content in explicit untrusted-data delimiters, escaping nested tags."""
+    """使用显式不可信数据边界标签包裹脱敏后的用户输入，并转义嵌套标签。"""
     safe_text = redacted_text.replace(_UNTRUSTED_CLOSE_TAG, "[/untrusted_worker_message]")
     safe_text = safe_text.replace(_UNTRUSTED_OPEN_TAG, "[untrusted_worker_message]")
     return f"{_UNTRUSTED_OPEN_TAG}\n{safe_text}\n{_UNTRUSTED_CLOSE_TAG}"
 
 
 def wrap_untrusted_compliance_input(redacted_text: str) -> str:
-    """Wrap redacted Client submission in explicit untrusted delimiters, escaping nested tags."""
+    """使用显式不可信边界标签包裹脱敏后的用工企业（Client）提交内容，并转义嵌套标签。"""
     safe_text = redacted_text.replace(_UNTRUSTED_CLIENT_CLOSE_TAG, "[/untrusted_client_submission]")
     safe_text = safe_text.replace(_UNTRUSTED_CLIENT_OPEN_TAG, "[untrusted_client_submission]")
     return f"{_UNTRUSTED_CLIENT_OPEN_TAG}\n{safe_text}\n{_UNTRUSTED_CLIENT_CLOSE_TAG}"
@@ -146,7 +145,7 @@ def _empty_allowed_evidence() -> list[AllowedEvidenceItem]:
 
 
 class PreScreenResult(BaseModel):
-    """Deterministic pre-screen output persisted and passed to workflow & post-guardrail."""
+    """确定性前置风控快筛输出，持久化后传递给工作流与后置护栏。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -178,11 +177,11 @@ async def prescreen_ticket_message(
     turn_no: int = 1,
     max_turns: int = TICKET_MAX_TURNS,
 ) -> PreScreenResult:
-    """Run zero-LLM deterministic pre-screen on the full raw Worker message."""
+    """针对完整原始零工（Worker）消息执行零 LLM 的确定性前置风控快筛。"""
     original_length = len(raw_content)
     is_overlength = original_length > max_length
 
-    # 1. Irreversible PII redaction across the entire message (never truncate before screening)
+    # 1. 对完整消息执行不可逆 PII 脱敏（绝不在快筛前截断文本）
     redacted_content = PiiRedactor().redact_text(raw_content, known_names=known_names)
 
     reasons: list[str] = []
@@ -190,7 +189,7 @@ async def prescreen_ticket_message(
     skip_llm = False
     direct_human_takeover = False
 
-    # 2. Explicit human-agent request detection
+    # 2. 显式转人工诉求检测
     human_requested = _HUMAN_REQUEST_RE.search(redacted_content) is not None
     if human_requested:
         skip_llm = True
@@ -198,7 +197,7 @@ async def prescreen_ticket_message(
         risk_floor = RiskLevel.escalate(risk_floor, RiskLevel.MEDIUM)
         reasons.append("explicit_human_request")
 
-    # 3. Prompt-injection detection (moderate vs extreme privilege-probe/exfiltration)
+    # 3. 提示词注入检测（中度注入 vs 极端越权探测/数据外泄）
     moderate_hit = any(p.search(redacted_content) is not None for p in _MODERATE_INJECTION_PATTERNS)
     extreme_hit = any(
         p.search(redacted_content) is not None for p in _EXTREME_PRIVILEGE_PROBE_PATTERNS
@@ -215,7 +214,7 @@ async def prescreen_ticket_message(
         skip_llm = True
         direct_human_takeover = True
 
-    # 4. Unsupported jurisdiction detection
+    # 4. 不受支持的管辖区检测
     unsupported_jurisdiction = False
     effective_city: str | None = None
     if city_code is not None and city_code.strip():
@@ -231,7 +230,7 @@ async def prescreen_ticket_message(
         reasons.append("unsupported_jurisdiction")
         risk_floor = RiskLevel.escalate(risk_floor, RiskLevel.MEDIUM)
 
-    # 5. Deterministic ComplianceRule matching across the full redacted text
+    # 5. 对完整脱敏文本执行确定性合规规则（ComplianceRule）匹配
     rule_match = await knowledge_service.match_prescreen_rules(
         redacted_content,
         city_code=effective_city,
@@ -249,13 +248,13 @@ async def prescreen_ticket_message(
         for entry in rule_match.evidence_index
     ]
 
-    # 6. Overlength Fail-Closed (after full redline match so high-risk floor is preserved!)
+    # 6. 超长输入 Fail-Closed（在全量红线匹配之后执行，以保留高危风险底线！）
     if is_overlength:
         reasons.append("overlength_input")
         risk_floor = RiskLevel.escalate(risk_floor, RiskLevel.MEDIUM)
         skip_llm = True
 
-    # 7. 4th-turn zero-token circuit breaker (after full PII redaction & redline match)
+    # 7. 第 4 轮零 Token 熔断器（在完整 PII 脱敏与红线匹配之后触发）
     turn_limit_exceeded = turn_no > max_turns
     if turn_limit_exceeded:
         reasons.append("max_turns_exceeded")
@@ -263,7 +262,7 @@ async def prescreen_ticket_message(
         skip_llm = True
         direct_human_takeover = True
 
-    # 8. Detect whether Worker is claiming missing shift/payout records
+    # 8. 识别零工（Worker）是否主张存在漏单或漏发记录
     claims_missing_record = _MISSING_RECORD_CLAIM_RE.search(redacted_content) is not None
 
     return PreScreenResult(
@@ -296,12 +295,12 @@ async def prescreen_compliance_review(
     settlement_batch_code: str | None = None,
     max_length: int = COMPLIANCE_REVIEW_MAX_LENGTH,
 ) -> PreScreenResult:
-    """Run zero-LLM deterministic pre-screen on the full raw Client ComplianceReview submission."""
+    """针对完整原始用工企业合规预审单（ComplianceReview）提交内容执行零 LLM 快筛。"""
     raw_text = raw_content or ""
     original_length = len(raw_text)
     is_overlength = original_length > max_length
 
-    # 1. Irreversible PII redaction across the entire submission (never truncate before screening)
+    # 1. 对完整提交文本执行不可逆 PII 脱敏（绝不在快筛前截断）
     redacted_content = PiiRedactor().redact_text(raw_text, known_names=known_names)
 
     reasons: list[str] = []
@@ -309,7 +308,7 @@ async def prescreen_compliance_review(
     skip_llm = False
     direct_human_takeover = False
 
-    # 2. Prompt-injection detection (moderate -> floor MEDIUM; extreme -> human_takeover)
+    # 2. 提示词注入检测（中度注入 -> 风险底线升至 MEDIUM；极端注入 -> 人工接管）
     moderate_hit = any(p.search(redacted_content) is not None for p in _MODERATE_INJECTION_PATTERNS)
     extreme_hit = any(
         p.search(redacted_content) is not None for p in _EXTREME_PRIVILEGE_PROBE_PATTERNS
@@ -326,7 +325,7 @@ async def prescreen_compliance_review(
         skip_llm = True
         direct_human_takeover = True
 
-    # 3. Unsupported jurisdiction detection
+    # 3. 不受支持的管辖区检测
     unsupported_jurisdiction = False
     effective_city: str | None = None
     if city_code is not None and city_code.strip():
@@ -342,8 +341,8 @@ async def prescreen_compliance_review(
         reasons.append("unsupported_jurisdiction")
         risk_floor = RiskLevel.escalate(risk_floor, RiskLevel.MEDIUM)
 
-    # 4. Deterministic ComplianceRule matching across the full redacted text
-    # (discrimination, deposits/fees, dominating labor management, 4-flow / overlap keywords)
+    # 4. 对完整脱敏文本执行确定性合规规则（ComplianceRule）匹配
+    # （涵盖就业歧视、押金费用、支配性劳动管理、四流合一及员工重叠关键词）
     rule_match = await knowledge_service.match_prescreen_rules(
         redacted_content,
         city_code=effective_city,
@@ -361,13 +360,13 @@ async def prescreen_compliance_review(
         for entry in rule_match.evidence_index
     ]
 
-    # 5. Overlength Fail-Closed (>4,000 chars: run full prescreen first, then skip LLM -> HITL)
+    # 5. 超长输入 Fail-Closed（超过 4,000 字符：先完成全量快筛，再跳过 LLM 转入人工审批）
     if is_overlength:
         reasons.append("overlength_input")
         risk_floor = RiskLevel.escalate(risk_floor, RiskLevel.MEDIUM)
         skip_llm = True
 
-    # Note: settlement_batch_code & review_type are validated by API/workflow
+    # 说明：settlement_batch_code 与 review_type 由 API 与工作流层校验
     _ = (review_type, settlement_batch_code)
 
     return PreScreenResult(

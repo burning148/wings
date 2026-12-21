@@ -1,4 +1,4 @@
-"""AsyncPostgresSaver checkpointer isolated strictly to PostgreSQL `langgraph` schema (ADR-0003)."""
+"""严格隔离于 PostgreSQL `langgraph` Schema 的 AsyncPostgresSaver 检查点（ADR-0003）。"""
 
 from __future__ import annotations
 
@@ -24,10 +24,10 @@ async def open_postgres_checkpointer(
     *,
     schema: str = "langgraph",
 ) -> AsyncGenerator[AsyncPostgresSaver, None]:
-    """Open an AsyncPostgresSaver bound exclusively to the `langgraph` PostgreSQL schema."""
+    """打开仅绑定到 `langgraph` PostgreSQL Schema 的 AsyncPostgresSaver。"""
     dsn = to_libpq_dsn(database_url)
 
-    # Ensure dedicated schema exists without touching `public` schema
+    # 确保专用 Schema 存在且不触及 `public` Schema
     async with await AsyncConnection.connect(dsn, autocommit=True) as init_conn:
         await init_conn.execute(
             sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(schema))

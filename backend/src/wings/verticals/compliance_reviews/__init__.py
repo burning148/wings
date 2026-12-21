@@ -1,4 +1,4 @@
-"""ComplianceReview vertical WorkItem plugin, intake service, and workflow exports."""
+"""合规预审单（ComplianceReview）垂直领域处置事项插件、接入服务与工作流导出。"""
 
 from wings.verticals.compliance_reviews.intake import (
     ComplianceReviewEventRequest,

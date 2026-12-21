@@ -1,4 +1,4 @@
-"""ComplianceReview vertical ingestion service (`/api/v1/events/compliance-reviews`, ADR-0008)."""
+"""合规预审单垂直领域接入服务（`/api/v1/events/compliance-reviews`，ADR-0008）。"""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def _empty_previous_checks() -> list[PreviousViolationCheck]:
 
 
 class ComplianceReviewEventRequest(BaseModel):
-    """Standard event payload for ingesting a B-side Client ComplianceReview request."""
+    """接入 B 端用工企业合规预审单请求的标准事件载荷。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -83,7 +83,7 @@ class ComplianceReviewEventRequest(BaseModel):
 
 
 class ComplianceReviewEventResponse(BaseModel):
-    """Unified response for sync (200 OK) and deferred (202 Accepted) review intake."""
+    """同步（200 OK）与异步延迟（202 Accepted）预审接入的统一响应。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -122,7 +122,7 @@ class ComplianceReviewEventResponse(BaseModel):
 
 
 class ComplianceReviewIntakeService:
-    """Idempotent ComplianceReview ingestion, prescreening, and workflow dispatch."""
+    """合规预审单幂等接入、前置快筛与工作流调度服务。"""
 
     def __init__(
         self,
@@ -137,7 +137,7 @@ class ComplianceReviewIntakeService:
         self,
         payload: ComplianceReviewEventRequest,
     ) -> tuple[int, ComplianceReviewEventResponse]:
-        """Ingest a B-side ComplianceReview event and return `(http_status_code, response)`."""
+        """接入 B 端合规预审单事件并返回 `(http_status_code, response)`。"""
         now = datetime.now(tz=UTC)
         occurred_at = payload.occurred_at or now
         batch_code = (

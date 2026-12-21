@@ -1,6 +1,6 @@
-"""In-process multi-model gateway with native provider adapters and budget fuses.
+"""进程内多模型网关，提供原生厂商适配器与预算熔断保护。
 
-Zero DB imports; reads global spend through injected SpendReader Protocol.
+零数据库依赖；通过注入的 SpendReader 协议读取全局消费额度。
 """
 
 from wings.model_gateway.adapters import (

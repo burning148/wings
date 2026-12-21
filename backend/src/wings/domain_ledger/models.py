@@ -1,8 +1,9 @@
-"""SQLAlchemy 2.0 ORM models for the minimal read-only domain ledger (3 master + 4 fact tables).
+"""最小化只读领域台账的 SQLAlchemy 2.0 ORM 模型（3 张主数据表 + 4 张事实表）。
 
-Follows canonical GLOSSARY.md terminology strictly:
-- Master tables: Client, Site, Worker
-- Read-only fact tables: ShiftRecord, PayoutItem, SettlementBatch, ClientEmployeeDirectory
+严格遵循 GLOSSARY.md 规范术语：
+- 主数据表：用工企业（Client）、用工站点（Site）、零工（Worker）
+- 只读事实表：班次记录（ShiftRecord）、结算明细（PayoutItem）、
+  结算批次（SettlementBatch）、用工企业在册员工目录（ClientEmployeeDirectory）
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ from wings.platform.db import WingsOrmBase as DomainLedgerBase
 
 
 class Client(DomainLedgerBase):
-    """B-side employing enterprise (`Client` / 用工企业)."""
+    """B 端用工企业（`Client`）。"""
 
     __tablename__ = "clients"
 
@@ -62,7 +63,7 @@ class Client(DomainLedgerBase):
 
 
 class Site(DomainLedgerBase):
-    """Physical fulfillment location under a Client (`Site` / 用工站点)."""
+    """用工企业下属的物理履约地点（用工站点 / `Site`）。"""
 
     __tablename__ = "sites"
 
@@ -86,7 +87,7 @@ class Site(DomainLedgerBase):
 
 
 class Worker(DomainLedgerBase):
-    """C-side flex worker (`Worker` / 零工) with synthetic PII + irreversible masks."""
+    """C 端零工（`Worker`），含合成测试 PII 字段与不可逆掩码字段。"""
 
     __tablename__ = "workers"
 
@@ -97,7 +98,7 @@ class Worker(DomainLedgerBase):
         String(64), ForeignKey("sites.id", ondelete="SET NULL"), nullable=True
     )
 
-    # Strong synthetic PII fields stored solely as ledger ground truth; NEVER returned raw by tools.
+    # 仅作为台账基准真相存储的强合成测试 PII 字段；任何工具绝不可原样返回。
     real_name: Mapped[str] = mapped_column(String(64), nullable=False)
     mobile_phone: Mapped[str] = mapped_column(String(32), nullable=False)
     id_card_no: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -105,7 +106,7 @@ class Worker(DomainLedgerBase):
     bank_name: Mapped[str] = mapped_column(String(64), nullable=False)
     home_address: Mapped[str] = mapped_column(String(256), nullable=False)
 
-    # Irreversible display masks and deterministic identity overlap comparison key.
+    # 不可逆展示掩码与确定性身份重叠比对键。
     masked_name: Mapped[str] = mapped_column(String(64), nullable=False)
     masked_phone: Mapped[str] = mapped_column(String(32), nullable=False)
     masked_bank_card: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -120,7 +121,7 @@ class Worker(DomainLedgerBase):
 
 
 class SettlementBatch(DomainLedgerBase):
-    """B-side periodic settlement batch carrying Four-Flow facts (`SettlementBatch` / 结算批次)."""
+    """承载“四流合一”核验事实的 B 端周期性结算批次（`SettlementBatch`）。"""
 
     __tablename__ = "settlement_batches"
 
@@ -138,12 +139,12 @@ class SettlementBatch(DomainLedgerBase):
     worker_count: Mapped[int] = mapped_column(Integer, nullable=False)
     batch_status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending_review")
 
-    # Four-Flow Consistency ("四流合一") facts:
-    # 1. Contract flow (协议合同)
+    # “四流合一”合规核验事实：
+    # 1. 合同流（协议合同）
     contract_no: Mapped[str | None] = mapped_column(String(64), nullable=True)
     contract_signed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     contract_entity_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    # 2. Fulfillment flow (履约明细)
+    # 2. 履约流（履约明细）
     fulfillment_records_complete: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
@@ -151,10 +152,10 @@ class SettlementBatch(DomainLedgerBase):
     fulfillment_verified_amount_cny: Mapped[Decimal] = mapped_column(
         Numeric(12, 2), nullable=False, default=Decimal("0.00")
     )
-    # 3. Fund flow (资金流向主体)
+    # 3. 资金流（资金流向主体）
     payer_entity_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     fund_flow_matched: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    # 4. Invoice flow (拟开票主体与品目)
+    # 4. 发票流（拟开票主体与品目）
     invoice_entity_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     invoice_category: Mapped[str | None] = mapped_column(String(128), nullable=True)
     invoice_tax_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
@@ -166,7 +167,7 @@ class SettlementBatch(DomainLedgerBase):
 
 
 class ShiftRecord(DomainLedgerBase):
-    """Single Worker shift schedule, clock-in/out & attendance facts (`ShiftRecord` / 班次记录)."""
+    """单个零工的班次排班、实际打卡与考勤事实记录（`ShiftRecord` / 班次记录）。"""
 
     __tablename__ = "shift_records"
     __table_args__ = (Index("ix_shift_records_worker_date", "worker_id", "shift_date"),)
@@ -217,7 +218,7 @@ class ShiftRecord(DomainLedgerBase):
 
 
 class PayoutItem(DomainLedgerBase):
-    """Per-Worker periodic settlement & deduction breakdown (`PayoutItem` / 结算明细)."""
+    """面向单个零工的周期性结算与扣款明细记录（`PayoutItem` / 结算明细）。"""
 
     __tablename__ = "payout_items"
     __table_args__ = (
@@ -270,10 +271,10 @@ class PayoutItem(DomainLedgerBase):
 
 
 class ClientEmployeeDirectory(DomainLedgerBase):
-    """Irreversible masked directory of a Client's formal employees (`ClientEmployeeDirectory`).
+    """用工企业正式在册员工的不可逆脱敏目录（`ClientEmployeeDirectory`）。
 
-    Stores zero raw strong PII — only an irreversible identity_match_key digest and masked_name
-    for deterministic detection of formal employees routed through flex-work payout channels.
+    不存储任何原始强 PII，仅保存不可逆 identity_match_key 摘要与 masked_name，
+    用于确定性检测通过灵活用工通道结算的正式在册员工。
     """
 
     __tablename__ = "client_employee_directory"
@@ -298,7 +299,7 @@ class ClientEmployeeDirectory(DomainLedgerBase):
 
 
 class IngestedEvent(DomainLedgerBase):
-    """Global idempotency ledger for standard API event ingestion (`event_id` unique)."""
+    """标准 API 事件接入的全局幂等台账（`event_id` 唯一）。"""
 
     __tablename__ = "ingested_events"
     __table_args__ = (
@@ -326,7 +327,7 @@ class IngestedEvent(DomainLedgerBase):
 
 
 class Ticket(DomainLedgerBase):
-    """C-side Worker service & dispute triage unit (`Ticket` / 服务工单)."""
+    """C 端零工咨询与争议分诊处置单元（`Ticket` / 服务工单）。"""
 
     __tablename__ = "tickets"
     __table_args__ = (
@@ -387,7 +388,7 @@ class Ticket(DomainLedgerBase):
 
 
 class TicketMessage(DomainLedgerBase):
-    """Redacted per-turn conversation timeline item attached to a Ticket."""
+    """关联至服务工单（Ticket）的脱敏单轮对话时间线条目。"""
 
     __tablename__ = "ticket_messages"
     __table_args__ = (
@@ -413,10 +414,10 @@ class TicketMessage(DomainLedgerBase):
 
 
 class ComplianceReview(DomainLedgerBase):
-    """B-side Client compliance pre-review unit (`ComplianceReview` / 合规预审单).
+    """B 端用工企业合规预审单元（`ComplianceReview` / 合规预审单）。
 
-    Immutable submission unit; follow-up revisions create a new row linked via
-    `previous_review_id` without ever mutating historical records.
+    不可变提交单元；后续修订需创建新记录并通过 `previous_review_id` 关联，
+    绝不修改历史记录。
     """
 
     __tablename__ = "compliance_reviews"

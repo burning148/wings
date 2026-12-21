@@ -1,7 +1,7 @@
-"""SQLAlchemy 2.0 Append-Only ORM models for wings.delivery_and_audit (ADR-0006).
+"""wings.delivery_and_audit 的 SQLAlchemy 2.0 只追加写 ORM 模型（ADR-0006）。
 
-Depends strictly on wings.shared and SQLAlchemy (ZERO imports of domain_ledger or model_gateway).
-All tables reside in PostgreSQL `public` schema and are strictly Append-Only.
+严格依赖 wings.shared 与 SQLAlchemy（零 domain_ledger 或 model_gateway 导入）。
+所有表均位于 PostgreSQL `public` Schema 且严格遵循只追加写（Append-Only）约束。
 """
 
 from __future__ import annotations
@@ -25,14 +25,14 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
 class DeliveryAuditBase(DeclarativeBase):
-    """Declarative base for delivery_and_audit Append-Only tables in `public` schema."""
+    """位于 `public` Schema 中只追加写表的声明式模型基类。"""
 
 
 _JSONB_VARIANT = JSON().with_variant(JSONB(), "postgresql")
 
 
 class OutboundMessageRecord(DeliveryAuditBase):
-    """Append-Only formal communication delivered to Worker/Client (`OutboundMessage`)."""
+    """面向零工或用工企业发出的只追加写正式对外答复（OutboundMessage）。"""
 
     __tablename__ = "outbound_messages"
     __table_args__ = (
@@ -59,7 +59,7 @@ class OutboundMessageRecord(DeliveryAuditBase):
 
 
 class AuditEventRecord(DeliveryAuditBase):
-    """Append-Only immutable compliance & dispute evidence trail (`AuditEvent`)."""
+    """面向合规与劳资争议存证的只追加写不可变审计事件（AuditEvent）。"""
 
     __tablename__ = "audit_events"
     __table_args__ = (Index("ix_audit_events_entity_turn", "entity_type", "entity_id", "turn_no"),)
@@ -79,7 +79,7 @@ class AuditEventRecord(DeliveryAuditBase):
 
 
 class AgentRunTraceRecord(DeliveryAuditBase):
-    """Append-Only single-turn execution trace with redacted spans & 5-tuple attribution."""
+    """携带脱敏步级 Span 与五元组版本归因的只追加写单轮执行轨迹。"""
 
     __tablename__ = "agent_run_traces"
     __table_args__ = (
@@ -113,7 +113,7 @@ class AgentRunTraceRecord(DeliveryAuditBase):
         Numeric(12, 6), nullable=False, default=Decimal("0")
     )
 
-    # Mandatory version attribution 5-tuple (ADR-0006)
+    # 强制版本归因五元组（ADR-0006）
     git_sha: Mapped[str] = mapped_column(String(64), nullable=False)
     prompt_version: Mapped[str] = mapped_column(String(128), nullable=False)
     rule_set_version: Mapped[str] = mapped_column(String(64), nullable=False)

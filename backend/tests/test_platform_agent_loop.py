@@ -1,4 +1,4 @@
-"""Unit & LangGraph checkpointer tests for unified AgentLoopRunner (ADR-0009)."""
+"""统一 AgentLoopRunner 及 LangGraph 检查点机制的单元测试（ADR-0009）。"""
 
 from __future__ import annotations
 
@@ -287,7 +287,7 @@ async def test_agent_loop_interrupt_edit_and_resume_deterministic_finish() -> No
                 usage=TokenUsage(input_tokens=400, output_tokens=60),
                 ttft_ms=100,
             ),
-            # Must NOT be consumed when continue_reasoning_after_approval=False
+            # 当 continue_reasoning_after_approval=False 时绝不应被消费
             ScriptedResponse(
                 content="should not run",
                 usage=TokenUsage(input_tokens=10, output_tokens=5),
@@ -327,10 +327,10 @@ async def test_agent_loop_interrupt_edit_and_resume_deterministic_finish() -> No
     assert paused.pending_proposal is not None
     assert paused.pending_proposal.tool_name == "create_payout_adjustment"
     assert paused.pending_proposal.arguments["amount_cny"] == 300
-    assert calls == []  # Handler was NOT executed prior to approval
+    assert calls == []  # 审批通过前未执行处理函数
     assert any(ev["type"] == "INTERRUPT" for ev in interrupt_events)
 
-    # Insufficient role cannot approve HIGH risk write tool
+    # 权限不足的角色无法审批高风险写操作工具
     session_2 = cast(AsyncSession, _DummySession())
     with pytest.raises(AuthorizationError):
         await runner.resume(
@@ -345,7 +345,7 @@ async def test_agent_loop_interrupt_edit_and_resume_deterministic_finish() -> No
         )
     assert calls == []
 
-    # Approved by COMPLIANCE_REVIEWER executes on session_2 without extra LLM call
+    # 由风控审核员（COMPLIANCE_REVIEWER）批准后，在 session_2 上执行且不额外调用 LLM
     resumed = await runner.resume(
         thread_id="ticket:TK-5001:turn:1",
         decision=ApprovalResumeDecision(
@@ -369,12 +369,12 @@ async def test_agent_loop_interrupt_edit_and_resume_deterministic_finish() -> No
     assert resumed.approved_tool_result.data == {"adjusted_cny": 250, "reason": "漏发夜班补贴"}
     assert len(calls) == 1
     assert calls[0][0] is session_2
-    assert len(doubao.recorded_invocations) == 1  # No second LLM invocation!
+    assert len(doubao.recorded_invocations) == 1  # 无第二次 LLM 调用
     assert resumed.metrics.input_tokens == 400
 
 
 async def test_agent_loop_resume_continues_reasoning_when_configured_and_handles_reject() -> None:
-    # 1. continue_reasoning_after_approval=True continues back to llm_reason
+    # 1. continue_reasoning_after_approval=True 时审批后继续回到 llm_reason 推理
     registry, calls = _build_test_registry(continue_after_approval=True)
     gateway, doubao = _build_gateway(
         [
@@ -423,7 +423,7 @@ async def test_agent_loop_resume_continues_reasoning_when_configured_and_handles
     assert len(calls) == 1
     assert len(doubao.recorded_invocations) == 2
 
-    # 2. Rejected approval returns status="rejected" with zero handler executions
+    # 2. 拒绝审批时返回 status="rejected"，且处理函数执行次数为 0
     reg_rej, calls_rej = _build_test_registry()
     gw_rej, _ = _build_gateway(
         [
@@ -467,7 +467,7 @@ async def test_agent_loop_resume_continues_reasoning_when_configured_and_handles
 async def test_agent_loop_handles_policy_deny_and_budget_and_tool_call_caps() -> None:
     registry, calls = _build_test_registry()
 
-    # 1. Policy DENY returns tool error message without executing handler and lets LLM finish
+    # 1. 策略拒绝（DENY）时返回工具错误消息、不执行处理函数，并交由 LLM 结束本轮
     gw_deny, _ = _build_gateway(
         [
             ScriptedResponse(
@@ -500,7 +500,7 @@ async def test_agent_loop_handles_policy_deny_and_budget_and_tool_call_caps() ->
         m.role == "tool" and "policy_denied" in m.content for m in deny_outcome.messages
     )
 
-    # 2. Max tool calls exceeded fails cleanly
+    # 2. 超出最大工具调用次数时干净失败
     gw_cap, _ = _build_gateway(
         [
             ScriptedResponse(
@@ -522,7 +522,7 @@ async def test_agent_loop_handles_policy_deny_and_budget_and_tool_call_caps() ->
     assert cap_outcome.status == "failed"
     assert cap_outcome.failure_reason == "max_tool_calls_exceeded"
 
-    # 3. Entity cost cap circuit breaker
+    # 3. 单实体成本上限熔断
     gw_budget, _ = _build_gateway(
         [
             ScriptedResponse(

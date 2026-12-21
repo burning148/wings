@@ -1,4 +1,4 @@
-"""Add HITL edited_disposition on approval_requests and high_signal_tag on audit_events.
+"""为 approval_requests 新增 edited_disposition 列与 audit_events 高信号标签列。
 
 Revision ID: 20260401_0006
 Revises: 20260401_0004

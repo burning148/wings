@@ -1,8 +1,8 @@
-"""Fast synchronous HITL approval actions and human takeover reply service (ZERO LLM calls).
+"""快速同步 HITL 审批动作与人工接管答复服务（零 LLM 调用）。
 
-Lives in `wings.platform.hitl` (zero FastAPI imports, zero `domain_ledger` imports).
-Executes every decision inside a single PostgreSQL ACID transaction shared across the active
-`WorkItemHandle`, `ApprovalRequest`/`DispositionPlan`, and `delivery_and_audit`.
+位于 `wings.platform.hitl`（零 FastAPI 导入、零 `domain_ledger` 导入）。
+在跨活跃 `WorkItemHandle`、`ApprovalRequest`/`DispositionPlan` 与
+`delivery_and_audit` 的单一 PostgreSQL ACID 事务中执行每次裁决。
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ from wings.shared import (
 
 
 class ApprovalActionRequest(BaseModel):
-    """Unified request payload for all 4 synchronous HITL approval actions."""
+    """覆盖全部 4 种同步 HITL 审批动作的统一请求载荷。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -77,7 +77,7 @@ class ApprovalActionRequest(BaseModel):
 
 
 class ApprovalActionResponse(BaseModel):
-    """Synchronous outcome of executing one of the 4 HITL approval actions."""
+    """执行 4 种 HITL 审批动作之一后的同步返回结果。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -105,7 +105,7 @@ class ApprovalActionResponse(BaseModel):
 
 
 class TakeoverReplyRequest(BaseModel):
-    """Human-authored reply finalizing a WorkItem in `human_takeover` status."""
+    """人工撰写的答复内容，用于办结处于 `human_takeover` 状态的处置事项（WorkItem）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -115,7 +115,7 @@ class TakeoverReplyRequest(BaseModel):
 
 
 class TakeoverReplyResponse(BaseModel):
-    """Outcome of submitting a human-authored takeover reply."""
+    """提交人工接管答复后的返回结果。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -133,7 +133,7 @@ class TakeoverReplyResponse(BaseModel):
 
 
 class ReopenAmendRequest(BaseModel):
-    """Append-Only post-closure correction request (`Reopen & Amend`)."""
+    """闭环后追加更正（`Reopen & Amend`）的请求载荷。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -157,7 +157,7 @@ class ReopenAmendRequest(BaseModel):
 
 
 class ReopenAmendResponse(BaseModel):
-    """Outcome of Append-Only Reopen & Amend operation."""
+    """追加更正（`Reopen & Amend`）操作的返回结果。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -179,7 +179,7 @@ class ReopenAmendResponse(BaseModel):
 
 
 def _enforce_entity_role_gate(*, entity_risk: RiskLevel, actor_role: ActorRole) -> None:
-    """High-risk entities require ComplianceReviewer; low/medium allow either role."""
+    """高风险事项仅允许风控审核员操作；低/中风险允许任一岗位角色。"""
     if entity_risk == RiskLevel.HIGH and actor_role != ActorRole.COMPLIANCE_REVIEWER:
         raise AuthorizationError(
             "Role gate violation: high-risk entities may only be finalized or amended "
@@ -193,7 +193,7 @@ def _enforce_approval_role_gate(
     actor_role: ActorRole,
     action: ApprovalAction,
 ) -> None:
-    """Strict role gate: actor_role MUST equal approval.assigned_role; escalate is CS-only."""
+    """严格角色闸门：actor_role 必须等于 approval.assigned_role；升级仅限处置专员。"""
     if actor_role.value != approval.assigned_role:
         raise AuthorizationError(
             f"Role gate violation: ApprovalRequest '{approval.id}' is assigned to "
@@ -207,7 +207,7 @@ def _enforce_approval_role_gate(
 
 
 class HitlApprovalService:
-    """Synchronous ACID HITL approval & takeover orchestration (ZERO LLM invocations)."""
+    """同步 ACID HITL 审批与人工接管编排服务（零 LLM 调用）。"""
 
     def __init__(
         self,
@@ -229,7 +229,7 @@ class HitlApprovalService:
         actor_role: ActorRole,
         payload: ApprovalActionRequest,
     ) -> ApprovalActionResponse:
-        """Execute approve / edit_and_approve / reject_and_takeover / escalate atomically."""
+        """原子执行 approve / edit_and_approve / reject_and_takeover / escalate。"""
         now = datetime.now(tz=UTC)
 
         async with self._session_factory() as session, session.begin():
@@ -277,7 +277,7 @@ class HitlApprovalService:
                 else None
             )
 
-            # Action 1: APPROVE
+            # 动作 1：直接批准（APPROVE）
             if payload.action == ApprovalAction.APPROVE:
                 raw_reply = plan.proposed_reply.strip()
                 redacted_check = self._redactor.redact_text(raw_reply, known_names=known_names)
@@ -374,7 +374,7 @@ class HitlApprovalService:
                     pii_redacted_in_outbound=pii_redacted,
                 )
 
-            # Action 2: EDIT_AND_APPROVE
+            # 动作 2：编辑并批准（EDIT_AND_APPROVE）
             if payload.action == ApprovalAction.EDIT_AND_APPROVE:
                 if payload.proposed_reply is None or not payload.proposed_reply.strip():
                     raise DomainValidationError(
@@ -580,7 +580,7 @@ class HitlApprovalService:
                     pii_redacted_in_outbound=pii_redacted,
                 )
 
-            # Action 3: REJECT_AND_TAKEOVER
+            # 动作 3：驳回并人工接管（REJECT_AND_TAKEOVER）
             if payload.action == ApprovalAction.REJECT_AND_TAKEOVER:
                 approval.status = ApprovalStatus.REJECTED_TAKEOVER.value
                 approval.decided_by_role = actor_role.value
@@ -695,7 +695,7 @@ class HitlApprovalService:
                     pii_redacted_in_outbound=pii_redacted,
                 )
 
-            # Action 4: ESCALATE
+            # 动作 4：升级转交（ESCALATE）
             new_risk = (
                 RiskLevel.escalate(RiskLevel(approval.risk_level), payload.risk_level)
                 if payload.risk_level is not None
@@ -766,7 +766,7 @@ class HitlApprovalService:
         actor_role: ActorRole,
         payload: TakeoverReplyRequest,
     ) -> TakeoverReplyResponse:
-        """Submit human-authored OutboundMessage for an entity in human_takeover and resolve it."""
+        """为处于 human_takeover 状态的事项提交人工对外答复并使其办结。"""
         entity_type = self._work_items.normalize_type(raw_entity_type)
         raw_body = payload.content.strip()
         if not raw_body:
@@ -868,7 +868,7 @@ class HitlApprovalService:
         actor_role: ActorRole,
         payload: ReopenAmendRequest,
     ) -> ReopenAmendResponse:
-        """Reopen a closed entity into human_takeover and append an amending OutboundMessage."""
+        """将已闭环事项重开为 human_takeover 并追加一条更正性对外答复。"""
         entity_type = self._work_items.normalize_type(raw_entity_type)
         raw_reason = payload.reason.strip()
         if not raw_reason:

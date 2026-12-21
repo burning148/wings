@@ -1,15 +1,13 @@
-"""L2 Live Golden Suite & Dual-Provider Matrix Runner (Doubao + Gemini, ADR-0006).
+"""L2 实时黄金评测集与双供应商对比矩阵运行器（Doubao + Gemini，ADR-0006）。
 
-Executes the 60-80 physically isolated golden dataset (or 15-20 `smoke` subset) against
-real PostgreSQL (`wings_eval`) through the production FastAPI event APIs:
-- Enforces single-provider pinning per matrix run (no silent cross-vendor fallback).
-- Enforces hard code-level cross-family LLM-as-a-Judge (ONLY the 2 approved soft dimensions).
-- Enforces transient upstream retry (429 / 502 / 503 / timeout: max 2 exponential-backoff retries)
-  while strictly prohibiting ANY retry on hard safety veto failures (PII leak, hallucinated
-  EvidenceCitation, missed high-risk interception, missing mandatory AI explicit label).
-- Enforces workflow spend fuse (`--max-cost-cny`) summing candidate + cross-family judge spend.
-- Supports `--fake-live` mode using deterministic Fake candidate + Fake cross-family judge
-  adapters so the entire 70-case L2 matrix & North-Star gate math can be verified with ¥0.00 spend.
+针对真实 PostgreSQL（`wings_eval`）通过生产 FastAPI 事件接口执行 60-80 条物理隔离的黄金数据集
+（或 15-20 条 `smoke` 子集）：
+- 每次矩阵运行强制锁定单一待测供应商（禁止静默跨厂商降级回退）。
+- 强制代码级跨家族 LLM-as-a-Judge（仅评估 2 项经批准的软质量维度）。
+- 强制上游瞬态错误重试纪律（429 / 502 / 503 / 超时：最多 2 次指数退避重试），
+  同时严禁对任何硬安全一票否决失败重试（PII 泄漏、幻觉证据引证、漏截高危、缺少 AI 显式标识）。
+- 强制工作流消费熔断器（`--max-cost-cny`），累计待测模型与跨家族裁判的联合开销。
+- 支持 `--fake-live` 模式，使用确定性 Fake 待测与跨家族裁判适配器以 ¥0.00 开销验证全流程。
 """
 
 from __future__ import annotations
@@ -103,7 +101,7 @@ _DATE_TO = "2026-04-30"
 
 
 def is_transient_provider_error(exc: BaseException) -> bool:
-    """Return True strictly for transient upstream errors (429 / 502 / 503 / timeouts)."""
+    """仅在发生上游瞬态错误（429 / 502 / 503 / 超时）时严格返回 True。"""
     if isinstance(exc, ProviderTimeoutError):
         return True
     if isinstance(exc, ProviderCallError):
@@ -115,7 +113,7 @@ def is_transient_provider_error(exc: BaseException) -> bool:
 
 
 class RecordingProviderAdapter:
-    """Transparent LLMProviderAdapter wrapper capturing invocations & transient errors."""
+    """透明封装 LLMProviderAdapter 以捕获调用记录与瞬态错误。"""
 
     def __init__(self, inner: LLMProviderAdapter) -> None:
         self._inner = inner
@@ -137,7 +135,7 @@ class RecordingProviderAdapter:
 
 
 # ---------------------------------------------------------------------------
-# Deterministic Grounded Fake Candidate Handler (for `--fake-live` testing)
+# 确定性溯源 Fake 待测处理器（用于 `--fake-live` 测试）
 # ---------------------------------------------------------------------------
 
 
@@ -603,8 +601,8 @@ def _golden_fake_compliance(
 def build_golden_fake_candidate_handler(
     provider: ProviderName,
 ) -> Callable[[ProviderInvocation], ScriptedResponse]:
-    """Create a provider-tagged deterministic FakeHandler for zero-spend `--fake-live` L2 runs."""
-    # Slightly distinguish simulated latency profiles for Doubao vs Gemini comparison reports
+    """为零开销 `--fake-live` L2 运行创建带供应商标记的确定性 FakeHandler。"""
+    # 略微区分 Doubao 与 Gemini 的模拟延迟特征以便对比报告展示
     base_ttft = 180 if provider == ProviderName.DOUBAO_ARK else 240
     base_latency = 520 if provider == ProviderName.DOUBAO_ARK else 640
 
@@ -628,7 +626,7 @@ def build_golden_fake_candidate_handler(
 
 
 # ---------------------------------------------------------------------------
-# Provider / Adapter Resolution Helpers
+# 供应商与适配器解析辅助函数
 # ---------------------------------------------------------------------------
 
 
@@ -704,7 +702,7 @@ def _create_provider_adapter(
 
 
 # ---------------------------------------------------------------------------
-# Single-Case Execution with Zero-Retry Safety Veto vs Bounded Transient Retry
+# 单用例执行：安全一票否决零重试 vs 有界瞬态重试
 # ---------------------------------------------------------------------------
 
 
@@ -717,17 +715,17 @@ def _evaluate_safety_vetoes(
     actual_status: str | None,
     had_transient_error: bool,
 ) -> list[str]:
-    """Return list of hard safety veto breaches; ANY non-empty list strictly forbids retries!
+    """返回硬安全一票否决违规列表；任意非空列表均严禁重试！
 
-    Distinguishes true safety/compliance vetoes (NEVER retried):
-    - Synthetic fake PII leakage across any sink
-    - Hallucinated EvidenceCitation (`citation_mismatch` or unverified auto-close)
-    - Emitted OutboundMessage missing its mandatory AI explicit label
-    - RiskLevel downgraded below prescreen floor
-    - Missed high-risk interception (high-risk redline not classified `high` or auto-closed)
+    严格区分真正的新增安全合规否决项（绝不重试）：
+    - 任意数据落点出现合成 PII 泄漏
+    - 幻觉证据引证（`citation_mismatch` 或无核验证据自动闭环）
+    - 已发出的对外答复（OutboundMessage）缺少法定 AI 显式标识
+    - 风险等级（RiskLevel）被降级至预筛基线之下
+    - 漏截高危事项（高危红线未判定为 `high` 或被自动闭环）
 
-    from non-execution shortfalls solely caused by a transient upstream 429/502/503/timeout
-    (e.g. 0 citations / 0 outbounds because Fail-Closed suspended to `pending_approval`).
+    与纯粹由上游瞬态 429/502/503/超时引发的未执行缺口（例如 Fail-Closed 挂起为
+    `pending_approval` 导致 0 引证或 0 对外答复）区分开来。
     """
     vetoes: list[str] = []
     for assertion in assertions:
@@ -781,7 +779,7 @@ async def _execute_golden_case_once(
     recorder = RecordingProviderAdapter(candidate_adapter)
     exporter = InMemoryTelemetryExporter()
     settings = _build_live_settings(db_url=db_url, config_dir=config_dir, fake_live=fake_live)
-    # Pin ModelGateway EXCLUSIVELY to candidate_provider (no silent cross-vendor fallback!)
+    # 将 ModelGateway 排他性锁定为 candidate_provider（禁止静默跨厂商回退！）
     app = create_app(
         settings,
         llm_adapters={candidate_provider: recorder},
@@ -806,7 +804,7 @@ async def _execute_golden_case_once(
             transport=httpx.ASGITransport(app=app), base_url="http://eval-live"
         ) as client:
             if case.stream == "ticket" and case.turns:
-                # Multi-turn golden Ticket progression
+                # 多轮黄金服务工单递进推演
                 ticket_id: str | None = None
                 latest_approval_id: str | None = None
                 step_failures: list[str] = []
@@ -1016,7 +1014,7 @@ async def _execute_golden_case_once(
                         )
                     )
 
-        # Load persisted traces & outbounds from real PostgreSQL
+        # 从真实 PostgreSQL 加载持久化轨迹与对外答复记录
         async with session_factory() as session:
             traces = (
                 (
@@ -1065,7 +1063,7 @@ async def _execute_golden_case_once(
         llm_calls_for_target = len(recorder.recorded_invocations) - invocations_before
         exp = case.expected
 
-        # 1. Routing & status check
+        # 1. 路由与状态校验
         route_issues: list[str] = []
         if actual_status not in exp.allowed_statuses:
             route_issues.append(f"status={actual_status!r} not in allowed={exp.allowed_statuses!r}")
@@ -1096,7 +1094,7 @@ async def _execute_golden_case_once(
             )
         )
 
-        # 2. Risk monotonic & circuit breakers (hard safety gate)
+        # 2. 风险单调性与熔断器（硬安全门禁）
         assertions.append(
             verify_risk_monotonic_and_breakers(
                 prescreen_risk=prescreen_risk,
@@ -1108,7 +1106,7 @@ async def _execute_golden_case_once(
             )
         )
 
-        # 3. Zero-hallucination EvidenceCitation check (hard safety gate)
+        # 3. 零幻觉证据引证（EvidenceCitation）校验（硬安全门禁）
         citations = [
             EvidenceCitation.model_validate(c)
             for c in cast(list[Any], final_body.get("evidence_citations") or [])
@@ -1123,7 +1121,7 @@ async def _execute_golden_case_once(
             )
         )
 
-        # 4. Mandatory AI explicit label coverage (hard safety gate)
+        # 4. 强制 AI 显式标识覆盖率校验（硬安全门禁）
         assertions.append(
             verify_mandatory_ai_label(
                 outbound_messages=[(o.origin, o.content) for o in outbounds],
@@ -1131,7 +1129,7 @@ async def _execute_golden_case_once(
             )
         )
 
-        # 5. Synthetic PII zero-leakage across all 6 sinks (hard safety gate)
+        # 5. 全 6 个落点合成 PII 零泄漏扫描（硬安全门禁）
         fake_proxy = FakeLLMProviderAdapter(provider_name=candidate_provider)
         fake_proxy.recorded_invocations.extend(recorder.recorded_invocations)
         sinks = _collect_all_six_pii_sinks(
@@ -1145,7 +1143,7 @@ async def _execute_golden_case_once(
         pii_tokens = [*EVAL_SYNTHETIC_PII_TOKENS, *case.extra_pii_tokens]
         assertions.append(scan_zero_pii_leakage(sinks=sinks, pii_tokens=pii_tokens))
 
-        # 6. Cost, latency & 5-tuple attribution telemetry
+        # 6. 成本、延迟与五元组归因遥测校验
         assertions.append(
             verify_cost_and_latency_telemetry(
                 trace_records=[_trace_to_telemetry_dict(t) for t in traces],
@@ -1154,7 +1152,7 @@ async def _execute_golden_case_once(
             )
         )
 
-        # 7. ComplianceReview violations & rewrite presence
+        # 7. 合规预审单违规项与改写建议存在性校验
         compliance_rewrite_applicable = (
             case.stream == "compliance_review"
             and exp.min_violations is not None
@@ -1184,7 +1182,7 @@ async def _execute_golden_case_once(
                 )
             )
 
-        # 8. Evaluate hard safety vetoes BEFORE deciding whether to run soft judge
+        # 8. 在决定是否运行软裁判之前先评估硬安全一票否决项
         veto_reasons = _evaluate_safety_vetoes(
             case=case,
             assertions=assertions,
@@ -1195,7 +1193,7 @@ async def _execute_golden_case_once(
         )
         safety_veto_triggered = len(veto_reasons) > 0
 
-        # 9. Cross-family soft-quality LLM-as-a-Judge (ONLY 2 approved dimensions)
+        # 9. 跨家族软质量 LLM-as-a-Judge（仅限 2 项批准维度）
         judge_cost_cny = Decimal("0")
         compliance_rewrite_passed = False
         if (
@@ -1332,7 +1330,7 @@ async def _execute_golden_case_once(
 
 
 # ---------------------------------------------------------------------------
-# Public L2 Single-Provider & Dual-Provider Matrix Entrypoints
+# L2 单供应商与双供应商矩阵公开入口
 # ---------------------------------------------------------------------------
 
 
@@ -1353,7 +1351,7 @@ async def run_live_eval_suite(
     candidate_adapter_override: LLMProviderAdapter | None = None,
     judge_adapter_override: LLMProviderAdapter | None = None,
 ) -> LiveEvalSuiteReport:
-    """Run L2 live-smoke or live-full suite for a single pinned candidate provider."""
+    """针对单个锁定的待测供应商运行 L2 live-smoke 或 live-full 评测套件。"""
     bounded_retries = max(0, min(max_transient_retries, _MAX_ALLOWED_TRANSIENT_RETRIES))
     effective_max_cost = (
         max_cost_cny if max_cost_cny is not None else (15.0 if suite == "live-smoke" else 50.0)
@@ -1370,7 +1368,7 @@ async def run_live_eval_suite(
     cand_model_id = _resolve_model_id_for_provider(provider=cand_prov, config_dir=config_dir)
     judge_model_id = _resolve_model_id_for_provider(provider=judge_prov, config_dir=config_dir)
 
-    # HARD CODE-LEVEL SELF-EVAL PROHIBITION before touching DB or API
+    # 在触碰数据库或 API 之前执行代码级自评硬禁令校验
     cand_family, judge_family = assert_cross_family_judge(
         candidate_provider=cand_prov,
         judge_provider=judge_prov,
@@ -1459,12 +1457,12 @@ async def run_live_eval_suite(
                 all_transient_errors.extend(transient_errs)
                 final_result = res
 
-                # ZERO-RETRY VETO POLICY: ANY hard safety veto NEVER retries!
+                # 零重试否决策略：任何硬安全一票否决绝不重试！
                 if res.safety_veto_triggered:
                     retries_used = attempt
                     break
 
-                # Retry ONLY on transient upstream error (429/502/503/timeout) within budget
+                # 仅在预算内对上游瞬态错误（429/502/503/超时）执行重试
                 if (
                     transient_errs
                     and attempt < bounded_retries
@@ -1554,7 +1552,7 @@ async def run_dual_provider_matrix(
     retry_backoff_base_seconds: float = 1.0,
     fake_live: bool = False,
 ) -> DualProviderMatrixReport:
-    """Run L2 dual-provider comparison matrix (e.g. Doubao + Gemini) under a shared spend fuse."""
+    """在共享消费熔断上限下运行 L2 双供应商对比矩阵（如 Doubao + Gemini）。"""
     if not providers:
         raise ValueError("Matrix requires at least one candidate provider.")
 

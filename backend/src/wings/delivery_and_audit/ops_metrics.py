@@ -1,12 +1,12 @@
-"""Human-Ops telemetry aggregation for approval adoption/edit rate and AHT (ADR-0006).
+"""面向审批采纳率/修改率与平均处理时长（AHT）的人工运营遥测聚合（ADR-0006）。
 
-Computes deterministic Phase 1 human-operations metrics directly from persisted immutable
-`AuditEventRecord` rows in `wings.delivery_and_audit`:
-- Adoption & Edit Rate = `(approved + edited_approved) / total_decided`
-- Direct Adoption Rate, Edit Rate (minor vs substantial), Rejection Rate
-- Mean `Edit & Approve` Diff ratio (`edit_diff.edit_ratio`)
-- Handling Duration (AHT) average, P50, P95, min, max across terminal approval decisions
-- Per-actor-role breakdown (`CaseSpecialist` vs `ComplianceReviewer`)
+直接基于 `wings.delivery_and_audit` 中持久化的不可变 `AuditEventRecord` 计算 Phase 1
+确定性人工运营指标：
+- 采纳及改写率（Adoption & Edit Rate）= `(approved + edited_approved) / total_decided`
+- 直接采纳率、改写率（轻度改写 vs 实质性改写）、驳回率
+- “改写并批准”的平均差异比（`edit_diff.edit_ratio`）
+- 跨终局审批裁决的处理时长（AHT）均值、P50、P95、最小值与最大值
+- 按操作员岗位角色划分明细（`CaseSpecialist` vs `ComplianceReviewer`）
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ def _empty_role_breakdown() -> dict[str, RoleOpsTelemetry]:
 
 
 class RoleOpsTelemetry(BaseModel):
-    """Per-actor-role approval adoption/edit rate and AHT telemetry breakdown."""
+    """按操作员岗位角色划分的审批采纳率/修改率与 AHT 遥测明细。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -55,7 +55,7 @@ class RoleOpsTelemetry(BaseModel):
 
 
 class HumanOpsTelemetrySummary(BaseModel):
-    """Aggregated human-ops approval telemetry computed from persisted AuditEvents."""
+    """基于持久化审计事件（AuditEvent）计算的人工运营审批遥测汇总。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -96,7 +96,7 @@ def _extract_non_negative_int(payload: dict[str, Any], key: str) -> int | None:
 def compute_human_ops_telemetry(
     audit_events: Sequence[AuditEventRecord],
 ) -> HumanOpsTelemetrySummary:
-    """Compute exact adoption/edit rate, edit diff average, and AHT from AuditEvent rows."""
+    """从审计事件（AuditEvent）行精确计算采纳率/修改率、平均差异比与 AHT。"""
     approved_count = 0
     edited_approved_count = 0
     minor_edit_approved_count = 0

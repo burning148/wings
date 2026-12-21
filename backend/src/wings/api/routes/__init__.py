@@ -1,1 +1,1 @@
-"""FastAPI modular route sub-routers for Wings composition root."""
+"""Wings 组合根的 FastAPI 模块化子路由包。"""

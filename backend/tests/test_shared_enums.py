@@ -1,4 +1,4 @@
-"""Behavior tests for wings.shared canonical enums and domain errors."""
+"""wings.shared 规范领域枚举与领域异常的行为测试。"""
 
 from wings.shared import (
     ActorRole,

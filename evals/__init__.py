@@ -1,1 +1,1 @@
-"""Wings Phase 1 Layered Offline Evaluation Framework (ADR-0006)."""
+"""Wings 第一阶段分层离线评测框架（ADR-0006）。"""

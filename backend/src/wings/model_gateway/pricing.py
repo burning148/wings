@@ -1,4 +1,4 @@
-"""Versioned LLM pricing catalog with Fail-Fast validation and exact CNY cost calculation."""
+"""版本化 LLM 定价目录，支持 Fail-Fast 校验与精确人民币成本核算。"""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ _COST_QUANTUM = Decimal("0.000001")
 
 
 class ModelPrice(BaseModel):
-    """Per-1M-token pricing rates for a single (provider, model_id) entry."""
+    """单个 `(provider, model_id)` 条目的每百万 Token 定价费率。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -31,7 +31,7 @@ class ModelPrice(BaseModel):
 
 
 class PricingCatalog(BaseModel):
-    """Git-versioned model pricing catalog used for Fail-Fast checks and cost estimation."""
+    """纳入 Git 版本管理的模型定价目录，用于 Fail-Fast 检查与成本估算。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -40,7 +40,7 @@ class PricingCatalog(BaseModel):
     models: dict[ProviderName, dict[str, ModelPrice]]
 
     def lookup_price(self, provider: ProviderName, model_id: str) -> ModelPrice:
-        """Return pricing entry for (provider, model_id) or raise ConfigurationError."""
+        """返回 `(provider, model_id)` 对应的定价条目，缺失时抛出 ConfigurationError。"""
         provider_models = self.models.get(provider)
         if provider_models is None or model_id not in provider_models:
             raise ConfigurationError(
@@ -55,7 +55,7 @@ class PricingCatalog(BaseModel):
         return provider_models[model_id]
 
     def validate_active_routes(self, routing: RoutingConfig) -> None:
-        """Fail-Fast: verify every active (provider, model_id) in routing exists in catalog."""
+        """Fail-Fast 检查：验证路由配置中所有活跃 `(provider, model_id)` 均存在于定价目录。"""
         missing: list[str] = []
         for provider, model_id in routing.active_models():
             if provider == ProviderName.FAKE:
@@ -81,7 +81,7 @@ class PricingCatalog(BaseModel):
         model_id: str,
         usage: TokenUsage,
     ) -> Decimal:
-        """Calculate estimated_cost_cny with Decimal precision (never silent ¥0 for real models)."""
+        """使用 Decimal 精度计算 estimated_cost_cny（真实模型绝不静默返回 ¥0）。"""
         if provider == ProviderName.FAKE:
             provider_models = self.models.get(ProviderName.FAKE)
             if provider_models is None or model_id not in provider_models:
@@ -100,7 +100,7 @@ class PricingCatalog(BaseModel):
 
 
 def load_pricing_catalog(path: Path) -> PricingCatalog:
-    """Load and strictly validate config/pricing_catalog.yaml."""
+    """加载并严格校验 config/pricing_catalog.yaml。"""
     if not path.is_file():
         raise ConfigurationError(
             f"Pricing catalog file not found: {path}",

@@ -1,4 +1,4 @@
-"""ComplianceReview vertical WorkItemPlugin & WorkItemWorkspacePlugin (ADR-0008)."""
+"""合规预审单垂直领域 WorkItemPlugin 与 WorkItemWorkspacePlugin 实现（ADR-0008）。"""
 
 from __future__ import annotations
 
@@ -67,7 +67,7 @@ _REVIEW_TYPE_LABELS: dict[str, str] = {
 
 
 class ComplianceReviewWorkItemHandle:
-    """Row-locked WorkItemHandle backed by a ComplianceReview ORM record."""
+    """基于 ComplianceReview ORM 记录的行锁 WorkItemHandle。"""
 
     def __init__(
         self,
@@ -209,7 +209,7 @@ class ComplianceReviewWorkItemHandle:
 
 
 class ComplianceReviewWorkItemPlugin:
-    """Vertical WorkItemPlugin & WorkItemWorkspacePlugin for B-side Client ComplianceReviews."""
+    """面向 B 端用工企业合规预审单的垂直领域 WorkItemPlugin 与 WorkItemWorkspacePlugin。"""
 
     @property
     def work_item_type(self) -> str:

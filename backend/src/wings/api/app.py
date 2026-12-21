@@ -1,4 +1,4 @@
-"""FastAPI application factory: composition root, probes, auth gate, routes, and Vite hosting."""
+"""FastAPI 应用工厂：组合根、探针、鉴权门禁、路由装配与 Vite 静态托管。"""
 
 from __future__ import annotations
 
@@ -158,7 +158,7 @@ def create_app(
     telemetry_exporter: TelemetryExporter | None = None,
     ag_ui_keepalive_seconds: float = DEFAULT_KEEPALIVE_SECONDS,
 ) -> FastAPI:
-    """Create and wire the Wings FastAPI composition root."""
+    """创建并装配 Wings FastAPI 组合根。"""
     effective_settings = settings or AppSettings()
 
     if effective_settings.app_env != "local" and not effective_settings.auth_required:

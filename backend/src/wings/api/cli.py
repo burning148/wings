@@ -1,4 +1,4 @@
-"""Wings operator & maintenance CLI (`wings maintenance prune-checkpoints ...`)."""
+"""Wings 运维与维护命令行工具（`wings maintenance prune-checkpoints ...`）。"""
 
 from __future__ import annotations
 
@@ -64,7 +64,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI entrypoint registered as `wings = 'wings.api.cli:main'`."""
+    """注册为 `wings = 'wings.api.cli:main'` 的 CLI 主入口。"""
     parser = _build_parser()
     args = parser.parse_args(argv)
 

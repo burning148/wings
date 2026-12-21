@@ -1,5 +1,5 @@
-"""Business-agnostic platform kernel for Wings (ADR-0008 / ADR-0009).
+"""Wings 业务无关平台内核（ADR-0008 / ADR-0009）。
 
-Must remain free of HTTP framework imports (`fastapi` / `starlette`) and must not
-depend on `wings.domain_ledger`, `wings.verticals`, or `wings.api`.
+严禁引入 HTTP 框架（`fastapi` / `starlette`），也不得依赖
+`wings.domain_ledger`、`wings.verticals` 或 `wings.api`。
 """

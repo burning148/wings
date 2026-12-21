@@ -1,8 +1,8 @@
-"""Deterministic zero-cost FakeLLMProviderAdapter handler for demo & Playwright E2E mode.
+"""面向演示与 Playwright E2E 模式的零成本确定性 FakeLLMProviderAdapter 处理器。
 
-Pure in-process module with ZERO database imports (ADR-0002 / architecture DAG).
-Inspects invocation metadata, prescreen context, and real read-only tool outputs returned by
-the workflow to emit realistic tool calls and 100%-verifiable structured disposition JSON.
+纯进程内模块，零数据库导入（ADR-0002 / 架构 DAG）。
+通过检查调用元数据、预筛上下文及工作流返回的只读工具真实输出，生成拟真工具调用与
+100% 可核验的结构化处置 JSON。
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ _DATE_RANGE_TO = "2026-04-30"
 
 
 def _extract_user_context(invocation: ProviderInvocation) -> tuple[str, str]:
-    """Return (full_user_text, untrusted_body_text) from invocation messages."""
+    """从调用消息中提取 `(full_user_text, untrusted_body_text)`。"""
     user_chunks = [m.content for m in invocation.messages if m.role == "user"]
     full_text = "\n".join(user_chunks)
     match = re.search(
@@ -120,7 +120,7 @@ def _handle_ticket_invocation(invocation: ProviderInvocation) -> ScriptedRespons
     preinjected_rules = _parse_preinjected_rules(full_text)
     injection_suspected = _parse_context_field(full_text, "injection_suspected") == "True"
 
-    # Step 1: Call real read-only tools against PostgreSQL
+    # 第一步：调用针对 PostgreSQL 的真实只读工具
     if not tool_outputs and invocation.tools:
         tool_names = {t.name for t in invocation.tools}
         calls: list[ToolCall] = []
@@ -178,7 +178,7 @@ def _handle_ticket_invocation(invocation: ProviderInvocation) -> ScriptedRespons
                 latency_ms=45,
             )
 
-    # Step 2: Synthesize grounded structured TicketDispositionDraft from real DB tool outputs
+    # 第二步：基于真实数据库工具输出合成可溯源的结构化 TicketDispositionDraft
     citations = _build_citations_from_tool_outputs(tool_outputs, max_per_tool=3)
     shifts: list[dict[str, Any]] = []
     payouts: list[dict[str, Any]] = []
@@ -307,7 +307,7 @@ def _handle_ticket_invocation(invocation: ProviderInvocation) -> ScriptedRespons
             "如对具体明细仍有疑问，欢迎继续反馈。"
         )
 
-    # Ensure at least one preinjected compliance rule citation if none came from tools
+    # 若工具未返回引证，则至少补充一条预注入合规规则引证
     if not citations and preinjected_rules:
         first_rule = preinjected_rules[0]
         rule_ref = str(first_rule.get("rule_ref") or "")
@@ -350,7 +350,7 @@ def _handle_compliance_invocation(invocation: ProviderInvocation) -> ScriptedRes
     prescreen_floor = RiskLevel(prescreen_floor_raw)
     preinjected_rules = _parse_preinjected_rules(full_text)
 
-    # Step 1: Call real B-side read-only tools against PostgreSQL
+    # 第一步：调用针对 PostgreSQL 的真实 B 端只读工具
     if not tool_outputs and invocation.tools:
         tool_names = {t.name for t in invocation.tools}
         calls: list[ToolCall] = []
@@ -401,7 +401,7 @@ def _handle_compliance_invocation(invocation: ProviderInvocation) -> ScriptedRes
                 latency_ms=48,
             )
 
-    # Step 2: Synthesize grounded ComplianceDispositionDraft from real DB tool outputs
+    # 第二步：基于真实数据库工具输出合成可溯源的 ComplianceDispositionDraft
     citations = _build_citations_from_tool_outputs(tool_outputs, max_per_tool=3)
     four_flow_gaps: list[str] = []
     overlap_count = 0
@@ -558,7 +558,7 @@ def _handle_compliance_invocation(invocation: ProviderInvocation) -> ScriptedRes
 
 def _handle_copilot_invocation(invocation: ProviderInvocation) -> ScriptedResponse:
     full_text, _ = _extract_user_context(invocation)
-    # Strip the metadata header from the latest user message to inspect actual query text
+    # 剥离最新用户消息中的元数据头，以检查实际查询文本
     latest_user = next(
         (m.content for m in reversed(invocation.messages) if m.role == "user"),
         full_text,
@@ -570,7 +570,7 @@ def _handle_copilot_invocation(invocation: ProviderInvocation) -> ScriptedRespon
     prescreen_floor_raw = _parse_context_field(full_text, "prescreen_risk_floor") or "low"
     prescreen_floor = RiskLevel(prescreen_floor_raw)
 
-    # Step 1: Call real cross-entity read-only tools against PostgreSQL
+    # 第一步：调用针对 PostgreSQL 的真实跨主体只读工具
     if not tool_outputs and invocation.tools:
         tool_names = {t.name for t in invocation.tools}
         calls: list[ToolCall] = []
@@ -619,7 +619,7 @@ def _handle_copilot_invocation(invocation: ProviderInvocation) -> ScriptedRespon
                 latency_ms=40,
             )
 
-    # Step 2: Synthesize grounded CopilotAssistantDraft from real tool outputs
+    # 第二步：基于真实工具输出合成可溯源的 CopilotAssistantDraft
     if mode_hint == "ad_hoc_compliance":
         target = user_query
         for sep in ("：", ":"):
@@ -734,7 +734,7 @@ def _handle_copilot_invocation(invocation: ProviderInvocation) -> ScriptedRespon
             latency_ms=52,
         )
 
-    # Factual lookup from tool outputs
+    # 基于工具输出执行事实检索
     for tool_name, t_payload in tool_outputs:
         raw_data: Any = t_payload.get("data")
         if tool_name == "get_high_risk_pending_overview" and isinstance(raw_data, dict):
@@ -1084,7 +1084,7 @@ def _handle_thread_command_invocation(invocation: ProviderInvocation) -> Scripte
             latency_ms=30,
         )
 
-    # amend
+    # 追加更正说明（amend）
     clean_correction = user_query
     amend_prefixes = (
         "刚才算错了，",
@@ -1125,7 +1125,7 @@ def _handle_thread_command_invocation(invocation: ProviderInvocation) -> Scripte
 
 
 def build_deterministic_demo_fake_handler() -> FakeHandler:
-    """Create a deterministic FakeHandler for Ticket, ComplianceReview, Copilot & ThreadCommand."""
+    """为 Ticket、ComplianceReview、Copilot 与 ThreadCommand 创建确定性 FakeHandler。"""
 
     def _handler(invocation: ProviderInvocation) -> ScriptedResponse:
         entity_type = invocation.metadata.get("entity_type")

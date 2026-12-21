@@ -1,4 +1,4 @@
-"""Behavior tests for DoubaoArkAdapter, GeminiNativeAdapter, timeouts, and from_settings."""
+"""DoubaoArkAdapter、GeminiNativeAdapter、超时控制及 from_settings 的行为测试。"""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ REPO_CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
 
 
 class _StubStreamingChatModel:
-    """In-memory stand-in for a LangChain chat model's astream() interface (no live network)."""
+    """LangChain 聊天模型 astream() 接口的内存替身（不发起真实网络请求）。"""
 
     def __init__(
         self,
@@ -197,7 +197,7 @@ async def test_gemini_native_adapter_preserves_thought_signature_and_independent
     assert captured_kwargs["base_url"] == "https://generativelanguage.googleapis.com"
     assert captured_kwargs["client_args"]["proxy"] == "http://127.0.0.1:7890"
     assert isinstance(captured_kwargs["client_args"]["timeout"], httpx.Timeout)
-    # Outbound Gemini message retained the previous encrypted thought_signature
+    # 发往 Gemini 的消息保留了上一轮加密 thought_signature
     assert stub_model.received_messages[1].additional_kwargs.get("thought_signature") == (
         "enc_sig_prev_11"
     )
@@ -216,7 +216,7 @@ async def test_adapters_enforce_segmented_timeouts_and_scrub_secrets() -> None:
         ),
     )
 
-    # 1. Connect timeout
+    # 1. 连接超时
     connect_adapter = DoubaoArkAdapter(
         endpoint_config=endpoint,
         client_factory=lambda _i, _c: _StubStreamingChatModel(
@@ -236,7 +236,7 @@ async def test_adapters_enforce_segmented_timeouts_and_scrub_secrets() -> None:
     assert conn_exc.value.timeout_stage == "connect"
     assert secret not in conn_exc.value.message
 
-    # 2. First-token timeout
+    # 2. 首字（TTFT）超时
     ttft_adapter = DoubaoArkAdapter(
         endpoint_config=endpoint,
         client_factory=lambda _i, _c: _StubStreamingChatModel(
@@ -256,7 +256,7 @@ async def test_adapters_enforce_segmented_timeouts_and_scrub_secrets() -> None:
         )
     assert ttft_exc.value.timeout_stage == "first_token"
 
-    # 3. Total timeout (first chunk fast, subsequent stream exceeds total)
+    # 3. 总时长超时（首块返回快，但后续流式传输超出总超时）
     total_adapter = DoubaoArkAdapter(
         endpoint_config=endpoint,
         client_factory=lambda _i, _c: _StubStreamingChatModel(
@@ -280,7 +280,7 @@ async def test_adapters_enforce_segmented_timeouts_and_scrub_secrets() -> None:
         )
     assert total_exc.value.timeout_stage == "total"
 
-    # 4. Generic upstream error scrubs raw API key before surfacing ProviderCallError
+    # 4. 上游通用异常在抛出 ProviderCallError 前会清洗原始 API 密钥
     err_adapter = DoubaoArkAdapter(
         endpoint_config=endpoint,
         client_factory=lambda _i, _c: _StubStreamingChatModel(
@@ -303,7 +303,7 @@ async def test_adapters_enforce_segmented_timeouts_and_scrub_secrets() -> None:
 async def test_from_settings_wires_live_adapters_degraded_mode_and_reserved_provider_error(
     tmp_path: Path,
 ) -> None:
-    # Full dual-provider construction from settings
+    # 基于配置构造完整的双供应商网关
     settings = ModelGatewaySettings(
         config_dir=REPO_CONFIG_DIR,
         ark_api_key=SecretStr("ark-key-1"),
@@ -316,7 +316,7 @@ async def test_from_settings_wires_live_adapters_degraded_mode_and_reserved_prov
         ProviderName.GOOGLE_GEMINI,
     }
 
-    # Reserved provider slot (e.g. openai) fails clearly if no custom adapter is provided
+    # 若未提供自定义适配器，预留供应商槽位（如 openai）应明确报错
     routing_yaml = tmp_path / "model_routing.yaml"
     routing_yaml.write_text(
         """
@@ -363,7 +363,7 @@ models:
         ModelGateway.from_settings(reserved_settings, spend_reader=InMemorySpendReader())
     assert "openai" in exc_info.value.message
 
-    # Fake mode works zero-cost end-to-end
+    # Fake 模式可零成本完成端到端调用
     fake_settings = ModelGatewaySettings(config_dir=REPO_CONFIG_DIR, use_fake_provider=True)
     fake_gw = ModelGateway.from_settings(fake_settings, spend_reader=InMemorySpendReader())
     resp = await fake_gw.invoke(

@@ -184,7 +184,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
 
     await expect(page.getByTestId("workspace-draft-card")).toBeVisible();
 
-    // Evidence collapse summary renders -> click to expand clean business cards (zero tech leaks)
+    // 证据折叠摘要渲染 -> 点击展开清晰业务卡片（零技术字段泄露）
     const toggleBtn = page.getByTestId("evidence-toggle-btn");
     await expect(toggleBtn).toBeVisible();
     await expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
@@ -200,14 +200,14 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
       expect(canvasText).not.toContain(leakedToken);
     }
 
-    // Inline edit draft textarea -> indicator updates to 已微调
+    // 内联编辑草稿文本框 -> 指示标签更新为“已微调”
     const draftTextarea = page.getByTestId("draft-textarea");
     const initialDraft = await draftTextarea.inputValue();
     expect(initialDraft.length).toBeGreaterThan(10);
     await draftTextarea.fill(`${initialDraft}（专员补充：请留意个人中心通知）`);
     await expect(page.getByTestId("draft-edit-indicator")).toContainText("已微调");
 
-    // Natural-language rewrite command via bottom composer -> rewrites draft without auto-sending
+    // 通过底部输入框发送自然语言改写指令 -> 改写草稿且不自动发送
     const composer = page.getByTestId("workspace-composer-input");
     await composer.fill("语气柔和一些，加上明天前处理");
     await page.getByTestId("workspace-composer-send").click();
@@ -217,7 +217,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
     await expect(page.getByTestId("sent-summary-card")).toHaveCount(0);
     await expect(pendingGroup.getByTestId(threadRowTestId)).toBeVisible();
 
-    // Single primary confirm button -> resolves thread and moves it from 待你确认 to 近期记录
+    // 单一主确认按钮 -> 办结工作会话并将其从“待你确认”移至“近期记录”
     await page.getByTestId("draft-confirm-btn").click();
     await expect(page.getByTestId("sent-summary-card")).toBeVisible();
     await expect(page.getByTestId("workspace-canvas")).toContainText("已确认");
@@ -243,7 +243,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
     await pendingGroup.getByTestId(escalateRowTestId).click();
     await expect(page.getByTestId("workspace-draft-card")).toBeVisible();
 
-    // Send natural-language escalation instruction -> renders ActionConfirmCard without executing yet
+    // 发送自然语言升级指令 -> 渲染 ActionConfirmCard 且暂不执行
     await page
       .getByTestId("workspace-composer-input")
       .fill("这条涉及劳动仲裁风险，转交风控审核员处理");
@@ -254,7 +254,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
     await expect(confirmCard).toBeVisible();
     await expect(confirmEscalateBtn).toBeVisible();
 
-    // Click confirm -> CaseSpecialist becomes read-only and draft controls lock
+    // 点击确认 -> 处置专员视角变为只读并锁定草稿控件
     await confirmEscalateBtn.click();
     await expect(page.getByTestId("action-confirm-resolved")).toContainText("已执行");
     await expect(page.getByTestId("thread-readonly-banner")).toContainText("升级转交风控审核员");
@@ -265,7 +265,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
     await expect(pendingGroup.getByTestId(escalateRowTestId)).toHaveCount(0);
     await expect(recentGroup.getByTestId(escalateRowTestId)).toBeVisible();
 
-    // Logout and login as ComplianceReviewer (陈默)
+    // 登出并切换为风控审核员（陈默）登录
     await page.getByTestId("logout-btn").click();
     await expect(page.getByTestId("staff-login-page")).toBeVisible();
 
@@ -294,14 +294,14 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
   }) => {
     await loginAsStaff(page, CASE_SPECIALIST_ACCOUNT, CASE_SPECIALIST_PASSWORD);
 
-    // Click + 新对话 -> empty state + 3 starter prompts
+    // 点击 + 新对话 -> 展示空状态与 3 条快捷引导提示词
     await page.getByTestId("new-chat-btn").click();
     await expect(page.getByTestId("copilot-empty-state")).toBeVisible();
     await expect(page.getByTestId("copilot-starter-0")).toBeVisible();
     await expect(page.getByTestId("copilot-starter-1")).toBeVisible();
     await expect(page.getByTestId("copilot-starter-2")).toBeVisible();
 
-    // Cross-entity read-only query for worker attendance & payouts
+    // 跨实体只读查询零工考勤与扣款明细
     await page
       .getByTestId("workspace-composer-input")
       .fill("查一下顾长安近 7 天在浦东门店的考勤和扣款明细");
@@ -316,7 +316,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
     await copilotEvidenceBtn.click();
     await expect(page.getByTestId("evidence-drawer")).toBeVisible();
 
-    // Ad-hoc compliance pre-review in a new Copilot conversation -> rewrite card + copy button
+    // 在新的 Copilot 对话中进行即席合规预审 -> 渲染改写对比卡片与复制按钮
     await page.getByTestId("new-chat-btn").click();
     await expect(page.getByTestId("copilot-empty-state")).toBeVisible();
     await page
@@ -338,7 +338,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
     await copyBtn.click();
     await expect(copyBtn).toContainText("已复制合规文案");
 
-    // Reload browser -> persisted copilot_draft restores compliance rewrite card & diffs
+    // 刷新浏览器 -> 持久化的 copilot_draft 恢复合规改写卡片与差异对比
     await page.reload();
     const recentGroup = page.locator(".ws-side-group", {
       has: page.getByTestId("recent-section-heading"),

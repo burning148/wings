@@ -1,4 +1,4 @@
-"""AST-based module DAG and forbidden external dependency guard (ADR-0001 / ADR-0002 / ADR-0005)."""
+"""基于 AST 的模块 DAG 与禁用外部依赖守卫（ADR-0001 / ADR-0002 / ADR-0005）。"""
 
 from __future__ import annotations
 
@@ -94,7 +94,7 @@ def _resolve_relative_import(
     parts = list(rel.with_suffix("").parts)
     if parts and parts[-1] == "__init__":
         parts = parts[:-1]
-    # Current package parts under wings
+    # 当前文件在 wings 下的包路径分段
     pkg_parts = ["wings", *parts[:-1]] if parts else ["wings"]
     if file_path.name == "__init__.py":
         pkg_parts = ["wings", *parts]
@@ -134,7 +134,7 @@ def _extract_imports(file_path: Path, package_root: Path) -> list[str]:
 
 
 def check_architecture_dag(wings_root: Path) -> list[ImportViolation]:
-    """Scan all Python files under wings_root and return any DAG or boundary violations."""
+    """扫描 wings_root 下所有 Python 文件并返回 DAG 或架构边界违规项。"""
     violations: list[ImportViolation] = []
 
     for child in sorted(wings_root.iterdir()):
@@ -156,7 +156,7 @@ def check_architecture_dag(wings_root: Path) -> list[ImportViolation]:
     for py_file in sorted(wings_root.rglob("*.py")):
         rel_parts = py_file.relative_to(wings_root).parts
         if len(rel_parts) < 2:
-            # Top-level wings/__init__.py
+            # 顶层 wings/__init__.py
             continue
         source_module = rel_parts[0]
         if source_module not in ALLOWED_INTERNAL_IMPORTS:
@@ -248,22 +248,22 @@ def test_dag_guard_detects_forbidden_internal_and_external_edges(tmp_path: Path)
         (fake_root / module).mkdir(parents=True)
         (fake_root / module / "__init__.py").write_text("", encoding="utf-8")
 
-    # 1. domain_ledger importing delivery_and_audit
+    # 1. domain_ledger 导入 delivery_and_audit
     (fake_root / "domain_ledger" / "bad.py").write_text(
         "from wings.delivery_and_audit import something\n", encoding="utf-8"
     )
-    # 2. delivery_and_audit importing domain_ledger via relative import
+    # 2. delivery_and_audit 通过相对导入依赖 domain_ledger
     (fake_root / "delivery_and_audit" / "bad_rel.py").write_text(
         "from ..domain_ledger import repo\n", encoding="utf-8"
     )
-    # 3. model_gateway importing sqlalchemy (DB forbidden)
+    # 3. model_gateway 导入 sqlalchemy（禁止直接依赖数据库）
     (fake_root / "model_gateway" / "bad_db.py").write_text("import sqlalchemy\n", encoding="utf-8")
-    # 4. shared importing langchain and api
+    # 4. shared 导入 langchain 与 api
     (fake_root / "shared" / "bad_shared.py").write_text(
         "from langchain_core.messages import HumanMessage\nimport wings.api.app\n",
         encoding="utf-8",
     )
-    # 5. compliance_knowledge importing intake_and_guard (reverse edge)
+    # 5. compliance_knowledge 导入 intake_and_guard（反向依赖边）
     (fake_root / "compliance_knowledge" / "bad_rev.py").write_text(
         "from wings.intake_and_guard import guard\n", encoding="utf-8"
     )
@@ -297,23 +297,23 @@ def test_dag_guard_enforces_adr0008_platform_vertical_and_thin_api_boundaries(
     (fake_root / "api" / "workspace").mkdir(parents=True)
     (fake_root / "api" / "workspace" / "__init__.py").write_text("", encoding="utf-8")
 
-    # 1. platform importing domain_ledger
+    # 1. platform 导入 domain_ledger
     (fake_root / "platform" / "bad_ledger.py").write_text(
         "from wings.domain_ledger import Ticket\n", encoding="utf-8"
     )
-    # 2. platform importing fastapi
+    # 2. platform 导入 fastapi
     (fake_root / "platform" / "bad_http.py").write_text(
         "from fastapi import HTTPException\n", encoding="utf-8"
     )
-    # 3. verticals/tickets importing verticals/compliance_reviews
+    # 3. verticals/tickets 导入 verticals/compliance_reviews
     (fake_root / "verticals" / "tickets" / "bad_cross.py").write_text(
         "from wings.verticals.compliance_reviews import flow\n", encoding="utf-8"
     )
-    # 4. verticals/tickets importing api
+    # 4. verticals/tickets 导入 api
     (fake_root / "verticals" / "tickets" / "bad_api.py").write_text(
         "from wings.api import schemas\n", encoding="utf-8"
     )
-    # 5. thin api/workspace importing sqlalchemy
+    # 5. 薄路由层 api/workspace 导入 sqlalchemy
     (fake_root / "api" / "workspace" / "bad_db.py").write_text(
         "from sqlalchemy import select\n", encoding="utf-8"
     )

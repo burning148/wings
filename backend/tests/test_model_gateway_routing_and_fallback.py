@@ -1,4 +1,4 @@
-"""Behavior tests for ModelGateway 3-tier routing, fallback, and thought-signature stripping."""
+"""ModelGateway 三档路由、跨供应商回退与思考签名剥离的行为测试。"""
 
 from __future__ import annotations
 
@@ -99,7 +99,7 @@ async def test_routes_by_capability_tier_without_exposing_raw_model_ids_to_calle
     assert fast_resp.model_id == "doubao-1-5-lite-32k-250115"
     assert fast_resp.content == "fast-reply"
     assert fast_resp.fallback_used is False
-    # 1000*0.30 + 500*0.60 = 600 / 1e6 = 0.000600 CNY
+    # 费用计算：1000*0.30 + 500*0.60 = 600 / 1e6 = 0.000600 CNY
     assert fast_resp.estimated_cost_cny == Decimal("0.000600")
 
     assert standard_resp.model_id == "doubao-1-5-pro-32k-250115"
@@ -171,7 +171,7 @@ async def test_cross_provider_fallback_strips_encrypted_thought_signatures_befor
     assert resp.attempts[1].succeeded is True
     assert resp.attempts[1].stripped_thought_signatures is True
 
-    # Primary saw original messages; fallback received stripped messages (no encrypted signatures!)
+    # 主路线收到原始消息；回退路线收到剥离后的消息（不含加密签名）
     assert len(doubao.recorded_invocations) == 1
     assert (
         doubao.recorded_invocations[0].messages[1].provider_metadata["thought_signature"]

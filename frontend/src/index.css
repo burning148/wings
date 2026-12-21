@@ -1,23 +1,23 @@
 :root {
-  /* Surface & Canvas (Linear / Feishu / Stripe inspired crisp light palette) */
+  /* 表面与画布（借鉴 Linear / 飞书 / Stripe 的明快浅色配色） */
   --bg-canvas: #f6f7f9;
   --surface: #ffffff;
   --surface-subtle: #f9fafb;
   --surface-muted: #f2f4f7;
   --surface-hover: #f3f5f8;
 
-  /* Borders */
+  /* 边框 */
   --border: #e5e7eb;
   --border-subtle: #edf0f4;
   --border-strong: #d1d5db;
 
-  /* Typography colors (WCAG AA >= 4.5:1) */
+  /* 排版文字色彩（满足 WCAG AA >= 4.5:1 对比度） */
   --text: #111827;
   --text-secondary: #374151;
   --text-muted: #5b6472;
   --text-faint: #6b7280;
 
-  /* Deliberate Brand Accent (Deep Cobalt Blue) */
+  /* 克制的品牌主色调（深钴蓝） */
   --primary: #1d4ed8;
   --primary-hover: #1e40af;
   --primary-soft: #eff6ff;
@@ -25,7 +25,7 @@
   --primary-border: #bfdbfe;
   --focus-ring: rgba(29, 78, 216, 0.22);
 
-  /* Semantic Status (Muted, high-contrast enterprise tokens) */
+  /* 语义状态色（低饱和、高对比度企业级设计令牌） */
   --ok: #047857;
   --ok-bg: #ecfdf5;
   --ok-border: #a7f3d0;
@@ -52,12 +52,12 @@
   --reviewer-bg: #f5f3ff;
   --reviewer-border: #ddd6fe;
 
-  /* Strict 3-size body scale (zero < 13px body text) */
+  /* 严格的三级正文字号阶梯（正文不小于 13px） */
   --text-sm: 13px;
   --text-base: 14px;
   --text-lg: 16px;
 
-  /* Radii & Shadows */
+  /* 圆角与阴影 */
   --radius-sm: 6px;
   --radius: 10px;
   --radius-lg: 14px;
@@ -66,16 +66,16 @@
   --shadow-md: 0 8px 24px -4px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04);
   --shadow-lg: 0 20px 48px -8px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.06);
 
-  /* Typography stacks (max 2 families; tabular-nums for all numerals) */
+  /* 字体栈（最多 2 套字体族；所有数字启用 tabular-nums 等宽对齐） */
   --font-sans:
     "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC",
     "Microsoft YaHei", "Segoe UI", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Motion */
+  /* 动效曲线 */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 
-  /* Scrollbar tokens */
+  /* 滚动条令牌 */
   --scrollbar-thumb: #cbd5e1;
   --scrollbar-track: transparent;
 }
@@ -106,7 +106,7 @@ body {
   overflow: hidden;
 }
 
-/* Modern standard scrollbar styling with legacy WebKit fallback */
+/* 现代标准滚动条样式，并保留旧版 WebKit 回退方案 */
 .scroll-y,
 .scroll-x {
   scrollbar-width: thin;
@@ -134,7 +134,7 @@ body {
   }
 }
 
-/* Native <dialog> modal scroll containment (Modern Web Guidance) */
+/* 原生 <dialog> 模态框滚动隔离 */
 dialog.native-dialog {
   padding: 0;
   border: none;
@@ -156,7 +156,7 @@ dialog.native-dialog::backdrop {
   overscroll-behavior: contain;
 }
 
-/* Base interactive elements */
+/* 基础交互元素 */
 button,
 input,
 textarea,

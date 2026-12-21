@@ -1,4 +1,4 @@
-"""Shared platform WorkThread formatting, lifecycle, and evidence projection helpers (ADR-0008)."""
+"""共享平台工作会话（WorkThread）格式化、生命周期与证据投影辅助函数（ADR-0008）。"""
 
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ PAYOUT_STATUS_LABELS: dict[str, str] = {
 
 @dataclass(frozen=True, slots=True)
 class BatchMetricsSnapshot:
-    """Platform-neutral summary metrics of a SettlementBatch for projection cards."""
+    """用于投影卡片的平台无关结算批次（SettlementBatch）摘要指标。"""
 
     worker_count: int
     total_amount_cny: Decimal
@@ -133,7 +133,7 @@ def resolve_risk_label(status_val: ThreadStatus, risk_level: ThreadRiskLevel) ->
 def humanize_evidence(
     citations: Sequence[EvidenceCitation],
 ) -> tuple[str, list[WorkspaceEvidenceItem]]:
-    """Convert EvidenceCitations into clean business-readable items without raw JSON/metadata."""
+    """将证据引证（EvidenceCitation）转换为不含原始 JSON/元数据的业务可读条目。"""
     if not citations:
         return "", []
 
@@ -339,7 +339,7 @@ def build_fact_summary_card(
     batch: BatchMetricsSnapshot | None = None,
     diffs: Sequence[WorkspaceDiffItem] | None = None,
 ) -> WorkspaceFactCard | None:
-    """Build a concise business-readable verification summary card without technical metadata."""
+    """构建不包含技术元数据的简洁业务可读核实摘要卡片。"""
     pairs: list[WorkspaceFactPair] = []
     seen_labels: set[str] = set()
 
@@ -404,7 +404,7 @@ def resolve_entity_lifecycle(
     staff_role: ActorRole,
     explicit_thread: WorkThread | None,
 ) -> tuple[ThreadStatus, ThreadRiskLevel, ActorRole | None, str | None, bool]:
-    """Return `(thread_status, risk_level, assigned_role, read_only_reason, include_in_list)`."""
+    """返回 `(thread_status, risk_level, assigned_role, read_only_reason, include_in_list)`。"""
     risk_val = cast(
         ThreadRiskLevel,
         raw_risk if raw_risk in ("low", "medium", "high") else "medium",

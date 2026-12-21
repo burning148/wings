@@ -2,7 +2,7 @@
   "components": {
     "schemas": {
       "ActorRole": {
-        "description": "Internal workbench operator role enforcing approval boundaries.",
+        "description": "限定人工审批权限边界的内部工作台操作员岗位角色。",
         "enum": [
           "CaseSpecialist",
           "ComplianceReviewer"
@@ -12,7 +12,7 @@
       },
       "AgUiRunRequest": {
         "additionalProperties": false,
-        "description": "Request payload to drive a deferred Ticket or ComplianceReview run via AG-UI SSE.",
+        "description": "通过 AG-UI SSE 驱动延迟执行的服务工单或合规预审单轮次的请求载荷。",
         "properties": {
           "entity_id": {
             "maxLength": 64,
@@ -55,7 +55,7 @@
         "type": "object"
       },
       "ApprovalAction": {
-        "description": "Operator review action on a pending ApprovalRequest.",
+        "description": "操作员针对待审人工审批单（ApprovalRequest）执行的审批动作。",
         "enum": [
           "approve",
           "edit_and_approve",
@@ -67,7 +67,7 @@
       },
       "ApprovalActionRequest": {
         "additionalProperties": false,
-        "description": "Unified request payload for all 4 synchronous HITL approval actions.",
+        "description": "覆盖全部 4 种同步 HITL 审批动作的统一请求载荷。",
         "properties": {
           "action": {
             "$ref": "#/components/schemas/ApprovalAction"
@@ -162,7 +162,7 @@
       },
       "ApprovalActionResponse": {
         "additionalProperties": false,
-        "description": "Synchronous outcome of executing one of the 4 HITL approval actions.",
+        "description": "执行 4 种 HITL 审批动作之一后的同步返回结果。",
         "properties": {
           "action": {
             "$ref": "#/components/schemas/ApprovalAction"
@@ -324,7 +324,7 @@
         "type": "object"
       },
       "ApprovalStatus": {
-        "description": "Lifecycle status of an ApprovalRequest.",
+        "description": "人工审批单（ApprovalRequest）的生命周期状态。",
         "enum": [
           "pending",
           "approved",
@@ -336,7 +336,7 @@
       },
       "ComplianceReviewEventRequest": {
         "additionalProperties": false,
-        "description": "Standard event payload for ingesting a B-side Client ComplianceReview request.",
+        "description": "接入 B 端用工企业合规预审单请求的标准事件载荷。",
         "properties": {
           "client_code": {
             "maxLength": 64,
@@ -432,7 +432,7 @@
       },
       "ComplianceReviewEventResponse": {
         "additionalProperties": false,
-        "description": "Unified response for sync (200 OK) and deferred (202 Accepted) review intake.",
+        "description": "同步（200 OK）与异步延迟（202 Accepted）预审接入的统一响应。",
         "properties": {
           "approval_request_id": {
             "anyOf": [
@@ -676,7 +676,7 @@
         "type": "object"
       },
       "ComplianceReviewStatus": {
-        "description": "Lifecycle status of a Client ComplianceReview.",
+        "description": "用工企业（Client）合规预审单（ComplianceReview）的生命周期状态。",
         "enum": [
           "processing",
           "pending_approval",
@@ -687,7 +687,7 @@
         "type": "string"
       },
       "ComplianceReviewType": {
-        "description": "Submission category for a B-side Client ComplianceReview.",
+        "description": "B 端用工企业（Client）合规预审单（ComplianceReview）的提交类别。",
         "enum": [
           "job_posting",
           "management_script",
@@ -697,7 +697,7 @@
         "type": "string"
       },
       "ComplianceVerdict": {
-        "description": "Compliance assessment verdict for a ComplianceReview.",
+        "description": "合规预审单（ComplianceReview）的合规评估裁决结果。",
         "enum": [
           "pass",
           "pass_with_edits",
@@ -708,7 +708,7 @@
       },
       "ComplianceViolation": {
         "additionalProperties": false,
-        "description": "Structured compliance violation item & remediation suggestion for ComplianceReview.",
+        "description": "面向合规预审单（ComplianceReview）的结构化违规条目与改写建议。",
         "properties": {
           "excerpt": {
             "minLength": 1,
@@ -746,7 +746,7 @@
       },
       "ConfirmWorkThreadRequest": {
         "additionalProperties": false,
-        "description": "Payload for single primary CTA confirmation on a pending WorkThread.",
+        "description": "待确认工作会话（WorkThread）上单一主操作按钮的确认载荷。",
         "properties": {
           "decision_note": {
             "anyOf": [
@@ -777,7 +777,7 @@
       },
       "CopilotDiffItem": {
         "additionalProperties": false,
-        "description": "Before/after compliance rewrite comparison row for ad-hoc pre-review.",
+        "description": "即席合规预审的前后合规改写对比行。",
         "properties": {
           "original": {
             "title": "Original",
@@ -802,7 +802,7 @@
       },
       "CopilotDraftPayload": {
         "additionalProperties": false,
-        "description": "Copyable and editable ad-hoc compliance rewrite card (zero DB write side effects).",
+        "description": "可复制和编辑的即席合规改写卡片（零数据库写副作用）。",
         "properties": {
           "diffs": {
             "items": {
@@ -853,7 +853,7 @@
       },
       "CopilotMessageRequest": {
         "additionalProperties": false,
-        "description": "User message submitted inside a Copilot WorkThread.",
+        "description": "在 Copilot 工作会话（WorkThread）中提交的用户消息。",
         "properties": {
           "content": {
             "maxLength": 6000,
@@ -870,7 +870,7 @@
       },
       "CopilotMessageResponse": {
         "additionalProperties": false,
-        "description": "Updated WorkThreadDetail plus optional copyable ad-hoc compliance draft.",
+        "description": "更新后的 WorkThreadDetail 及可选的可复制即席合规草稿。",
         "properties": {
           "copilot_draft": {
             "anyOf": [
@@ -894,7 +894,7 @@
       },
       "CreateWorkThreadRequest": {
         "additionalProperties": false,
-        "description": "Optional payload to create a new Copilot WorkThread.",
+        "description": "创建新 Copilot 工作会话（WorkThread）的可选请求载荷。",
         "properties": {
           "title": {
             "anyOf": [
@@ -914,7 +914,7 @@
       },
       "EditDiffResult": {
         "additionalProperties": false,
-        "description": "Structured diff between AI original DispositionPlan draft and human final output.",
+        "description": "AI 原始拟议处置方案（DispositionPlan）草稿与人工最终输出之间的结构化差异。",
         "properties": {
           "changed_fields": {
             "items": {
@@ -980,7 +980,7 @@
       },
       "EvidenceCitation": {
         "additionalProperties": false,
-        "description": "Traceable citation supporting a DispositionPlan conclusion (GLOSSARY.md).",
+        "description": "支撑拟议处置方案（DispositionPlan）结论的可追溯证据引证（GLOSSARY.md）。",
         "properties": {
           "record_id": {
             "minLength": 1,
@@ -1023,7 +1023,7 @@
         "type": "object"
       },
       "EvidenceSourceType": {
-        "description": "Authoritative record source backing an EvidenceCitation.",
+        "description": "支撑证据引证（EvidenceCitation）的权威业务记录来源类型。",
         "enum": [
           "ShiftRecord",
           "PayoutItem",
@@ -1035,7 +1035,7 @@
         "type": "string"
       },
       "EvidenceVerificationStatus": {
-        "description": "Deterministic post-guard verification outcome for an EvidenceCitation.",
+        "description": "确定性后置护栏对证据引证（EvidenceCitation）的核验结果状态。",
         "enum": [
           "verified",
           "citation_mismatch"
@@ -1058,7 +1058,7 @@
       },
       "HealthzResponse": {
         "additionalProperties": false,
-        "description": "Pure liveness response (no DB or external dependency checks).",
+        "description": "纯存活探针响应（不检查数据库或外部依赖）。",
         "properties": {
           "app_env": {
             "title": "App Env",
@@ -1088,7 +1088,7 @@
         "type": "object"
       },
       "OutboundOrigin": {
-        "description": "Origin of an immutable OutboundMessage determining mandatory AI disclosure label.",
+        "description": "不可变对外答复（OutboundMessage）的来源标识，用于决定强制 AI 显式标识。",
         "enum": [
           "ai_auto",
           "ai_approved",
@@ -1101,7 +1101,7 @@
       },
       "PreviousViolationCheck": {
         "additionalProperties": false,
-        "description": "Item-by-item remediation verification against a chained prior ComplianceReview.",
+        "description": "针对关联前序合规预审单（ComplianceReview）的逐项整改核验结果。",
         "properties": {
           "note": {
             "minLength": 1,
@@ -1139,7 +1139,7 @@
       },
       "ReadinessCheckResult": {
         "additionalProperties": false,
-        "description": "Single readiness subsystem check result.",
+        "description": "单个就绪子系统的检查结果。",
         "properties": {
           "detail": {
             "title": "Detail",
@@ -1159,7 +1159,7 @@
       },
       "ReadyzResponse": {
         "additionalProperties": false,
-        "description": "Readiness probe payload aggregated across DB, migrations, and static configs.",
+        "description": "跨数据库、迁移状态与静态配置汇总的就绪探针载荷。",
         "properties": {
           "checks": {
             "additionalProperties": {
@@ -1186,7 +1186,7 @@
       },
       "ReopenAmendRequest": {
         "additionalProperties": false,
-        "description": "Append-Only post-closure correction request (`Reopen & Amend`).",
+        "description": "闭环后追加更正（`Reopen & Amend`）的请求载荷。",
         "properties": {
           "amended_reply": {
             "anyOf": [
@@ -1234,7 +1234,7 @@
       },
       "ReopenAmendResponse": {
         "additionalProperties": false,
-        "description": "Outcome of Append-Only Reopen & Amend operation.",
+        "description": "追加更正（`Reopen & Amend`）操作的返回结果。",
         "properties": {
           "actor_role": {
             "$ref": "#/components/schemas/ActorRole"
@@ -1346,7 +1346,7 @@
         "type": "object"
       },
       "RiskLevel": {
-        "description": "Compliance and dispute severity tier determining auto-close vs HITL approval.",
+        "description": "决定自动闭环或人工审批（HITL）路由的合规与争议严重度分级。",
         "enum": [
           "low",
           "medium",
@@ -1357,7 +1357,7 @@
       },
       "SandboxResetResponse": {
         "additionalProperties": false,
-        "description": "Response payload returned after an idempotent Demo Sandbox reset.",
+        "description": "幂等演示沙盒重置完成后返回的响应载荷。",
         "properties": {
           "anchor_date": {
             "format": "date",
@@ -1405,7 +1405,7 @@
       },
       "SandboxScenarioItem": {
         "additionalProperties": false,
-        "description": "Single preset Demo Sandbox scenario exposed read-only for the Event Simulator.",
+        "description": "面向事件模拟器只读暴露的单条预置演示沙盒场景。",
         "properties": {
           "api_endpoint": {
             "enum": [
@@ -1532,7 +1532,7 @@
       },
       "SandboxScenariosResponse": {
         "additionalProperties": false,
-        "description": "Read-only catalog of the 10 preset Demo Sandbox scenarios.",
+        "description": "10 条预置演示沙盒场景的只读目录。",
         "properties": {
           "items": {
             "items": {
@@ -1560,7 +1560,7 @@
       },
       "SendThreadMessageRequest": {
         "additionalProperties": false,
-        "description": "Natural-language conversational action command on a Ticket or ComplianceReview thread.",
+        "description": "服务工单或合规预审单会话上的自然语言对话操作指令。",
         "properties": {
           "content": {
             "maxLength": 6000,
@@ -1577,7 +1577,7 @@
       },
       "StaffLoginRequest": {
         "additionalProperties": false,
-        "description": "Email or phone + password login payload.",
+        "description": "邮箱或手机号 + 密码登录请求载荷。",
         "properties": {
           "account": {
             "maxLength": 128,
@@ -1601,7 +1601,7 @@
       },
       "StaffLogoutResponse": {
         "additionalProperties": false,
-        "description": "Logout confirmation payload.",
+        "description": "登出确认响应载荷。",
         "properties": {
           "ok": {
             "default": true,
@@ -1614,7 +1614,7 @@
       },
       "StaffProfileResponse": {
         "additionalProperties": false,
-        "description": "Authenticated internal staff profile (role determined strictly by server).",
+        "description": "已认证的内部员工资料（角色严格由服务端决定）。",
         "properties": {
           "display_name": {
             "title": "Display Name",
@@ -1655,7 +1655,7 @@
       },
       "SystemInfoResponse": {
         "additionalProperties": false,
-        "description": "Authenticated system runtime summary.",
+        "description": "已鉴权的系统运行时信息摘要。",
         "properties": {
           "app_env": {
             "title": "App Env",
@@ -1698,7 +1698,7 @@
       },
       "TakeoverReplyRequest": {
         "additionalProperties": false,
-        "description": "Human-authored reply finalizing a WorkItem in `human_takeover` status.",
+        "description": "人工撰写的答复内容，用于办结处于 `human_takeover` 状态的处置事项（WorkItem）。",
         "properties": {
           "content": {
             "description": "Human-authored formal reply body.",
@@ -1737,7 +1737,7 @@
       },
       "TakeoverReplyResponse": {
         "additionalProperties": false,
-        "description": "Outcome of submitting a human-authored takeover reply.",
+        "description": "提交人工接管答复后的返回结果。",
         "properties": {
           "actor_role": {
             "$ref": "#/components/schemas/ActorRole"
@@ -1800,7 +1800,7 @@
       },
       "TicketMessageEventRequest": {
         "additionalProperties": false,
-        "description": "Standard event payload for ingesting a Worker Ticket message.",
+        "description": "接入零工服务工单消息的标准事件载荷。",
         "properties": {
           "content": {
             "minLength": 1,
@@ -1869,7 +1869,7 @@
       },
       "TicketMessageEventResponse": {
         "additionalProperties": false,
-        "description": "Unified response returned for both sync (200 OK) and deferred (202 Accepted) intake.",
+        "description": "同步（200 OK）与异步延迟（202 Accepted）接入的统一响应。",
         "properties": {
           "approval_request_id": {
             "anyOf": [
@@ -2059,7 +2059,7 @@
         "type": "object"
       },
       "TicketStatus": {
-        "description": "Lifecycle status of a Worker service Ticket.",
+        "description": "零工（Worker）服务工单（Ticket）的生命周期状态。",
         "enum": [
           "processing",
           "pending_approval",
@@ -2111,7 +2111,7 @@
       },
       "WorkThreadDetail": {
         "additionalProperties": false,
-        "description": "Unified conversation detail for Variant A workspace canvas.",
+        "description": "Variant A 工作空间画布使用的统一会话详情视图。",
         "properties": {
           "assigned_role": {
             "anyOf": [
@@ -2307,7 +2307,7 @@
       },
       "WorkThreadListResponse": {
         "additionalProperties": false,
-        "description": "Role-scoped thread list grouped into pending and recent sections.",
+        "description": "按角色作用域筛选的工作会话列表，分为待办与近期两组。",
         "properties": {
           "pending": {
             "items": {
@@ -2333,7 +2333,7 @@
       },
       "WorkThreadMessageView": {
         "additionalProperties": false,
-        "description": "Single message turn in a WorkThread conversation stream.",
+        "description": "工作会话（WorkThread）对话流中的单条消息轮次。",
         "properties": {
           "action_confirm": {
             "anyOf": [
@@ -2400,7 +2400,7 @@
       },
       "WorkThreadSummary": {
         "additionalProperties": false,
-        "description": "Sidebar thread item under 待你确认 or 近期记录.",
+        "description": "侧边栏「待你确认」或「近期记录」分组下的工作会话条目。",
         "properties": {
           "assigned_role": {
             "anyOf": [
@@ -2511,7 +2511,7 @@
       },
       "WorkspaceActionConfirm": {
         "additionalProperties": false,
-        "description": "Lightweight inline confirmation card driven by backend ActionProposal metadata.",
+        "description": "由后端拟议动作（ActionProposal）元数据驱动的轻量内联确认卡片。",
         "properties": {
           "confirm_label": {
             "title": "Confirm Label",
@@ -2562,7 +2562,7 @@
       },
       "WorkspaceDiffItem": {
         "additionalProperties": false,
-        "description": "Before/after compliance rewrite comparison row.",
+        "description": "合规改写前后对比行。",
         "properties": {
           "original": {
             "title": "Original",
@@ -2587,7 +2587,7 @@
       },
       "WorkspaceDraftView": {
         "additionalProperties": false,
-        "description": "Editable draft card waiting for explicit human confirmation.",
+        "description": "等待人工显式确认的可编辑草稿卡片。",
         "properties": {
           "approval_id": {
             "title": "Approval Id",
@@ -2665,7 +2665,7 @@
       },
       "WorkspaceEvidenceItem": {
         "additionalProperties": false,
-        "description": "Clean business-readable evidence citation (zero raw technical/trace fields).",
+        "description": "清晰业务可读的证据引证（零原始技术/轨迹字段）。",
         "properties": {
           "detail": {
             "title": "Detail",
@@ -2695,7 +2695,7 @@
       },
       "WorkspaceFactCard": {
         "additionalProperties": false,
-        "description": "Structured fact summary card embedded inside an AI message.",
+        "description": "嵌入 AI 消息中的结构化事实摘要卡片。",
         "properties": {
           "items": {
             "items": {
@@ -2717,7 +2717,7 @@
       },
       "WorkspaceFactPair": {
         "additionalProperties": false,
-        "description": "Single key-value pair displayed inside a conversation fact card.",
+        "description": "展示在会话事实卡片中的单个键值对。",
         "properties": {
           "emphasis": {
             "default": false,
@@ -2742,7 +2742,7 @@
       },
       "WorkspaceThreadMutationResponse": {
         "additionalProperties": false,
-        "description": "Unified thread mutation response returning refreshed WorkThreadDetail.",
+        "description": "返回刷新后 WorkThreadDetail 的统一会话变更响应。",
         "properties": {
           "thread": {
             "$ref": "#/components/schemas/WorkThreadDetail"

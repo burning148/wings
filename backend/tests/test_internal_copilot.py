@@ -1,4 +1,4 @@
-"""Real-PostgreSQL HTTP API & read-tool TDD tests for T5 (#32): Internal Free Copilot."""
+"""基于真实 PostgreSQL 的内部自由 Copilot HTTP API 与只读工具 TDD 测试（T5 / #32）。"""
 
 from __future__ import annotations
 
@@ -217,7 +217,7 @@ async def test_internal_read_tools_return_masked_cross_entity_facts(
         session.add_all([cr, plan, appr])
 
     async with session_factory() as session:
-        # 1. search_workers_read_only
+        # 1. 只读检索零工（search_workers_read_only）
         w_env = await search_workers_read_only(session, "顾长安")
         assert w_env.empty_reason is None
         assert len(w_env.data) == 1
@@ -230,7 +230,7 @@ async def test_internal_read_tools_return_masked_cross_entity_facts(
         for raw_pii in ("顾长安", "13800001003", "310115199403030036", "6222020000001003"):
             assert raw_pii not in serialized_w
 
-        # 2. get_worker_recent_shifts_and_payouts (overtime unpaid + unlawful deduction)
+        # 2. 查询零工近期班次与结算（漏算加班 + 违规扣款）
         sp_env = await get_worker_recent_shifts_and_payouts(session, "顾长安", days=7)
         assert sp_env.empty_reason is None
         assert sp_env.data["worker"]["worker_code"] == "WK-SH-003"
@@ -242,11 +242,11 @@ async def test_internal_read_tools_return_masked_cross_entity_facts(
         for raw_pii in ("顾长安", "13800001003", "310115199403030036", "6222020000001003"):
             assert raw_pii not in serialized_sp
 
-        # Missing clock out check on WK-SZ-001 (周景行)
+        # 检查 WK-SZ-001（周景行）的下班缺卡异常
         sz_env = await get_worker_recent_shifts_and_payouts(session, "WK-SZ-001", days=7)
         assert "missing_clock_out" in sz_env.data["anomaly_flags"]
 
-        # 3. get_settlement_batch_summary
+        # 3. 查询结算批次摘要（get_settlement_batch_summary）
         batch_env = await get_settlement_batch_summary(session, "BATCH-SZ-202604-02")
         assert batch_env.empty_reason is None
         assert len(batch_env.data) == 1
@@ -255,7 +255,7 @@ async def test_internal_read_tools_return_masked_cross_entity_facts(
         assert batch_row["four_flow_passed"] is False
         assert batch_row["active_employee_overlap_count"] == 2
 
-        # 4. get_high_risk_pending_overview
+        # 4. 查询高危待审概览（get_high_risk_pending_overview）
         ov_env = await get_high_risk_pending_overview(
             session, staff_role=ActorRole.COMPLIANCE_REVIEWER.value
         )
@@ -294,34 +294,34 @@ async def test_copilot_http_auth_ownership_and_type_guards(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        # Unauthenticated -> 401
+        # 未登录请求 -> 401
         unauth = await client.post(
             "/api/v1/workspace/copilot/WT-NONE/messages",
             json={"content": "hello"},
         )
         assert unauth.status_code == 401
 
-        # CaseSpecialist creates a Copilot thread
+        # 处置专员创建 Copilot 工作会话
         await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
         create_resp = await client.post("/api/v1/workspace/threads")
         assert create_resp.status_code == 201
         thread_id = create_resp.json()["id"]
 
-        # Entity thread cannot be invoked via Copilot endpoint
+        # 业务实体工作会话不可通过 Copilot 端点调用
         entity_post = await client.post(
             "/api/v1/workspace/copilot/tkt-TKT-COP-GUARD-1/messages",
             json={"content": "测试越界"},
         )
         assert entity_post.status_code in (400, 403, 404)
 
-        # Non-existent Copilot thread -> 404
+        # 不存在的 Copilot 工作会话 -> 404
         missing_post = await client.post(
             "/api/v1/workspace/copilot/WT-DOES-NOT-EXIST/messages",
             json={"content": "测试不存在"},
         )
         assert missing_post.status_code == 404
 
-        # ComplianceReviewer cannot post to CaseSpecialist's Copilot thread -> 403
+        # 风控审核员无权向处置专员的 Copilot 工作会话发消息 -> 403
         await client.post("/api/v1/auth/logout")
         await _login(client, account="chen.mo@wings-hr.cn", password="wings-risk-123")
         forbidden_post = await client.post(
@@ -393,7 +393,7 @@ async def test_copilot_factual_lookup_and_adhoc_compliance_with_zero_write_side_
     ) as client:
         await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
 
-        # Thread 1: Cross-entity Worker attendance & payout factual lookup
+        # 会话 1：跨实体零工考勤与结算事实查证
         t1_id = (await client.post("/api/v1/workspace/threads")).json()["id"]
         q1 = "查一下顾长安近 7 天在浦东门店的考勤和扣款明细"
         r1 = await client.post(
@@ -432,7 +432,7 @@ async def test_copilot_factual_lookup_and_adhoc_compliance_with_zero_write_side_
         ):
             assert forbidden not in serialized1
 
-        # Thread 2: Ad-hoc ComplianceRule pre-screen & compliant rewrite
+        # 会话 2：即席合规规则预筛与合规改写
         t2_id = (await client.post("/api/v1/workspace/threads")).json()["id"]
         q2 = "帮我审一下这段招聘启事：限35岁以下男性，入职押3天工资，日薪220元"
         r2 = await client.post(
@@ -449,7 +449,7 @@ async def test_copilot_factual_lookup_and_adhoc_compliance_with_zero_write_side_
         assert "限35岁以下男性" not in draft2["rewritten_text"]
         assert any(ev["label"] == "合规规则" for ev in body2["thread"]["evidence_items"])
 
-        # Reloading / revisiting Thread 2 must restore copilot_draft from persisted JSONB
+        # 重新加载会话 2 必须从持久化的 JSONB 中恢复 copilot_draft
         reload_t2 = await client.get(f"/api/v1/workspace/threads/{t2_id}")
         assert reload_t2.status_code == 200
         reloaded_draft = reload_t2.json()["copilot_draft"]
@@ -458,7 +458,7 @@ async def test_copilot_factual_lookup_and_adhoc_compliance_with_zero_write_side_
         assert reloaded_draft["diffs"] == draft2["diffs"]
         assert reloaded_draft["rewritten_text"] == draft2["rewritten_text"]
 
-        # Thread 3: High-risk pending overview
+        # 会话 3：高危待审事项概览
         t3_id = (await client.post("/api/v1/workspace/threads")).json()["id"]
         q3 = "今天还有哪些高危争议或拦截事项需要优先拍板？"
         r3 = await client.post(
@@ -472,7 +472,7 @@ async def test_copilot_factual_lookup_and_adhoc_compliance_with_zero_write_side_
         assert ai_msg3["fact_summary_card"] is not None
         assert "1" in json.dumps(ai_msg3["fact_summary_card"], ensure_ascii=False)
 
-    # Verify ZERO mutations across all business ledger & outbound tables
+    # 验证所有业务台账与对外答复表均零写入变更
     async with session_factory() as session:
         counts_after = await _snapshot_table_counts(session)
     assert counts_after == counts_before
@@ -483,7 +483,7 @@ async def test_copilot_supports_scripted_fake_adapter_and_resilient_fallback(
 ) -> None:
     db_url, _ = copilot_db
 
-    # 1. Scripted FakeLLMProviderAdapter calling search_workers_read_only then returning JSON
+    # 1. 脚本化 FakeLLMProviderAdapter 先调用只读工具再返回结构化 JSON
     scripted_adapter = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
@@ -540,8 +540,8 @@ async def test_copilot_supports_scripted_fake_adapter_and_resilient_fallback(
         assert "BATCH-SZ-202604-02" in data["thread"]["messages"][1]["text"]
         assert len(scripted_adapter.recorded_invocations) >= 1
 
-        # 2. Script queue is now empty -> FakeLLMProviderAdapter raises ProviderCallError
-        #    Copilot must gracefully fall back to deterministic read-only synthesis (never 500!)
+        # 2. 脚本队列耗尽 -> FakeLLMProviderAdapter 抛出 ProviderCallError
+        #    Copilot 必须优雅降级为确定性只读综合回复（绝不返回 500！）
         resp2 = await client.post(
             f"/api/v1/workspace/copilot/{tid}/messages",
             json={"content": "顺便帮我审一下这段文案：急招兼职，限女性，入职交200元押金"},
@@ -557,7 +557,7 @@ async def test_copilot_risk_floor_monotonicity_trace_spend_and_otel(
 ) -> None:
     db_url, session_factory = copilot_db
     exporter = InMemoryTelemetryExporter()
-    # LLM attempts to downgrade a HIGH-risk redline ad-hoc posting to LOW with empty diffs
+    # LLM 试图将高危红线即席文本降级为 LOW 且置空 diffs
     downgrade_adapter = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
@@ -595,7 +595,7 @@ async def test_copilot_risk_floor_monotonicity_trace_spend_and_otel(
         assert draft["risk_level"] == "high"
         assert draft["verdict"] == "block"
 
-    # Verify AgentRunTraceRecord + PostgresSpendReader + OTel span emission
+    # 验证 AgentRunTraceRecord、PostgresSpendReader 与 OTel Span 发射
     async with session_factory() as session:
         traces = (
             (

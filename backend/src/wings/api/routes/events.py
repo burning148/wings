@@ -1,4 +1,4 @@
-"""Thin event ingestion HTTP routes (ticket-messages & compliance-reviews, zero SQL)."""
+"""轻量级事件接入 HTTP 路由（服务工单消息与合规预审单事件，零 SQL）。"""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ def build_events_router(
     get_compliance_intake: Callable[[], ComplianceReviewIntakeService],
     verify_token: Callable[[Request], Awaitable[None]],
 ) -> APIRouter:
-    """Create the thin standard event ingestion router."""
+    """创建轻量级标准事件接入路由。"""
     router = APIRouter(prefix="/api/v1/events", tags=["events"])
 
     @router.post(

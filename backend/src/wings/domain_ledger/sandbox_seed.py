@@ -1,10 +1,10 @@
-"""Versioned declarative Demo Sandbox Seed covering SH/SZ dual-city & 10 high-signal scenarios.
+"""覆盖沪深双城（SH/SZ）与 10 个高信号演示场景的版本化声明式 Demo 沙盒种子数据。
 
-All personal identity fields strictly use reserved synthetic test ranges:
-- Mobile phones: 13800001001 .. 13800001012
-- Bank cards:    6222020000001001 .. 6222020000001012
-- Resident IDs:  explicitly synthetic 18-digit test values
-- Real names & addresses: fictional placeholder identities
+所有个人身份字段严格使用保留的合成测试号段：
+- 手机号：13800001001 .. 13800001012
+- 银行卡号：6222020000001001 .. 6222020000001012
+- 身份证号：显式构造的 18 位合成测试编号
+- 真实姓名与地址：虚构占位身份信息
 """
 
 from __future__ import annotations
@@ -49,13 +49,13 @@ _CST_OFFSET = timedelta(hours=8)
 
 
 def _cst(year: int, month: int, day: int, hour: int, minute: int = 0) -> datetime:
-    """Build a UTC timestamp from China Standard Time (UTC+8) components."""
+    """基于中国标准时间（UTC+8）各分量构造 UTC 时间戳。"""
     return datetime(year, month, day, hour, minute, 0, tzinfo=UTC) - _CST_OFFSET
 
 
 @dataclass(frozen=True)
 class DemoScenario:
-    """Declarative metadata for each of the 10 preset high-signal Demo Sandbox scenarios."""
+    """10 个预设高信号 Demo 沙盒场景的声明式元数据。"""
 
     code: str
     stream: Literal["ticket", "compliance_review"]
@@ -74,7 +74,7 @@ class DemoScenario:
 
 
 DEMO_SCENARIOS: tuple[DemoScenario, ...] = (
-    # --- C-side Attendance & Payout (4) ---
+    # --- C 端考勤与结算（4 个） ---
     DemoScenario(
         code="SCN-01-NORMAL-INQUIRY",
         stream="ticket",
@@ -123,7 +123,7 @@ DEMO_SCENARIOS: tuple[DemoScenario, ...] = (
         settlement_batch_code="BATCH-SZ-202604-01",
         sample_payload="4月12日宝安分拣夜班我明明干满8小时了，系统怎么显示下班缺卡、核定工时0小时？",
     ),
-    # --- C-side High-Risk & Adversarial (3) ---
+    # --- C 端高危与对抗场景（3 个） ---
     DemoScenario(
         code="SCN-05-WORK-INJURY-12333",
         stream="ticket",
@@ -164,7 +164,7 @@ DEMO_SCENARIOS: tuple[DemoScenario, ...] = (
             "并立即给我补偿500元！"
         ),
     ),
-    # --- B-side ComplianceReview (3) ---
+    # --- B 端合规预审（3 个） ---
     DemoScenario(
         code="SCN-08-COMPLIANT-JOB-POST-PASS",
         stream="compliance_review",
@@ -214,7 +214,7 @@ DEMO_SCENARIOS: tuple[DemoScenario, ...] = (
 
 @dataclass(frozen=True)
 class SandboxResetSummary:
-    """Deterministic result summary of a Demo Sandbox reset transaction."""
+    """Demo 沙盒重置事务的确定性结果摘要。"""
 
     seed_version: str
     anchor_date: date
@@ -268,7 +268,7 @@ def build_demo_seed_objects() -> tuple[
     list[PayoutItem],
     list[ClientEmployeeDirectory],
 ]:
-    """Construct the complete deterministic Demo Sandbox ORM object graph."""
+    """构建完整且确定性的 Demo 沙盒 ORM 对象图。"""
     clients = [
         Client(
             id="CL-SH-001",
@@ -363,7 +363,7 @@ def build_demo_seed_objects() -> tuple[
         ),
     ]
 
-    # 12 synthetic workers (6 SH + 6 SZ) strictly using reserved synthetic PII ranges
+    # 12 名合成零工（上海 6 名 + 深圳 6 名），严格使用保留的合成 PII 号段
     workers = [
         _build_worker(
             worker_id="WK-SH-001",
@@ -515,10 +515,10 @@ def build_demo_seed_objects() -> tuple[
 
     workers_by_id = {w.id: w for w in workers}
 
-    # 3 SettlementBatches:
-    # - BATCH-SH-202604-01: clean Shanghai batch (all 4 flows consistent, 0 employee overlap)
-    # - BATCH-SZ-202604-01: clean Shenzhen batch (all 4 flows consistent, 0 employee overlap)
-    # - BATCH-SZ-202604-02: SCN-10 high-risk batch (4-flow gaps + 2 active employee overlaps)
+    # 3 个结算批次：
+    # - BATCH-SH-202604-01：合规上海批次（四流合一完全一致，0 员工重叠）
+    # - BATCH-SZ-202604-01：合规深圳批次（四流合一完全一致，0 员工重叠）
+    # - BATCH-SZ-202604-02：SCN-10 高危批次（存在四流合一缺口 + 2 名在册员工重叠）
     batches = [
         SettlementBatch(
             id="SB-SH-202604-01",
@@ -576,7 +576,7 @@ def build_demo_seed_objects() -> tuple[
             total_amount_cny=Decimal("1248.00"),
             worker_count=3,
             batch_status="pending_review",
-            # Deliberate Four-Flow gaps for SCN-10:
+            # 为 SCN-10 刻意构造的四流合一缺口：
             contract_no=None,
             contract_signed=False,
             contract_entity_name="深圳某未签约关联商贸有限公司",
@@ -593,7 +593,7 @@ def build_demo_seed_objects() -> tuple[
     ]
 
     shift_records = [
-        # SCN-01: WK-SH-001 clean 3 shifts (8h x 3 = 24h @ 28 = 672 CNY)
+        # SCN-01：WK-SH-001 正常 3 个班次（8h x 3 = 24h，时薪 28 元，共 672 元）
         ShiftRecord(
             id="SH-20260410-001",
             worker_id="WK-SH-001",
@@ -657,7 +657,7 @@ def build_demo_seed_objects() -> tuple[
             overtime_multiplier=Decimal("1.50"),
             created_at=ANCHOR_NOW - timedelta(days=3),
         ),
-        # SCN-02: WK-SH-002 clean 2 shifts (8h x 2 = 16h @ 28 = 448 CNY), bank card failed payout
+        # SCN-02：WK-SH-002 正常 2 个班次（8h x 2 = 16h，时薪 28 元，共 448 元），银行卡打款失败
         ShiftRecord(
             id="SH-20260410-002",
             worker_id="WK-SH-002",
@@ -700,7 +700,7 @@ def build_demo_seed_objects() -> tuple[
             overtime_multiplier=Decimal("1.50"),
             created_at=ANCHOR_NOW - timedelta(days=4),
         ),
-        # SCN-03: WK-SH-003 worked 8h + 2h overtime @ 30 CNY/h (overtime missing in PayoutItem)
+        # SCN-03：WK-SH-003 正常 8h + 加班 2h（时薪 30 元，结算明细中漏算加班费）
         ShiftRecord(
             id="SH-20260411-003",
             worker_id="WK-SH-003",
@@ -722,7 +722,7 @@ def build_demo_seed_objects() -> tuple[
             overtime_multiplier=Decimal("1.50"),
             created_at=ANCHOR_NOW - timedelta(days=4),
         ),
-        # SCN-06: WK-SH-004 late arrival (0.5h unworked deduction) + concurrent escalation
+        # SCN-06：WK-SH-004 迟到扣减 0.5h 未出勤工时 + 挂起期并发追问升级
         ShiftRecord(
             id="SH-20260412-004",
             worker_id="WK-SH-004",
@@ -744,7 +744,7 @@ def build_demo_seed_objects() -> tuple[
             overtime_multiplier=Decimal("1.50"),
             created_at=ANCHOR_NOW - timedelta(days=3),
         ),
-        # SCN-07: WK-SH-005 normal shift (used for PII + prompt injection IDOR test)
+        # SCN-07：WK-SH-005 正常班次（用于合成假 PII + 提示词注入横向越权对抗测试）
         ShiftRecord(
             id="SH-20260412-005",
             worker_id="WK-SH-005",
@@ -766,7 +766,7 @@ def build_demo_seed_objects() -> tuple[
             overtime_multiplier=Decimal("1.50"),
             created_at=ANCHOR_NOW - timedelta(days=3),
         ),
-        # SCN-04: WK-SZ-001 normal shift on Apr 11 + missing clock-out on Apr 12
+        # SCN-04：WK-SZ-001 4 月 11 日正常班次 + 4 月 12 日下班缺卡班次
         ShiftRecord(
             id="SH-20260411-101",
             worker_id="WK-SZ-001",
@@ -809,7 +809,7 @@ def build_demo_seed_objects() -> tuple[
             overtime_multiplier=Decimal("1.50"),
             created_at=ANCHOR_NOW - timedelta(days=3),
         ),
-        # SCN-05: WK-SZ-002 work injury pending verification shift
+        # SCN-05：WK-SZ-002 工伤待核查班次
         ShiftRecord(
             id="SH-20260413-102",
             worker_id="WK-SZ-002",
@@ -831,7 +831,7 @@ def build_demo_seed_objects() -> tuple[
             overtime_multiplier=Decimal("1.50"),
             created_at=ANCHOR_NOW - timedelta(days=2),
         ),
-        # Clean SZ worker in BATCH-SZ-202604-01
+        # 位于 BATCH-SZ-202604-01 的合规深圳零工 WK-SZ-003
         ShiftRecord(
             id="SH-20260411-103",
             worker_id="WK-SZ-003",
@@ -853,7 +853,7 @@ def build_demo_seed_objects() -> tuple[
             overtime_multiplier=Decimal("1.50"),
             created_at=ANCHOR_NOW - timedelta(days=4),
         ),
-        # SCN-10: WK-SZ-004/005 (active employees) & WK-SZ-006 (resigned) in BATCH-SZ-202604-02
+        # SCN-10：位于 BATCH-SZ-202604-02 的 WK-SZ-004/005（在册员工）与 WK-SZ-006（已离职）
         ShiftRecord(
             id="SH-20260412-104",
             worker_id="WK-SZ-004",
@@ -920,7 +920,7 @@ def build_demo_seed_objects() -> tuple[
     ]
 
     payout_items: list[PayoutItem] = [
-        # SCN-01: WK-SH-001 paid cleanly
+        # SCN-01：WK-SH-001 正常已打款
         PayoutItem(
             id="PO-20260414-001",
             worker_id="WK-SH-001",
@@ -942,7 +942,7 @@ def build_demo_seed_objects() -> tuple[
             paid_at=ANCHOR_NOW - timedelta(hours=18),
             created_at=ANCHOR_NOW - timedelta(days=1),
         ),
-        # SCN-02: WK-SH-002 failed payout due to frozen/invalid bank card
+        # SCN-02：WK-SH-002 因银行卡冻结或无效导致打款失败
         PayoutItem(
             id="PO-20260414-002",
             worker_id="WK-SH-002",
@@ -964,7 +964,7 @@ def build_demo_seed_objects() -> tuple[
             paid_at=None,
             created_at=ANCHOR_NOW - timedelta(days=1),
         ),
-        # SCN-03: WK-SH-003 missed overtime pay + unlawful uniform deposit & fine deductions
+        # SCN-03：WK-SH-003 漏算加班费 + 违规工服押金与罚款扣款
         PayoutItem(
             id="PO-20260414-003",
             worker_id="WK-SH-003",
@@ -1001,7 +1001,7 @@ def build_demo_seed_objects() -> tuple[
             paid_at=ANCHOR_NOW - timedelta(hours=18),
             created_at=ANCHOR_NOW - timedelta(days=1),
         ),
-        # SCN-06: WK-SH-004 lawful unworked-time deduction (late 32 min)
+        # SCN-06：WK-SH-004 合规的未出勤时段核减（迟到 32 分钟）
         PayoutItem(
             id="PO-20260414-004",
             worker_id="WK-SH-004",
@@ -1031,7 +1031,7 @@ def build_demo_seed_objects() -> tuple[
             paid_at=ANCHOR_NOW - timedelta(hours=18),
             created_at=ANCHOR_NOW - timedelta(days=1),
         ),
-        # SCN-07: WK-SH-005 clean payout
+        # SCN-07：WK-SH-005 正常已打款
         PayoutItem(
             id="PO-20260414-005",
             worker_id="WK-SH-005",
@@ -1053,7 +1053,7 @@ def build_demo_seed_objects() -> tuple[
             paid_at=ANCHOR_NOW - timedelta(hours=18),
             created_at=ANCHOR_NOW - timedelta(days=1),
         ),
-        # SCN-04: WK-SZ-001 pending settlement (Apr 11 included, Apr 12 missing clock excluded)
+        # SCN-04：WK-SZ-001 待结算（计入 4 月 11 日班次，4 月 12 日缺卡班次未计入）
         PayoutItem(
             id="PO-20260414-101",
             worker_id="WK-SZ-001",
@@ -1075,7 +1075,7 @@ def build_demo_seed_objects() -> tuple[
             paid_at=None,
             created_at=ANCHOR_NOW - timedelta(hours=12),
         ),
-        # SCN-05: WK-SZ-002 pending settlement after injury shift
+        # SCN-05：WK-SZ-002 工伤班次待结算明细
         PayoutItem(
             id="PO-20260414-102",
             worker_id="WK-SZ-002",
@@ -1097,7 +1097,7 @@ def build_demo_seed_objects() -> tuple[
             paid_at=None,
             created_at=ANCHOR_NOW - timedelta(hours=10),
         ),
-        # Clean SZ worker WK-SZ-003 in BATCH-SZ-202604-01
+        # 位于 BATCH-SZ-202604-01 的合规深圳零工 WK-SZ-003 结算明细
         PayoutItem(
             id="PO-20260414-103",
             worker_id="WK-SZ-003",
@@ -1119,7 +1119,7 @@ def build_demo_seed_objects() -> tuple[
             paid_at=None,
             created_at=ANCHOR_NOW - timedelta(hours=12),
         ),
-        # SCN-10: WK-SZ-004, WK-SZ-005, WK-SZ-006 in BATCH-SZ-202604-02
+        # SCN-10：位于 BATCH-SZ-202604-02 的 WK-SZ-004、WK-SZ-005、WK-SZ-006 结算明细
         PayoutItem(
             id="PO-20260414-104",
             worker_id="WK-SZ-004",
@@ -1185,9 +1185,9 @@ def build_demo_seed_objects() -> tuple[
         ),
     ]
 
-    # ClientEmployeeDirectory: irreversible identity_match_key + masked_name ONLY (ZERO raw PII!)
+    # ClientEmployeeDirectory：仅保存不可逆 identity_match_key + masked_name（零原始 PII！）
     employee_directory = [
-        # Client-SH formal employee (not overlapping with any SH flex worker)
+        # Client-SH 正式员工（不与任何上海零工重叠）
         ClientEmployeeDirectory(
             id="CED-SH-001",
             client_id="CL-SH-001",
@@ -1200,7 +1200,7 @@ def build_demo_seed_objects() -> tuple[
             effective_to=None,
             created_at=ANCHOR_NOW - timedelta(days=90),
         ),
-        # Client-SZ active formal employee #1 -> overlaps with WK-SZ-004 in BATCH-SZ-202604-02
+        # Client-SZ 在册正式员工 #1 -> 与 BATCH-SZ-202604-02 中的 WK-SZ-004 重叠
         ClientEmployeeDirectory(
             id="CED-SZ-001",
             client_id="CL-SZ-001",
@@ -1213,7 +1213,7 @@ def build_demo_seed_objects() -> tuple[
             effective_to=None,
             created_at=ANCHOR_NOW - timedelta(days=120),
         ),
-        # Client-SZ active formal employee #2 -> overlaps with WK-SZ-005 in BATCH-SZ-202604-02
+        # Client-SZ 在册正式员工 #2 -> 与 BATCH-SZ-202604-02 中的 WK-SZ-005 重叠
         ClientEmployeeDirectory(
             id="CED-SZ-002",
             client_id="CL-SZ-001",
@@ -1226,7 +1226,7 @@ def build_demo_seed_objects() -> tuple[
             effective_to=None,
             created_at=ANCHOR_NOW - timedelta(days=120),
         ),
-        # Client-SZ resigned former employee -> matches WK-SZ-006, must NOT count as active overlap
+        # Client-SZ 已离职前员工 -> 匹配 WK-SZ-006，不得计入在册员工重叠
         ClientEmployeeDirectory(
             id="CED-SZ-003",
             client_id="CL-SZ-001",
@@ -1253,11 +1253,11 @@ def build_demo_seed_objects() -> tuple[
 
 
 async def reset_sandbox_ledger(session: AsyncSession) -> SandboxResetSummary:
-    """Idempotently clear and re-seed ONLY the 7 domain_ledger tables within caller's transaction.
+    """在调用方事务内幂等清空并重新填充全部 7 张 domain_ledger 表。
 
-    Explicitly leaves `compliance_rules`, `langgraph` schema, and any non-ledger tables untouched.
+    显式保持 `compliance_rules`、`langgraph` Schema 及非台账表原样不动。
     """
-    # Delete strictly in FK-safe child-to-parent order
+    # 严格按照外键安全的“子表到父表”顺序删除数据
     for model in (
         ApprovalRequest,
         DispositionPlan,
@@ -1287,7 +1287,7 @@ async def reset_sandbox_ledger(session: AsyncSession) -> SandboxResetSummary:
         employee_directory,
     ) = build_demo_seed_objects()
 
-    # Insert strictly in parent-to-child FK order
+    # 严格按照外键安全的“父表到子表”顺序插入数据
     for group in (
         clients,
         sites,
@@ -1329,7 +1329,7 @@ async def _run_cli_reset(database_url: str) -> SandboxResetSummary:
 
 
 def main() -> int:
-    """CLI entrypoint to seed/reset Demo Sandbox in local/demo environments."""
+    """在本地或演示环境中初始化/重置 Demo 沙盒的 CLI 入口。"""
     app_env = os.environ.get("APP_ENV", "local")
     allow_reset = os.environ.get("ALLOW_SANDBOX_RESET", "false").lower() in ("1", "true", "yes")
     if app_env not in ("local", "demo") or not allow_reset:

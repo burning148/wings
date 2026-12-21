@@ -1,4 +1,4 @@
-"""Behavior tests for wings.shared.PiiRedactor (irreversible strong-identity PII masking)."""
+"""wings.shared.PiiRedactor（不可逆强身份 PII 脱敏）的行为测试。"""
 
 from wings.shared import PiiRedactor
 
@@ -46,7 +46,7 @@ def test_redacts_detailed_address_but_preserves_city_jurisdiction() -> None:
     assert "高新南一道9号" not in redacted
     assert "501室" not in redacted
     assert redacted.count("[ADDRESS_REDACTED]") == 2
-    # City jurisdictions required for ComplianceRule filtering must remain intact
+    # 用于 ComplianceRule 过滤的城市管辖区必须保持完整
     assert "上海市" in redacted
     assert "深圳市" in redacted
 
@@ -86,11 +86,11 @@ def test_redact_payload_recursively_without_mutating_input() -> None:
 
     redacted = redactor.redact_payload(payload, known_names=("张伟",))
 
-    # Original payload untouched
+    # 原始载荷保持未被修改
     assert payload["worker_name"] == "张伟"
     assert payload["phone"] == "13800001234"
 
-    # Redacted payload contains zero raw PII
+    # 脱敏后的载荷不含任何原始 PII
     serialized = str(redacted)
     for secret in (
         "张伟",

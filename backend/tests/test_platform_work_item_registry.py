@@ -1,4 +1,4 @@
-"""Unit tests for wings.platform.hitl.WorkItemRegistry and WorkItemPlugin contract (ADR-0008)."""
+"""wings.platform.hitl.WorkItemRegistry 与 WorkItemPlugin 契约的单元测试（ADR-0008）。"""
 
 from __future__ import annotations
 

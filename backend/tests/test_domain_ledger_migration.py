@@ -1,4 +1,4 @@
-"""Integration tests for domain_ledger Alembic migration (20260401_0002) on real PostgreSQL."""
+"""domain_ledger Alembic 迁移（20260401_0002）真实 PostgreSQL 集成测试。"""
 
 from __future__ import annotations
 
@@ -67,7 +67,7 @@ def test_alembic_0002_creates_all_seven_domain_ledger_tables_in_public_schema() 
         found_tables = {row[0] for row in table_rows}
         assert found_tables == EXPECTED_LEDGER_TABLES
 
-        # Verify key columns for ShiftRecord, PayoutItem, SettlementBatch, ClientEmployeeDirectory
+        # 验证班次记录、结算明细、结算批次与用工企业员工名册的关键字段
         column_rows = conn.execute(
             """
             SELECT table_name, column_name

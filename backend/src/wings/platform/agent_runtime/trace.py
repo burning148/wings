@@ -1,4 +1,4 @@
-"""Unified run metrics accumulation, trace persistence, and OTel span export (ADR-0009)."""
+"""统一运行指标累计、轨迹持久化与 OTel Span 导出（ADR-0009）。"""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def _empty_spans() -> list[dict[str, Any]]:
 
 @dataclass
 class RunMetricsAccumulator:
-    """Mutable per-run metrics & redacted step spans collected by AgentLoopRunner."""
+    """由 AgentLoopRunner 收集的可变单次运行指标与脱敏步骤 Span。"""
 
     ttft_ms: int = 0
     input_tokens: int = 0
@@ -52,7 +52,7 @@ class RunMetricsAccumulator:
         start_ns: int,
         end_ns: int,
     ) -> None:
-        """Accumulate usage/cost/latency and append an LLM step span."""
+        """累计用量/费用/延迟并追加一条 LLM 步骤 Span。"""
         if self.ttft_ms == 0 and resp.ttft_ms > 0:
             self.ttft_ms = resp.ttft_ms
         self.estimated_cost_cny += resp.estimated_cost_cny
@@ -82,7 +82,7 @@ class RunMetricsAccumulator:
         start_ns: int,
         end_ns: int,
     ) -> None:
-        """Accumulate usage/cost from 3-stage structured output extraction."""
+        """累计 3 阶段结构化输出提取的用量与费用。"""
         self.estimated_cost_cny += struct_resp.total_estimated_cost_cny
         for s_resp in struct_resp.stage_responses:
             if self.ttft_ms == 0 and s_resp.ttft_ms > 0:
@@ -117,7 +117,7 @@ class RunMetricsAccumulator:
         summary: str,
         snapshot: Mapping[str, Any] | None = None,
     ) -> None:
-        """Append a redacted tool execution or policy gate span."""
+        """追加一条已脱敏的工具执行或策略闸门 Span。"""
         span: dict[str, Any] = {
             "name": f"tool:{tool_name}",
             "status": "ok" if ok else "error",
@@ -140,7 +140,7 @@ class RunMetricsAccumulator:
         *,
         extra: Mapping[str, Any] | None = None,
     ) -> None:
-        """Append a structured error or circuit-breaker span."""
+        """追加一条结构化错误或熔断器 Span。"""
         now_ns = time.time_ns()
         span: dict[str, Any] = {
             "name": name,
@@ -154,12 +154,12 @@ class RunMetricsAccumulator:
         self.step_spans.append(span)
 
     def elapsed_ms(self) -> int:
-        """Return total elapsed wall-clock milliseconds since accumulator creation."""
+        """返回自累计器创建以来的总挂钟耗时（毫秒）。"""
         return max(int((time.time_ns() - self.started_at_ns) / 1_000_000), 0)
 
 
 class TraceRecorder:
-    """Persist redacted AgentRunTrace to PostgreSQL and export OTel spans."""
+    """将已脱敏的 AgentRunTrace 持久化到 PostgreSQL 并导出 OTel Span。"""
 
     def __init__(
         self,
@@ -186,7 +186,7 @@ class TraceRecorder:
         idempotency_key: IdempotencyKey,
         known_names: Sequence[str] = (),
     ) -> AgentRunTraceRecord:
-        """Append an AgentRunTrace on the caller's session and export redacted OTel spans."""
+        """在调用方会话上追加一条 AgentRunTrace 并导出脱敏后的 OTel Span。"""
         total_ms = metrics.elapsed_ms()
         record = await self._audit_repo.append_agent_run_trace(
             session,

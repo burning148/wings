@@ -1,9 +1,9 @@
-"""Unified CLI entrypoint for Wings offline evaluation suites (`uv run eval`).
+"""Wings 离线评测套件统一 CLI 入口（`uv run eval`）。
 
-Supports:
-- `--suite deterministic`: L1 deterministic + L3 multi-turn + frozen-snapshot regressions (¥0.00)
-- `--suite live-smoke`: L2 15-20 case golden smoke subset with cross-family LLM-as-a-Judge
-- `--suite live-full`: L2 60-80 case full golden release gate (single-provider or `--matrix`)
+支持模式：
+- `--suite deterministic`：L1 确定性 + L3 多轮对话 + 冻结快照回归（¥0.00）
+- `--suite live-smoke`：L2 15-20 条黄金 Smoke 子集，配合跨家族 LLM-as-a-Judge
+- `--suite live-full`：L2 60-80 条全量黄金发布门禁（单供应商或 `--matrix` 双供应商矩阵）
 """
 
 from __future__ import annotations
@@ -152,7 +152,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the requested eval suite, write JSON/Markdown reports, and exit non-zero on failure."""
+    """执行指定的评测套件，输出 JSON/Markdown 报告，失败时以非零状态码退出。"""
     _ensure_windows_selector_loop()
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -239,7 +239,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.judge_provider is not None
             else default_cross_family_judge(cand_prov)
         )
-        # Fail fast synchronously on same-family self-eval violation
+        # 同家族自评违规时同步快速失败
         assert_cross_family_judge(candidate_provider=cand_prov, judge_provider=judge_prov)
 
         live_report = asyncio.run(

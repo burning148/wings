@@ -402,13 +402,13 @@ export interface components {
     schemas: {
         /**
          * ActorRole
-         * @description Internal workbench operator role enforcing approval boundaries.
+         * @description 限定人工审批权限边界的内部工作台操作员岗位角色。
          * @enum {string}
          */
         ActorRole: "CaseSpecialist" | "ComplianceReviewer";
         /**
          * AgUiRunRequest
-         * @description Request payload to drive a deferred Ticket or ComplianceReview run via AG-UI SSE.
+         * @description 通过 AG-UI SSE 驱动延迟执行的服务工单或合规预审单轮次的请求载荷。
          */
         AgUiRunRequest: {
             /** Entity Id */
@@ -426,13 +426,13 @@ export interface components {
         };
         /**
          * ApprovalAction
-         * @description Operator review action on a pending ApprovalRequest.
+         * @description 操作员针对待审人工审批单（ApprovalRequest）执行的审批动作。
          * @enum {string}
          */
         ApprovalAction: "approve" | "edit_and_approve" | "reject_and_takeover" | "escalate";
         /**
          * ApprovalActionRequest
-         * @description Unified request payload for all 4 synchronous HITL approval actions.
+         * @description 覆盖全部 4 种同步 HITL 审批动作的统一请求载荷。
          */
         ApprovalActionRequest: {
             action: components["schemas"]["ApprovalAction"];
@@ -471,7 +471,7 @@ export interface components {
         };
         /**
          * ApprovalActionResponse
-         * @description Synchronous outcome of executing one of the 4 HITL approval actions.
+         * @description 执行 4 种 HITL 审批动作之一后的同步返回结果。
          */
         ApprovalActionResponse: {
             action: components["schemas"]["ApprovalAction"];
@@ -515,13 +515,13 @@ export interface components {
         };
         /**
          * ApprovalStatus
-         * @description Lifecycle status of an ApprovalRequest.
+         * @description 人工审批单（ApprovalRequest）的生命周期状态。
          * @enum {string}
          */
         ApprovalStatus: "pending" | "approved" | "edited_approved" | "rejected_takeover";
         /**
          * ComplianceReviewEventRequest
-         * @description Standard event payload for ingesting a B-side Client ComplianceReview request.
+         * @description 接入 B 端用工企业合规预审单请求的标准事件载荷。
          */
         ComplianceReviewEventRequest: {
             /** Client Code */
@@ -548,7 +548,7 @@ export interface components {
         };
         /**
          * ComplianceReviewEventResponse
-         * @description Unified response for sync (200 OK) and deferred (202 Accepted) review intake.
+         * @description 同步（200 OK）与异步延迟（202 Accepted）预审接入的统一响应。
          */
         ComplianceReviewEventResponse: {
             /** Approval Request Id */
@@ -619,25 +619,25 @@ export interface components {
         };
         /**
          * ComplianceReviewStatus
-         * @description Lifecycle status of a Client ComplianceReview.
+         * @description 用工企业（Client）合规预审单（ComplianceReview）的生命周期状态。
          * @enum {string}
          */
         ComplianceReviewStatus: "processing" | "pending_approval" | "completed" | "human_takeover";
         /**
          * ComplianceReviewType
-         * @description Submission category for a B-side Client ComplianceReview.
+         * @description B 端用工企业（Client）合规预审单（ComplianceReview）的提交类别。
          * @enum {string}
          */
         ComplianceReviewType: "job_posting" | "management_script" | "settlement_batch";
         /**
          * ComplianceVerdict
-         * @description Compliance assessment verdict for a ComplianceReview.
+         * @description 合规预审单（ComplianceReview）的合规评估裁决结果。
          * @enum {string}
          */
         ComplianceVerdict: "pass" | "pass_with_edits" | "block";
         /**
          * ComplianceViolation
-         * @description Structured compliance violation item & remediation suggestion for ComplianceReview.
+         * @description 面向合规预审单（ComplianceReview）的结构化违规条目与改写建议。
          */
         ComplianceViolation: {
             /** Excerpt */
@@ -652,7 +652,7 @@ export interface components {
         };
         /**
          * ConfirmWorkThreadRequest
-         * @description Payload for single primary CTA confirmation on a pending WorkThread.
+         * @description 待确认工作会话（WorkThread）上单一主操作按钮的确认载荷。
          */
         ConfirmWorkThreadRequest: {
             /** Decision Note */
@@ -662,7 +662,7 @@ export interface components {
         };
         /**
          * CopilotDiffItem
-         * @description Before/after compliance rewrite comparison row for ad-hoc pre-review.
+         * @description 即席合规预审的前后合规改写对比行。
          */
         CopilotDiffItem: {
             /** Original */
@@ -674,7 +674,7 @@ export interface components {
         };
         /**
          * CopilotDraftPayload
-         * @description Copyable and editable ad-hoc compliance rewrite card (zero DB write side effects).
+         * @description 可复制和编辑的即席合规改写卡片（零数据库写副作用）。
          */
         CopilotDraftPayload: {
             /** Diffs */
@@ -696,7 +696,7 @@ export interface components {
         };
         /**
          * CopilotMessageRequest
-         * @description User message submitted inside a Copilot WorkThread.
+         * @description 在 Copilot 工作会话（WorkThread）中提交的用户消息。
          */
         CopilotMessageRequest: {
             /** Content */
@@ -704,7 +704,7 @@ export interface components {
         };
         /**
          * CopilotMessageResponse
-         * @description Updated WorkThreadDetail plus optional copyable ad-hoc compliance draft.
+         * @description 更新后的 WorkThreadDetail 及可选的可复制即席合规草稿。
          */
         CopilotMessageResponse: {
             copilot_draft?: components["schemas"]["CopilotDraftPayload"] | null;
@@ -712,7 +712,7 @@ export interface components {
         };
         /**
          * CreateWorkThreadRequest
-         * @description Optional payload to create a new Copilot WorkThread.
+         * @description 创建新 Copilot 工作会话（WorkThread）的可选请求载荷。
          */
         CreateWorkThreadRequest: {
             /** Title */
@@ -720,7 +720,7 @@ export interface components {
         };
         /**
          * EditDiffResult
-         * @description Structured diff between AI original DispositionPlan draft and human final output.
+         * @description AI 原始拟议处置方案（DispositionPlan）草稿与人工最终输出之间的结构化差异。
          */
         EditDiffResult: {
             /** Changed Fields */
@@ -748,7 +748,7 @@ export interface components {
         };
         /**
          * EvidenceCitation
-         * @description Traceable citation supporting a DispositionPlan conclusion (GLOSSARY.md).
+         * @description 支撑拟议处置方案（DispositionPlan）结论的可追溯证据引证（GLOSSARY.md）。
          */
         EvidenceCitation: {
             /** Record Id */
@@ -763,13 +763,13 @@ export interface components {
         };
         /**
          * EvidenceSourceType
-         * @description Authoritative record source backing an EvidenceCitation.
+         * @description 支撑证据引证（EvidenceCitation）的权威业务记录来源类型。
          * @enum {string}
          */
         EvidenceSourceType: "ShiftRecord" | "PayoutItem" | "SettlementBatch" | "ClientEmployeeDirectory" | "ComplianceRule";
         /**
          * EvidenceVerificationStatus
-         * @description Deterministic post-guard verification outcome for an EvidenceCitation.
+         * @description 确定性后置护栏对证据引证（EvidenceCitation）的核验结果状态。
          * @enum {string}
          */
         EvidenceVerificationStatus: "verified" | "citation_mismatch";
@@ -780,7 +780,7 @@ export interface components {
         };
         /**
          * HealthzResponse
-         * @description Pure liveness response (no DB or external dependency checks).
+         * @description 纯存活探针响应（不检查数据库或外部依赖）。
          */
         HealthzResponse: {
             /** App Env */
@@ -797,13 +797,13 @@ export interface components {
         };
         /**
          * OutboundOrigin
-         * @description Origin of an immutable OutboundMessage determining mandatory AI disclosure label.
+         * @description 不可变对外答复（OutboundMessage）的来源标识，用于决定强制 AI 显式标识。
          * @enum {string}
          */
         OutboundOrigin: "ai_auto" | "ai_approved" | "ai_edited_approved" | "human_takeover" | "human_amend";
         /**
          * PreviousViolationCheck
-         * @description Item-by-item remediation verification against a chained prior ComplianceReview.
+         * @description 针对关联前序合规预审单（ComplianceReview）的逐项整改核验结果。
          */
         PreviousViolationCheck: {
             /** Note */
@@ -820,7 +820,7 @@ export interface components {
         };
         /**
          * ReadinessCheckResult
-         * @description Single readiness subsystem check result.
+         * @description 单个就绪子系统的检查结果。
          */
         ReadinessCheckResult: {
             /** Detail */
@@ -830,7 +830,7 @@ export interface components {
         };
         /**
          * ReadyzResponse
-         * @description Readiness probe payload aggregated across DB, migrations, and static configs.
+         * @description 跨数据库、迁移状态与静态配置汇总的就绪探针载荷。
          */
         ReadyzResponse: {
             /** Checks */
@@ -845,7 +845,7 @@ export interface components {
         };
         /**
          * ReopenAmendRequest
-         * @description Append-Only post-closure correction request (`Reopen & Amend`).
+         * @description 闭环后追加更正（`Reopen & Amend`）的请求载荷。
          */
         ReopenAmendRequest: {
             /**
@@ -869,7 +869,7 @@ export interface components {
         };
         /**
          * ReopenAmendResponse
-         * @description Outcome of Append-Only Reopen & Amend operation.
+         * @description 追加更正（`Reopen & Amend`）操作的返回结果。
          */
         ReopenAmendResponse: {
             actor_role: components["schemas"]["ActorRole"];
@@ -906,13 +906,13 @@ export interface components {
         };
         /**
          * RiskLevel
-         * @description Compliance and dispute severity tier determining auto-close vs HITL approval.
+         * @description 决定自动闭环或人工审批（HITL）路由的合规与争议严重度分级。
          * @enum {string}
          */
         RiskLevel: "low" | "medium" | "high";
         /**
          * SandboxResetResponse
-         * @description Response payload returned after an idempotent Demo Sandbox reset.
+         * @description 幂等演示沙盒重置完成后返回的响应载荷。
          */
         SandboxResetResponse: {
             /**
@@ -938,7 +938,7 @@ export interface components {
         };
         /**
          * SandboxScenarioItem
-         * @description Single preset Demo Sandbox scenario exposed read-only for the Event Simulator.
+         * @description 面向事件模拟器只读暴露的单条预置演示沙盒场景。
          */
         SandboxScenarioItem: {
             /**
@@ -982,7 +982,7 @@ export interface components {
         };
         /**
          * SandboxScenariosResponse
-         * @description Read-only catalog of the 10 preset Demo Sandbox scenarios.
+         * @description 10 条预置演示沙盒场景的只读目录。
          */
         SandboxScenariosResponse: {
             /** Items */
@@ -994,7 +994,7 @@ export interface components {
         };
         /**
          * SendThreadMessageRequest
-         * @description Natural-language conversational action command on a Ticket or ComplianceReview thread.
+         * @description 服务工单或合规预审单会话上的自然语言对话操作指令。
          */
         SendThreadMessageRequest: {
             /** Content */
@@ -1002,7 +1002,7 @@ export interface components {
         };
         /**
          * StaffLoginRequest
-         * @description Email or phone + password login payload.
+         * @description 邮箱或手机号 + 密码登录请求载荷。
          */
         StaffLoginRequest: {
             /** Account */
@@ -1012,7 +1012,7 @@ export interface components {
         };
         /**
          * StaffLogoutResponse
-         * @description Logout confirmation payload.
+         * @description 登出确认响应载荷。
          */
         StaffLogoutResponse: {
             /**
@@ -1023,7 +1023,7 @@ export interface components {
         };
         /**
          * StaffProfileResponse
-         * @description Authenticated internal staff profile (role determined strictly by server).
+         * @description 已认证的内部员工资料（角色严格由服务端决定）。
          */
         StaffProfileResponse: {
             /** Display Name */
@@ -1038,7 +1038,7 @@ export interface components {
         };
         /**
          * SystemInfoResponse
-         * @description Authenticated system runtime summary.
+         * @description 已鉴权的系统运行时信息摘要。
          */
         SystemInfoResponse: {
             /** App Env */
@@ -1056,7 +1056,7 @@ export interface components {
         };
         /**
          * TakeoverReplyRequest
-         * @description Human-authored reply finalizing a WorkItem in `human_takeover` status.
+         * @description 人工撰写的答复内容，用于办结处于 `human_takeover` 状态的处置事项（WorkItem）。
          */
         TakeoverReplyRequest: {
             /**
@@ -1070,7 +1070,7 @@ export interface components {
         };
         /**
          * TakeoverReplyResponse
-         * @description Outcome of submitting a human-authored takeover reply.
+         * @description 提交人工接管答复后的返回结果。
          */
         TakeoverReplyResponse: {
             actor_role: components["schemas"]["ActorRole"];
@@ -1096,7 +1096,7 @@ export interface components {
         };
         /**
          * TicketMessageEventRequest
-         * @description Standard event payload for ingesting a Worker Ticket message.
+         * @description 接入零工服务工单消息的标准事件载荷。
          */
         TicketMessageEventRequest: {
             /** Content */
@@ -1123,7 +1123,7 @@ export interface components {
         };
         /**
          * TicketMessageEventResponse
-         * @description Unified response returned for both sync (200 OK) and deferred (202 Accepted) intake.
+         * @description 同步（200 OK）与异步延迟（202 Accepted）接入的统一响应。
          */
         TicketMessageEventResponse: {
             /** Approval Request Id */
@@ -1180,7 +1180,7 @@ export interface components {
         };
         /**
          * TicketStatus
-         * @description Lifecycle status of a Worker service Ticket.
+         * @description 零工（Worker）服务工单（Ticket）的生命周期状态。
          * @enum {string}
          */
         TicketStatus: "processing" | "pending_approval" | "resolved" | "human_takeover";
@@ -1199,7 +1199,7 @@ export interface components {
         };
         /**
          * WorkThreadDetail
-         * @description Unified conversation detail for Variant A workspace canvas.
+         * @description Variant A 工作空间画布使用的统一会话详情视图。
          */
         WorkThreadDetail: {
             assigned_role?: components["schemas"]["ActorRole"] | null;
@@ -1264,7 +1264,7 @@ export interface components {
         };
         /**
          * WorkThreadListResponse
-         * @description Role-scoped thread list grouped into pending and recent sections.
+         * @description 按角色作用域筛选的工作会话列表，分为待办与近期两组。
          */
         WorkThreadListResponse: {
             /** Pending */
@@ -1274,7 +1274,7 @@ export interface components {
         };
         /**
          * WorkThreadMessageView
-         * @description Single message turn in a WorkThread conversation stream.
+         * @description 工作会话（WorkThread）对话流中的单条消息轮次。
          */
         WorkThreadMessageView: {
             action_confirm?: components["schemas"]["WorkspaceActionConfirm"] | null;
@@ -1300,7 +1300,7 @@ export interface components {
         };
         /**
          * WorkThreadSummary
-         * @description Sidebar thread item under 待你确认 or 近期记录.
+         * @description 侧边栏「待你确认」或「近期记录」分组下的工作会话条目。
          */
         WorkThreadSummary: {
             assigned_role?: components["schemas"]["ActorRole"] | null;
@@ -1341,7 +1341,7 @@ export interface components {
         };
         /**
          * WorkspaceActionConfirm
-         * @description Lightweight inline confirmation card driven by backend ActionProposal metadata.
+         * @description 由后端拟议动作（ActionProposal）元数据驱动的轻量内联确认卡片。
          */
         WorkspaceActionConfirm: {
             /** Confirm Label */
@@ -1364,7 +1364,7 @@ export interface components {
         };
         /**
          * WorkspaceDiffItem
-         * @description Before/after compliance rewrite comparison row.
+         * @description 合规改写前后对比行。
          */
         WorkspaceDiffItem: {
             /** Original */
@@ -1376,7 +1376,7 @@ export interface components {
         };
         /**
          * WorkspaceDraftView
-         * @description Editable draft card waiting for explicit human confirmation.
+         * @description 等待人工显式确认的可编辑草稿卡片。
          */
         WorkspaceDraftView: {
             /** Approval Id */
@@ -1406,7 +1406,7 @@ export interface components {
         };
         /**
          * WorkspaceEvidenceItem
-         * @description Clean business-readable evidence citation (zero raw technical/trace fields).
+         * @description 清晰业务可读的证据引证（零原始技术/轨迹字段）。
          */
         WorkspaceEvidenceItem: {
             /** Detail */
@@ -1420,7 +1420,7 @@ export interface components {
         };
         /**
          * WorkspaceFactCard
-         * @description Structured fact summary card embedded inside an AI message.
+         * @description 嵌入 AI 消息中的结构化事实摘要卡片。
          */
         WorkspaceFactCard: {
             /** Items */
@@ -1430,7 +1430,7 @@ export interface components {
         };
         /**
          * WorkspaceFactPair
-         * @description Single key-value pair displayed inside a conversation fact card.
+         * @description 展示在会话事实卡片中的单个键值对。
          */
         WorkspaceFactPair: {
             /**
@@ -1445,7 +1445,7 @@ export interface components {
         };
         /**
          * WorkspaceThreadMutationResponse
-         * @description Unified thread mutation response returning refreshed WorkThreadDetail.
+         * @description 返回刷新后 WorkThreadDetail 的统一会话变更响应。
          */
         WorkspaceThreadMutationResponse: {
             thread: components["schemas"]["WorkThreadDetail"];

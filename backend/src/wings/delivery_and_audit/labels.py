@@ -1,4 +1,4 @@
-"""Mandatory code-level AI explicit disclosure labels for OutboundMessage (ADR-0004)."""
+"""面向对外答复（OutboundMessage）的强制代码级 AI 显式标识（ADR-0004）。"""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ _KNOWN_LABELS_RE = re.compile(
 
 
 def resolve_ai_label(origin: OutboundOrigin) -> str:
-    """Return the mandatory statutory disclosure label for an OutboundOrigin."""
+    """返回指定对外答复来源（OutboundOrigin）对应的法定强制显式标识。"""
     return AI_ORIGIN_LABELS[origin]
 
 
@@ -31,7 +31,7 @@ def format_outbound_content(
     origin: OutboundOrigin,
     known_names: Sequence[str] = (),
 ) -> tuple[str, str]:
-    """Strip any LLM-forged disclosure tag, redact strong PII, and prepend the mandatory label."""
+    """剥离 LLM 可能伪造的来源标签、脱敏强 PII，并在开头强制拼接法定标识。"""
     label = resolve_ai_label(origin)
     stripped = _KNOWN_LABELS_RE.sub("", body.strip()).strip()
     redacted_body = PiiRedactor().redact_text(stripped, known_names=known_names)

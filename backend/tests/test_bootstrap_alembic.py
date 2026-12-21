@@ -1,4 +1,4 @@
-"""Behavior tests for Alembic schema isolation, Advisory Lock migrations, and live DB readiness."""
+"""Alembic Schema 隔离、PostgreSQL Advisory Lock 迁移与真实数据库就绪探针行为测试。"""
 
 from __future__ import annotations
 
@@ -68,26 +68,26 @@ def test_serialized_alembic_upgrade_and_schema_isolation_on_real_wings_eval() ->
 
     sync_dsn = to_sync_psycopg_dsn(db_url)
 
-    # Create a sentinel table in langgraph schema to prove Alembic never touches it
+    # 在 langgraph schema 中创建哨兵表，证明 Alembic 迁移绝不触碰该 schema
     with psycopg.connect(sync_dsn, autocommit=True) as conn:
         conn.execute("CREATE SCHEMA IF NOT EXISTS langgraph")
         conn.execute("CREATE TABLE IF NOT EXISTS langgraph._t1_sentinel (id INTEGER PRIMARY KEY)")
 
-    # Run serialized Alembic upgrade via PostgreSQL Advisory Lock (twice for idempotency)
+    # 通过 PostgreSQL Advisory Lock 串行执行 Alembic 升级（执行两次以验证幂等性）
     run_serialized_migrations(db_url)
     run_serialized_migrations(db_url)
 
     with psycopg.connect(sync_dsn) as conn:
-        # 1. pg_trgm extension must be enabled
+        # 1. 必须已启用 pg_trgm 扩展
         trgm = conn.execute("SELECT extname FROM pg_extension WHERE extname = 'pg_trgm'").fetchone()
         assert trgm is not None and trgm[0] == "pg_trgm"
 
-        # 2. alembic_version exists in public schema and points to current head
+        # 2. alembic_version 位于 public schema 且指向当前 head 版本
         expected_head = _get_expected_alembic_head()
         rev = conn.execute("SELECT version_num FROM public.alembic_version").fetchone()
         assert rev is not None and rev[0] == expected_head
 
-        # 3. langgraph schema and its table remain completely untouched
+        # 3. langgraph schema 及其表保持完全不受影响
         sentinel = conn.execute(
             """
             SELECT table_name
@@ -97,7 +97,7 @@ def test_serialized_alembic_upgrade_and_schema_isolation_on_real_wings_eval() ->
         ).fetchone()
         assert sentinel is not None and sentinel[0] == "_t1_sentinel"
 
-        # 4. Advisory lock was cleanly released after migration
+        # 4. 迁移完成后 Advisory Lock 已被干净释放
         lock_held = conn.execute(
             """
             SELECT count(*)

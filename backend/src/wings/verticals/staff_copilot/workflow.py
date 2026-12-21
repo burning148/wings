@@ -1,4 +1,4 @@
-"""Internal StaffAccount Copilot orchestration via AgentLoopRunner (ADR-0007 / ADR-0009)."""
+"""基于 AgentLoopRunner 的内部员工账号 Copilot 编排逻辑（ADR-0007 / ADR-0009）。"""
 
 from __future__ import annotations
 
@@ -103,7 +103,7 @@ def _empty_diffs() -> list[CopilotDiffItem]:
 
 
 class CopilotAssistantDraft(BaseModel):
-    """Structured LLM payload validated for internal Copilot replies."""
+    """面向内部 Copilot 回复校验的结构化 LLM 载荷。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -295,7 +295,7 @@ def humanize_copilot_evidence(
 
 
 def _extract_adhoc_target_text(user_message: str) -> str:
-    """Strip conversational preamble when inspecting pasted job posting / script text."""
+    """在检查粘贴的招聘文案或话术文本时剥离对话引导语。"""
     for sep in ("：", ":"):
         if sep in user_message:
             head, tail = user_message.split(sep, 1)
@@ -308,7 +308,7 @@ async def _collect_adhoc_compliance_findings(
     session: AsyncSession,
     redacted_message: str,
 ) -> tuple[RiskLevel, list[dict[str, Any]], list[AllowedEvidenceItem], str]:
-    """Run prescreen + clause-level rule lookup for ad-hoc pasted recruitment/script texts."""
+    """针对即席粘贴的招聘或话术文本执行前置快筛与条款级规则检索。"""
     knowledge = ComplianceKnowledgeService(session)
     target_text = _extract_adhoc_target_text(redacted_message)
     prescreen = await prescreen_compliance_review(
@@ -479,7 +479,7 @@ async def _deterministic_copilot_fallback(
     adhoc_findings: tuple[RiskLevel, list[dict[str, Any]], list[AllowedEvidenceItem], str],
     lookup_query: str | None = None,
 ) -> tuple[CopilotAssistantDraft, list[AllowedEvidenceItem]]:
-    """Zero-failure deterministic fallback using the exact same read-only PostgreSQL tools."""
+    """使用同一套只读 PostgreSQL 工具的零失败确定性兜底实现。"""
     effective_lookup = lookup_query or redacted_message
     if mode_hint == "ad_hoc_compliance":
         risk_floor, rules_meta, evidence, _ = adhoc_findings
@@ -746,7 +746,7 @@ async def run_internal_copilot_turn(
     on_delta: DeltaCallback | None = None,
     on_step: StepEventCallback | None = None,
 ) -> CopilotTurnResult:
-    """Execute one pure read-only internal Copilot turn via unified AgentLoopRunner."""
+    """通过统一 AgentLoopRunner 执行一轮纯只读内部 Copilot 对话。"""
     turn_started_mono = time.monotonic()
     turn_started_ns = time.time_ns()
     otel_trace_id = uuid.uuid4().hex

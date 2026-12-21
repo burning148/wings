@@ -1,4 +1,4 @@
-"""Git-versioned YAML ComplianceRule catalog loader and deterministic fingerprinting."""
+"""Git 版本化 YAML 合规规则（ComplianceRule）目录加载器与确定性指纹生成器。"""
 
 from __future__ import annotations
 
@@ -16,13 +16,13 @@ DEFAULT_CONFIG_DIR = Path(__file__).resolve().parents[4] / "config"
 
 
 def resolve_rules_dir(config_dir: Path | None = None) -> Path:
-    """Resolve the directory holding Git-versioned ComplianceRule YAML files."""
+    """解析存放 Git 版本化合规规则（ComplianceRule）YAML 文件的目录路径。"""
     base_dir = config_dir if config_dir is not None else DEFAULT_CONFIG_DIR
     return base_dir / "compliance_rules"
 
 
 def load_compliance_rule_catalog(config_dir: Path | None = None) -> ComplianceRuleCatalog:
-    """Load, validate, and fingerprint all YAML rule files under config/compliance_rules/."""
+    """加载、校验并为 config/compliance_rules/ 下的全部 YAML 规则文件生成指纹。"""
     rules_dir = resolve_rules_dir(config_dir)
     if not rules_dir.is_dir():
         raise ConfigurationError(

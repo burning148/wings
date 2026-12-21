@@ -1,4 +1,4 @@
-"""Ticket vertical WorkItem plugin, intake service, and workflow exports."""
+"""服务工单（Ticket）垂直领域处置事项插件、接入服务与工作流导出。"""
 
 from wings.verticals.tickets.intake import (
     TicketIntakeService,

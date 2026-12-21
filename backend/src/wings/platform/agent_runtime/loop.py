@@ -1,4 +1,4 @@
-"""Unified LangGraph StateGraph execution engine for all Wings Agent flows (ADR-0009)."""
+"""面向所有 Wings Agent 流程的统一 LangGraph StateGraph 执行引擎（ADR-0009）。"""
 
 from __future__ import annotations
 
@@ -116,7 +116,7 @@ def _metrics_from_dict(raw: Mapping[str, Any]) -> RunMetricsAccumulator:
 
 @dataclass(frozen=True)
 class AgentLoopConfig:
-    """Per-run execution bounds, tool filters, and structured output configuration."""
+    """单次运行的执行上限、工具过滤条件与结构化输出配置。"""
 
     max_steps: int = 5
     max_tool_calls: int = 4
@@ -132,7 +132,7 @@ class AgentLoopConfig:
 
 @dataclass(frozen=True, slots=True)
 class ApprovalResumeDecision:
-    """Human approval/edit/rejection payload supplied to resume a suspended graph."""
+    """用于恢复挂起图执行的人工批准/改参/驳回决策载荷。"""
 
     approved: bool
     actor_role: ActorRole
@@ -142,7 +142,7 @@ class ApprovalResumeDecision:
 
 @dataclass
 class AgentLoopOutcome:
-    """Final or interrupted outcome emitted by AgentLoopRunner."""
+    """AgentLoopRunner 产出的终态或中断态执行结果。"""
 
     status: LoopStatus
     final_text: str
@@ -667,7 +667,7 @@ def _build_compiled_graph(runtime: _LoopRuntime, checkpointer: Any | None) -> An
         return "llm_reason"
 
     async def await_approval(state: _LoopGraphState) -> dict[str, Any]:
-        """Dedicated interrupt() node with ZERO DB writes (ADR-0003 / ADR-0009)."""
+        """零数据库写入的专用 interrupt() 挂起节点（ADR-0003 / ADR-0009）。"""
         if not runtime.has_checkpointer:
             return {"status": "awaiting_approval"}
 
@@ -993,7 +993,7 @@ def _build_compiled_graph(runtime: _LoopRuntime, checkpointer: Any | None) -> An
 
 
 class AgentLoopRunner:
-    """Single LangGraph StateGraph runner shared across WorkItem and Copilot flows."""
+    """在处置事项（WorkItem）与 Copilot 流程间共享的单一 LangGraph StateGraph 运行器。"""
 
     def __init__(
         self,
@@ -1109,7 +1109,7 @@ class AgentLoopRunner:
         thread_id: str | None = None,
         on_tool_result: ToolResultObserver | None = None,
     ) -> AgentLoopOutcome:
-        """Execute the unified LangGraph loop from initial messages."""
+        """从初始消息列表出发执行统一 LangGraph 循环。"""
         effective_config = config or AgentLoopConfig()
         runtime = self._build_runtime(
             session_provider=session_provider,
@@ -1170,7 +1170,7 @@ class AgentLoopRunner:
         tier_selector: TierSelector | None = None,
         stream_sink: StreamSink | None = None,
     ) -> AgentLoopOutcome:
-        """Resume a checkpointer-suspended graph with a human approval decision."""
+        """使用人工审批决策恢复由检查点挂起的图执行。"""
         if self._checkpointer is None:
             raise DomainValidationError(
                 "AgentLoopRunner.resume requires an active LangGraph checkpointer"

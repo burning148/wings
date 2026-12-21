@@ -1,4 +1,4 @@
-"""AG-UI Protocol event frame builders and SSE streaming with 15s keepalive heartbeat (ADR-0003)."""
+"""AG-UI 协议事件帧构造器与带 15 秒保活心跳的 SSE 流式传输（ADR-0003）。"""
 
 from __future__ import annotations
 
@@ -132,7 +132,7 @@ def build_run_error_event(
 
 
 def format_sse_frame(event: Mapping[str, Any]) -> str:
-    """Format an AG-UI event dict as a standard SSE data frame."""
+    """将 AG-UI 事件字典格式化为标准 SSE 数据帧。"""
     return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
 
@@ -141,7 +141,7 @@ async def stream_ag_ui_sse(
     *,
     keepalive_seconds: float = DEFAULT_KEEPALIVE_SECONDS,
 ) -> AsyncIterator[str]:
-    """Yield SSE data frames from an event queue, emitting `: keepalive` on idle timeout."""
+    """从事件队列产出 SSE 数据帧，空闲超时时发送 `: keepalive` 保活注释。"""
     while True:
         try:
             event = await asyncio.wait_for(queue.get(), timeout=keepalive_seconds)

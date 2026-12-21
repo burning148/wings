@@ -1,4 +1,4 @@
-"""Real-PostgreSQL migration & sandbox reset tests for Alembic 20260401_0007 (ComplianceReview)."""
+"""Alembic 20260401_0007（合规预审单 ComplianceReview）真实 PostgreSQL 迁移与沙箱重置测试。"""
 
 from __future__ import annotations
 
@@ -108,7 +108,7 @@ async def test_reset_sandbox_ledger_cleans_chained_compliance_reviews_without_to
             ).scalar_one()
         assert rules_before >= 30
 
-        # Insert a parent ComplianceReview and a chained child revision via previous_review_id
+        # 插入父合规预审单并通过 previous_review_id 关联子修订单
         now = datetime.now(tz=UTC)
         async with factory() as session, session.begin():
             parent = ComplianceReview(
@@ -162,7 +162,7 @@ async def test_reset_sandbox_ledger_cleans_chained_compliance_reviews_without_to
             )
             session.add(child)
 
-        # Reset sandbox ledger must cleanly clear compliance_reviews and preserve compliance_rules
+        # 重置沙箱台账必须干净清理 compliance_reviews 且完整保留 compliance_rules
         async with factory() as session, session.begin():
             await reset_sandbox_ledger(session)
 

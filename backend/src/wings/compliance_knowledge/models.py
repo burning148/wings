@@ -1,4 +1,4 @@
-"""SQLAlchemy 2.0 ORM model for versioned ComplianceRule storage in public schema."""
+"""用于在 public Schema 中存储版本化合规规则（ComplianceRule）的 SQLAlchemy 2.0 ORM 模型。"""
 
 from __future__ import annotations
 
@@ -22,11 +22,11 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
 class ComplianceKnowledgeBase(DeclarativeBase):
-    """Declarative base scoped exclusively to wings.compliance_knowledge."""
+    """专属于 wings.compliance_knowledge 的声明式模型基类。"""
 
 
 class ComplianceRuleRecord(ComplianceKnowledgeBase):
-    """Persisted versioned ComplianceRule entry in public.compliance_rules."""
+    """持久化在 public.compliance_rules 表中的版本化合规规则（ComplianceRule）条目。"""
 
     __tablename__ = "compliance_rules"
     __table_args__ = (

@@ -1,4 +1,4 @@
-"""Create staff_accounts table in public schema for real internal staff authentication.
+"""在 public Schema 中创建 staff_accounts 表，用于真实内部员工身份认证。
 
 Revision ID: 20260401_0008
 Revises: 20260401_0007

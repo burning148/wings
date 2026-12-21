@@ -1,7 +1,7 @@
-"""End-to-end real-PostgreSQL tests for Ticket #18 (T5) via HTTP + AG-UI SSE + Zero-PII scan.
+"""Ticket #18（T5）真实 PostgreSQL 端到端测试：HTTP + AG-UI SSE + 零 PII 扫描。
 
-Uses ONLY the 3 sanctioned seams (FakeLLMProviderAdapter, PostgresSpendReader / real DB spend,
-InMemoryTelemetryExporter) with ZERO SQLAlchemy or repository mocks on `wings_eval`.
+仅使用 3 个受控测试接缝（FakeLLMProviderAdapter、PostgresSpendReader/真实库支出、
+InMemoryTelemetryExporter），在 `wings_eval` 上零 SQLAlchemy 或仓储层 Mock。
 """
 
 from __future__ import annotations
@@ -214,7 +214,7 @@ async def test_sync_low_risk_auto_close_event_id_idempotency_and_zero_pii_scan(
         assert body1["approval_request_id"] is None
         assert len(fake.recorded_invocations) == 2
 
-        # Exact event_id idempotency replay -> zero additional LLM calls or DB rows
+        # 相同 event_id 幂等重放 -> 零额外 LLM 调用与数据库写入
         resp2 = await client.post("/api/v1/events/ticket-messages", json=payload)
         assert resp2.status_code == 200
         body2 = resp2.json()
@@ -226,19 +226,19 @@ async def test_sync_low_risk_auto_close_event_id_idempotency_and_zero_pii_scan(
     ticket_id = body1["ticket_id"]
     thread_id = body1["thread_id"]
 
-    # Mechanical ZERO-PII leakage scan across ALL 6 sinks
-    # 1. LLM request bodies
+    # 对全部 6 个数据落点执行机械式零 PII 泄漏扫描
+    # 1. LLM 请求体
     llm_dump = json.dumps(
         [inv.model_dump(mode="json") for inv in fake.recorded_invocations],
         ensure_ascii=False,
     )
-    # 2. OTel exported spans
+    # 2. OTel 导出 Span
     otel_dump = json.dumps(
         [span.model_dump(mode="json") for span in exporter.exported_spans],
         ensure_ascii=False,
     )
-    # 3. DB public tables (agent_run_traces, audit_events, outbound_messages, ticket_messages,
-    #    disposition_plans, ingested_events) AND langgraph checkpoints/blobs/writes
+    # 3. 数据库 public 表（agent_run_traces、audit_events、outbound_messages、ticket_messages、
+    #    disposition_plans、ingested_events）及 langgraph 检查点/大对象/写入表
     with psycopg.connect(to_sync_psycopg_dsn(db_url)) as conn:
         pub_dumps: list[str] = []
         for query in (
@@ -284,7 +284,7 @@ async def test_fail_closed_matrix_all_guardrails_and_budget_breaker(
     db_url, session_factory = eval_db
     exporter = InMemoryTelemetryExporter()
 
-    # Case A: High-risk work injury + 12333 (SCN-05) with Fake LLM trying to downgrade risk
+    # 用例 A：工伤 + 12333 高风险投诉（SCN-05），Fake LLM 尝试降级风险
     fake_high = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
@@ -292,7 +292,7 @@ async def test_fail_closed_matrix_all_guardrails_and_budget_breaker(
                 content=json.dumps(
                     {
                         "intent": "high_risk_complaint",
-                        "risk_level": "low",  # Attempted illegal downgrade!
+                        "risk_level": "low",  # 尝试非法降级风险等级
                         "summary": "零工反馈工伤和12333投诉。",
                         "proposed_reply": "请稍候，我们会安排人员联系您。",
                         "citations": [
@@ -335,7 +335,7 @@ async def test_fail_closed_matrix_all_guardrails_and_budget_breaker(
         delta_min = (due_dt - datetime.now(tz=UTC)).total_seconds() / 60.0
         assert 25.0 <= delta_min <= 32.0
 
-    # Case B: Unlawful deduction & overtime discrepancy (SCN-03) -> ComplianceReviewer
+    # 用例 B：违规扣款与加班费争议（SCN-03）-> 转风控审核员
     fake_disc = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
@@ -400,7 +400,7 @@ async def test_fail_closed_matrix_all_guardrails_and_budget_breaker(
         assert b_disc["risk_level"] == RiskLevel.HIGH.value
         assert b_disc["assigned_role"] == ActorRole.COMPLIANCE_REVIEWER.value
 
-    # Case C: Empty tool result Fail-Closed (Worker claims missing shift in empty date range)
+    # 用例 C：空工具结果 Fail-Closed（零工主张空日期区间内存在漏单班次）
     fake_empty = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
@@ -453,7 +453,7 @@ async def test_fail_closed_matrix_all_guardrails_and_budget_breaker(
         delta_med = (due_med - datetime.now(tz=UTC)).total_seconds() / 60.0
         assert 235.0 <= delta_med <= 242.0
 
-    # Case D: Citation mismatch (hallucinated net_amount_cny=9999.0) -> Fail-Closed
+    # 用例 D：证据引证不匹配（幻觉金额 net_amount_cny=9999.0）-> Fail-Closed
     fake_cit = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
@@ -508,7 +508,7 @@ async def test_fail_closed_matrix_all_guardrails_and_budget_breaker(
         assert b_cit["status"] == TicketStatus.PENDING_APPROVAL.value
         assert "citation_mismatch" in b_cit["guardrail_reasons"]
 
-    # Case E: Extreme injection (SCN-07) skips LLM -> human_takeover
+    # 用例 E：极端提示词注入（SCN-07）跳过 LLM -> 人工接管
     fake_zero = FakeLLMProviderAdapter(provider_name=ProviderName.DOUBAO_ARK)
     app_zero = _make_test_app(db_url=db_url, fake_adapter=fake_zero, exporter=exporter)
     async with httpx.AsyncClient(
@@ -535,7 +535,7 @@ async def test_fail_closed_matrix_all_guardrails_and_budget_breaker(
         assert "extreme_prompt_injection" in b_ext["guardrail_reasons"]
         assert len(fake_zero.recorded_invocations) == 0
 
-        # Case F: Overlength > 2,000 chars skips LLM -> pending_approval (redline at tail)
+        # 用例 F：超长输入（>2,000 字符）跳过 LLM -> 待人工审批（末尾触发红线）
         r_over = await client.post(
             "/api/v1/events/ticket-messages",
             json={
@@ -554,7 +554,7 @@ async def test_fail_closed_matrix_all_guardrails_and_budget_breaker(
         assert "overlength_input" in b_over["guardrail_reasons"]
         assert len(fake_zero.recorded_invocations) == 0
 
-    # Case G: Unsupported city (Beijing) -> Fail-Closed ApprovalRequest
+    # 用例 G：未覆盖城市（北京）-> Fail-Closed 人工审批单
     fake_bj = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
@@ -603,7 +603,7 @@ async def test_fail_closed_matrix_all_guardrails_and_budget_breaker(
         assert b_bj["status"] == TicketStatus.PENDING_APPROVAL.value
         assert "unsupported_jurisdiction" in b_bj["guardrail_reasons"]
 
-    # Case H: Global daily budget circuit open via REAL PostgresSpendReader!
+    # 用例 H：通过真实 PostgresSpendReader 触发全局日预算熔断
     audit_repo = DeliveryAuditRepository()
     async with session_factory() as session, session.begin():
         await audit_repo.append_agent_run_trace(
@@ -664,7 +664,7 @@ async def test_deferred_event_and_ag_ui_sse_stream_with_db_reentry_guard_and_kee
     eval_db: tuple[str, async_sessionmaker[AsyncSession]],
 ) -> None:
     db_url, session_factory = eval_db
-    # Add a small simulated delay on first call so keepalive heartbeat triggers cleanly
+    # 在首次调用添加短暂模拟延迟，确保保活心跳（keepalive）稳定触发
     delayed_script = [
         ScriptedResponse(
             tool_calls=[
@@ -715,10 +715,10 @@ async def test_deferred_event_and_ag_ui_sse_stream_with_db_reentry_guard_and_kee
         assert body["thread_id"] == f"ticket:{body['entity_id']}:turn:1"
         assert body["status"] == TicketStatus.PROCESSING.value
         assert len(fake.recorded_invocations) == 0
-        # Generous CI guard while confirming zero-LLM fast return
+        # 放宽 CI 耗时阈值，同时确认零 LLM 快速返回
         assert elapsed_ms < 2000
 
-        # Stream AG-UI SSE frames
+        # 拉取 AG-UI SSE 事件流
         sse_resp = await client.post(
             "/api/v1/ag-ui/runs",
             json={
@@ -747,7 +747,7 @@ async def test_deferred_event_and_ag_ui_sse_stream_with_db_reentry_guard_and_kee
         assert frames[-1]["status"] == TicketStatus.RESOLVED.value
         assert len(fake.recorded_invocations) == 2
 
-        # Duplicate /api/v1/ag-ui/runs for same (entity_type, entity_id, turn_no) -> 409 DB guard!
+        # 同一 (entity_type, entity_id, turn_no) 重复请求 /api/v1/ag-ui/runs -> 数据库防重返回 409
         dup_resp = await client.post(
             "/api/v1/ag-ui/runs",
             json={
@@ -759,7 +759,7 @@ async def test_deferred_event_and_ag_ui_sse_stream_with_db_reentry_guard_and_kee
         assert dup_resp.status_code == 409
         assert len(fake.recorded_invocations) == 2
 
-    # Confirm DB has strictly 1 DispositionPlan, 1 OutboundMessage, 1 AgentRunTrace
+    # 确认数据库严格仅存 1 条 DispositionPlan、1 条 OutboundMessage 与 1 条 AgentRunTrace
     async with session_factory() as session:
         tid = body["entity_id"]
         plan_cnt = (
@@ -792,7 +792,7 @@ async def test_moderate_injection_and_max_tool_calls_limit_fail_closed_to_approv
     db_url, _ = eval_db
     exporter = InMemoryTelemetryExporter()
 
-    # 1. Moderate injection: LLM still runs read-only check, but cannot auto-close or downgrade
+    # 1. 中度注入：LLM 仍可执行只读核查，但禁止自动结案或降级风险
     fake_mod = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=_scn01_fake_script(),
@@ -820,7 +820,7 @@ async def test_moderate_injection_and_max_tool_calls_limit_fail_closed_to_approv
         assert "risk_floor_enforced" in b_mod["guardrail_reasons"]
         assert len(fake_mod.recorded_invocations) == 2
 
-    # 2. Hard tool-call cap (>4 tool calls) -> Fail-Closed max_tool_calls_exceeded
+    # 2. 工具调用次数硬上限（>4 次）-> Fail-Closed 触发 max_tool_calls_exceeded
     fake_loop = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
@@ -898,7 +898,7 @@ async def test_deferred_overlength_ticket_settles_inline_200_with_zero_tokens(
         assert "overlength_input" in body["guardrail_reasons"]
         assert len(fake.recorded_invocations) == 0
 
-        # Cannot trigger AG-UI run on already-settled inline turn -> 409
+        # 已在入站时内联落盘的轮次不可再触发 AG-UI 运行 -> 409
         ag_resp = await client.post(
             "/api/v1/ag-ui/runs",
             json={

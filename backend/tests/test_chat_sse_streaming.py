@@ -1,4 +1,4 @@
-"""Unit and HTTP SSE streaming tests for Copilot and Ticket/ComplianceReview commands."""
+"""Copilot 与服务工单/合规预审单指令的单元及 HTTP SSE 流式输出测试。"""
 
 from __future__ import annotations
 
@@ -405,13 +405,13 @@ async def test_copilot_stream_emits_reasoning_progress_and_structured_fallback_d
     adapter = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
-            # First step emits reasoning + non-JSON prose -> falls back to invoke_structured
+            # 首步输出推理过程与非 JSON 文本 -> 降级回退至 invoke_structured
             ScriptedResponse(
                 reasoning_content="RAW_INTERNAL_CHAIN_OF_THOUGHT_XYZ doubao-1-5",
                 content="让我先整理为标准答复。",
                 usage=TokenUsage(input_tokens=40, output_tokens=15),
             ),
-            # Structured stage emits JSON with reply_text first
+            # 结构化阶段率先输出包含 reply_text 的 JSON
             ScriptedResponse(
                 content=json.dumps(
                     {

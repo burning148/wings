@@ -1,4 +1,4 @@
-"""WorkItem Protocol, projection DTO, and plugin registry (ADR-0008)."""
+"""处置事项（WorkItem）协议、投影 DTO 与插件注册表（ADR-0008）。"""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ def _empty_metadata() -> dict[str, Any]:
 
 
 class WorkItemSummaryProjection(BaseModel):
-    """Uniform workspace summary card projection produced by each WorkItemPlugin."""
+    """由各 WorkItemPlugin 产出的统一工作空间摘要卡片投影。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -36,7 +36,7 @@ class WorkItemSummaryProjection(BaseModel):
 
 @runtime_checkable
 class WorkItemHandle(Protocol):
-    """Unified handle over a locked vertical WorkItem inside an active AsyncSession."""
+    """在活跃 AsyncSession 中对已加锁垂直领域处置事项（WorkItem）的统一操作句柄。"""
 
     @property
     def work_item_type(self) -> WorkItemType: ...
@@ -119,7 +119,7 @@ class WorkItemHandle(Protocol):
 
 @runtime_checkable
 class WorkItemPlugin(Protocol):
-    """Plugin contract implemented by each vertical WorkItem package (ADR-0008)."""
+    """由各垂直领域处置事项（WorkItem）包实现的插件契约（ADR-0008）。"""
 
     @property
     def work_item_type(self) -> WorkItemType: ...
@@ -137,14 +137,14 @@ class WorkItemPlugin(Protocol):
 
 
 class WorkItemRegistry:
-    """In-process registry mapping canonical WorkItem types and aliases to plugins."""
+    """进程内注册表，将规范 WorkItem 类型及其别名映射到对应插件。"""
 
     def __init__(self) -> None:
         self._plugins: dict[str, WorkItemPlugin] = {}
         self._alias_map: dict[str, str] = {}
 
     def register(self, plugin: WorkItemPlugin) -> None:
-        """Register a WorkItemPlugin with unique canonical type and aliases."""
+        """注册具有唯一规范类型与别名的 WorkItemPlugin。"""
         canonical = plugin.work_item_type.strip()
         if not canonical:
             raise DomainValidationError("WorkItemPlugin.work_item_type must not be empty")
@@ -183,7 +183,7 @@ class WorkItemRegistry:
             self._alias_map[alias_key] = canonical
 
     def normalize_type(self, raw: str) -> WorkItemType:
-        """Normalize a URL/query type or alias to its registered canonical WorkItemType."""
+        """将 URL/查询类型或别名规范化为已注册的规范 WorkItemType。"""
         key = raw.strip().lower()
         canonical = self._alias_map.get(key)
         if canonical is None:
@@ -195,16 +195,16 @@ class WorkItemRegistry:
         return canonical
 
     def get(self, raw_or_canonical: str) -> WorkItemPlugin:
-        """Look up a registered WorkItemPlugin by canonical name or alias."""
+        """按规范名称或别名查找已注册的 WorkItemPlugin。"""
         canonical = self.normalize_type(raw_or_canonical)
         return self._plugins[canonical]
 
     def registered_types(self) -> tuple[WorkItemType, ...]:
-        """Return registered canonical WorkItem types in registration order."""
+        """按注册顺序返回已注册的规范 WorkItem 类型。"""
         return tuple(self._plugins.keys())
 
     def list_plugins(self) -> tuple[WorkItemPlugin, ...]:
-        """Return all registered WorkItemPlugin instances in registration order."""
+        """按注册顺序返回所有已注册的 WorkItemPlugin 实例。"""
         return tuple(self._plugins.values())
 
     async def load_for_update(
@@ -214,6 +214,6 @@ class WorkItemRegistry:
         work_item_type: str,
         work_item_id: str,
     ) -> WorkItemHandle:
-        """Normalize work_item_type and delegate row-locked loading to its plugin."""
+        """规范化 work_item_type 并委托对应插件执行行锁加载。"""
         plugin = self.get(work_item_type)
         return await plugin.load_for_update(session, work_item_id)

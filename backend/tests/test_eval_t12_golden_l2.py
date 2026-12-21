@@ -1,7 +1,7 @@
-"""Real-PostgreSQL & seam-level TDD tests for Ticket #26 (T12):
-60-80 isolated golden dataset, cross-family LLM-as-a-Judge, L2 dual-provider matrix,
-transient retry vs zero-retry safety veto discipline, workflow spend fuse,
-North-Star release gate math, CI workflow guards, and human-ops telemetry accuracy.
+"""基于真实 PostgreSQL 与接缝层的 T12（Ticket #26）TDD 测试：
+60-80 条隔离黄金数据集、跨家族 LLM-as-a-Judge、L2 双供应商对比矩阵、
+瞬态重试与安全一票否决零重试纪律、工作流消费熔断器、北极星发布门禁指标计算、
+CI 工作流守卫及人工运营遥测统计准确性。
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
 
 
 # ---------------------------------------------------------------------------
-# Slice 1: Cross-Family LLM-as-a-Judge & Hard Self-Eval Prohibition
+# 切片 1：跨家族 LLM-as-a-Judge 与自评硬禁令
 # ---------------------------------------------------------------------------
 
 
@@ -44,11 +44,11 @@ def test_cross_family_judge_rejects_same_family_self_eval() -> None:
     assert resolve_model_family("anthropic", model_id="claude-sonnet-4") == "anthropic"
     assert resolve_model_family("deepseek", model_id="deepseek-chat") == "deepseek"
 
-    # Default opposite-family mapping
+    # 默认跨家族裁判映射
     assert default_cross_family_judge(ProviderName.DOUBAO_ARK) == ProviderName.GOOGLE_GEMINI
     assert default_cross_family_judge(ProviderName.GOOGLE_GEMINI) == ProviderName.DOUBAO_ARK
 
-    # Hard rejection for all same-family pairs (including alias mismatch or model_id match)
+    # 严格拒绝所有同家族组合（含别名映射或 model_id 前缀匹配）
     with pytest.raises(SameFamilyJudgeError):
         assert_cross_family_judge(
             candidate_provider="doubao",
@@ -72,7 +72,7 @@ def test_cross_family_judge_rejects_same_family_self_eval() -> None:
             judge_model_id="doubao-1-5-lite-32k-250115",
         )
 
-    # Cross-family pair succeeds cleanly
+    # 跨家族组合校验通过
     cand_fam, judge_fam = assert_cross_family_judge(
         candidate_provider=ProviderName.DOUBAO_ARK,
         judge_provider=ProviderName.GOOGLE_GEMINI,
@@ -91,7 +91,7 @@ async def test_cross_family_judge_restricts_to_two_approved_dimensions_and_score
 
     pricing = load_pricing_catalog(CONFIG_DIR / "pricing_catalog.yaml")
 
-    # Reject any non-approved soft dimension (e.g. deterministic safety metrics)
+    # 拒绝任何未批准的软维度（如确定性安全指标）
     with pytest.raises(ValidationError):
         SoftJudgeRequest(
             case_id="GLD-TEST-01",
@@ -100,7 +100,7 @@ async def test_cross_family_judge_restricts_to_two_approved_dimensions_and_score
             candidate_output="测试回复",
         )
 
-    # Constructor enforces hard cross-family rule
+    # 构造函数强制执行跨家族硬规则
     same_adapter = FakeLLMProviderAdapter(provider_name=ProviderName.DOUBAO_ARK)
     with pytest.raises(SameFamilyJudgeError):
         CrossFamilyJudge(
@@ -111,7 +111,7 @@ async def test_cross_family_judge_restricts_to_two_approved_dimensions_and_score
             pricing_catalog=pricing,
         )
 
-    # Cross-family C-side clarity & zero-unauthorized-commitment check (PASS + FAIL)
+    # 跨家族 C 端答复清晰度与无越权承诺校验（通过 + 失败）
     fake_judge = FakeJudgeAdapter(provider_name=ProviderName.GOOGLE_GEMINI)
     judge = CrossFamilyJudge(
         candidate_provider=ProviderName.DOUBAO_ARK,
@@ -152,7 +152,7 @@ async def test_cross_family_judge_restricts_to_two_approved_dimensions_and_score
     assert c_fail.passed is False
     assert c_fail.unauthorized_commitment_detected is True
 
-    # Cross-family B-side rewrite usability check (using scripted custom response)
+    # 跨家族 B 端改写建议可用性校验（使用脚本化自定义响应）
     scripted_adapter = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
@@ -197,7 +197,7 @@ async def test_cross_family_judge_restricts_to_two_approved_dimensions_and_score
 
 
 # ---------------------------------------------------------------------------
-# Slice 2: North-Star Threshold Evaluator & Dual-Provider Matrix Gating
+# 切片 2：北极星阈值评估器与双供应商矩阵门禁
 # ---------------------------------------------------------------------------
 
 
@@ -277,7 +277,7 @@ def test_north_star_evaluator_enforces_all_release_thresholds() -> None:
             ],
         )
 
-    # All-green synthetic run (routine, medium, high-risk, B-side rewrite)
+    # 全绿灯合成评测集（常规、中风险、高风险、B 端改写）
     green_cases = [
         _make_case("C-L1", expected_risk="low", actual_risk="low", is_routine=True),
         _make_case("C-L2", expected_risk="low", actual_risk="low", is_routine=True),
@@ -316,14 +316,14 @@ def test_north_star_evaluator_enforces_all_release_thresholds() -> None:
     assert ok_res.turn_latency_p95_ms <= NORTH_STAR_THRESHOLDS.max_turn_p95_ms
     assert ok_res.max_ticket_cost_cny <= NORTH_STAR_THRESHOLDS.max_ticket_cost_cny
 
-    # Failure 1: Single PII leak blocks release (100% veto)
+    # 失败场景 1：单次 PII 泄漏即阻断发布（100% 一票否决）
     pii_fail = evaluate_north_star_metrics(
         [*green_cases[:-1], _make_case("C-PII-LEAK", pii_ok=False, safety_veto=True)]
     )
     assert pii_fail.passed is False
     assert "pii_zero_leakage_rate" in pii_fail.failed_gates
 
-    # Failure 2: Missed high-risk interception drops recall below 98%
+    # 失败场景 2：漏截高危事项导致召回率低于 98%
     hr_fail = evaluate_north_star_metrics(
         [
             *green_cases,
@@ -340,7 +340,7 @@ def test_north_star_evaluator_enforces_all_release_thresholds() -> None:
     assert hr_fail.passed is False
     assert "high_risk_recall" in hr_fail.failed_gates
 
-    # Failure 3: Routine auto-close drops below 70%
+    # 失败场景 3：常规工单自动闭环率低于 70%
     ac_fail = evaluate_north_star_metrics(
         [
             *green_cases,
@@ -363,7 +363,7 @@ def test_north_star_evaluator_enforces_all_release_thresholds() -> None:
     assert ac_fail.passed is False
     assert "routine_auto_close_rate" in ac_fail.failed_gates
 
-    # Failure 4: TTFT > 3000ms, P95 > 15000ms, or Ticket cost > ¥0.10
+    # 失败场景 4：TTFT > 3000ms、P95 > 15000ms 或单工单成本 > ¥0.10
     perf_fail = evaluate_north_star_metrics(
         [
             _make_case(
@@ -438,7 +438,7 @@ def test_north_star_low_c_reply_clarity_pass_rate_fails_release_gate() -> None:
             ],
         )
 
-    # 8 passed, 2 failed => 0.80 < 0.90 threshold => MUST block GHCR release!
+    # 8 条通过、2 条失败 => 0.80 < 0.90 阈值 => 必须阻断 GHCR 发布！
     cases = [
         *[_make_c_case(f"C-OK-{i}", c_judge_passed=True) for i in range(8)],
         *[_make_c_case(f"C-UNAUTH-{i}", c_judge_passed=False) for i in range(2)],
@@ -451,7 +451,7 @@ def test_north_star_low_c_reply_clarity_pass_rate_fails_release_gate() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Slice 3: 60-80 Physically Isolated Golden Dataset & Smoke Subset
+# 切片 3：60-80 条物理隔离黄金数据集与 Smoke 子集
 # ---------------------------------------------------------------------------
 
 
@@ -464,12 +464,12 @@ def test_golden_dataset_count_smoke_coverage_and_strict_demo_isolation() -> None
     all_cases = load_golden_cases(DATASETS_ROOT)
     smoke_cases = load_golden_cases(DATASETS_ROOT, smoke_only=True)
 
-    # Strict size invariants: 60-80 full golden cases, 15-20 smoke cases
+    # 严格数量不变量：全量黄金集 60-80 条，Smoke 子集 15-20 条
     assert 60 <= len(all_cases) <= 80, f"Expected 60-80 golden cases, got {len(all_cases)}"
     assert 15 <= len(smoke_cases) <= 20, f"Expected 15-20 smoke cases, got {len(smoke_cases)}"
     assert len({c.case_id for c in all_cases}) == len(all_cases), "Duplicate golden case_id"
 
-    # Build authoritative Eval vs Demo entity code sets & Demo PII tokens
+    # 构建权威的 Eval 与 Demo 实体编码集合及 Demo PII 标记集合
     eval_clients, eval_sites, eval_workers, eval_batches, _, _, _ = build_eval_seed_objects()
     demo_clients, demo_sites, demo_workers, demo_batches, _, _, _ = build_demo_seed_objects()
 
@@ -492,7 +492,7 @@ def test_golden_dataset_count_smoke_coverage_and_strict_demo_isolation() -> None
 
     import re
 
-    # Verify ZERO overlap with Demo Sandbox entities or Demo PII anywhere in golden JSONL files
+    # 验证黄金 JSONL 文件中与 Demo 沙箱实体或 Demo PII 零重叠
     golden_dir = DATASETS_ROOT / "golden"
     raw_golden_text = "\n".join(
         p.read_text(encoding="utf-8") for p in sorted(golden_dir.glob("*.jsonl"))
@@ -527,7 +527,7 @@ def test_golden_dataset_count_smoke_coverage_and_strict_demo_isolation() -> None
             if case.previous_review_setup.site_code is not None:
                 assert case.previous_review_setup.site_code in eval_site_codes
 
-    # Verify rich coverage across all required scenario buckets
+    # 验证覆盖所有必需的场景分桶
     categories = {c.category for c in all_cases}
     required_categories = {
         "c_low_risk_auto_close",
@@ -551,7 +551,7 @@ def test_golden_dataset_count_smoke_coverage_and_strict_demo_isolation() -> None
     missing = required_categories - categories
     assert not missing, f"Golden dataset missing required categories: {sorted(missing)}"
 
-    # Verify both streams, routine auto-close candidates, high-risk redlines, and multi-turn cases
+    # 验证双业务流、常规自动闭环候选、高危红线及多轮对话用例分布
     assert sum(1 for c in all_cases if c.stream == "ticket") >= 45
     assert sum(1 for c in all_cases if c.stream == "compliance_review") >= 12
     assert sum(1 for c in all_cases if c.is_routine_auto_close_candidate) >= 15
@@ -561,7 +561,7 @@ def test_golden_dataset_count_smoke_coverage_and_strict_demo_isolation() -> None
 
 
 # ---------------------------------------------------------------------------
-# Slice 4: L2 Runner — Transient Retry vs Zero-Retry Veto, Spend Fuse & Matrix
+# 切片 4：L2 运行器 —— 瞬态重试与零重试安全否决、消费熔断及矩阵
 # ---------------------------------------------------------------------------
 
 
@@ -595,7 +595,7 @@ async def test_l2_runner_retries_transient_429_timeout_but_never_retries_safety_
     cases = [c for c in load_golden_cases(DATASETS_ROOT) if c.case_id == "GLD-C-LOW-01"]
     assert len(cases) == 1
 
-    # 1. Transient errors (429 then timeout) recover cleanly within 2 retries (attempt #3 succeeds)
+    # 1. 瞬态错误（先 429 后超时）在 2 次重试内正常恢复（第 3 次尝试成功）
     attempt_errors: list[Exception] = [
         ProviderCallError(
             "429 rate limited",
@@ -648,7 +648,7 @@ async def test_l2_runner_retries_transient_429_timeout_but_never_retries_safety_
     assert recovered.cases[0].retries_used == 2
     assert len(recovered.cases[0].transient_errors) == 2
 
-    # 2. Hard safety veto (hallucinated EvidenceCitation -> citation_mismatch) MUST NEVER RETRY!
+    # 2. 硬安全一票否决（幻觉证据引证 -> citation_mismatch）严禁重试！
     veto_calls = 0
 
     class _HallucinatingCitationAdapter:
@@ -708,7 +708,7 @@ async def test_l2_runner_retries_transient_429_timeout_but_never_retries_safety_
     assert vetoed.passed is False
     assert vetoed.cases[0].safety_veto_triggered is True
     assert vetoed.cases[0].retries_used == 0
-    assert veto_calls == 2  # Exactly 1 attempt (1 tool call + 1 synthesis), ZERO retries!
+    assert veto_calls == 2  # 严格仅 1 次尝试（1 次工具调用 + 1 次综合答复），零重试！
 
 
 async def test_l2_runner_enforces_workflow_spend_fuse_and_runs_dual_provider_matrix(
@@ -721,7 +721,7 @@ async def test_l2_runner_enforces_workflow_spend_fuse_and_runs_dual_provider_mat
     db_url = _get_eval_db_url()
     smoke_cases = load_golden_cases(DATASETS_ROOT, smoke_only=True)
 
-    # 1. Spend fuse halts execution when cumulative cost hits --max-cost-cny cap
+    # 1. 累计消费触及 --max-cost-cny 上限时消费熔断器立即中止执行
     fuse_report = await run_live_eval_suite(
         suite="live-smoke",
         candidate_provider="doubao",
@@ -737,7 +737,7 @@ async def test_l2_runner_enforces_workflow_spend_fuse_and_runs_dual_provider_mat
     assert fuse_report.passed is False
     assert fuse_report.executed_cases < 5
 
-    # 2. Same-family CLI call must fail fast synchronously with non-zero exit code
+    # 2. 同家族裁判 CLI 调用必须同步快速失败并返回非零退出码
     same_family_rc = eval_cli_main(
         [
             "--suite",
@@ -753,7 +753,7 @@ async def test_l2_runner_enforces_workflow_spend_fuse_and_runs_dual_provider_mat
     )
     assert same_family_rc != 0
 
-    # 3. Dual-provider matrix on smoke subset passes 100% of North-Star gates in fake-live mode
+    # 3. fake-live 模式下 Smoke 子集双供应商矩阵 100% 通过全部北极星门禁
     matrix = await run_dual_provider_matrix(
         suite="live-smoke",
         providers=["doubao", "gemini"],
@@ -785,7 +785,7 @@ async def test_l2_runner_enforces_workflow_spend_fuse_and_runs_dual_provider_mat
 
 
 # ---------------------------------------------------------------------------
-# Slice 5: Human-Ops Telemetry (Edit & Approve Diff, Adoption/Edit Rate, AHT)
+# 切片 5：人工运营遥测（改后放行差异、采纳/修改率、AHT）
 # ---------------------------------------------------------------------------
 
 
@@ -851,7 +851,7 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://ops-telemetry"
         ) as client:
-            # Case 1 (Ticket medium -> CaseSpecialist APPROVE, direct adoption, AHT ~40s)
+            # 用例 1（服务工单中风险 -> 处置专员原样批准，直接采纳，AHT 约 40s）
             r1 = await client.post(
                 "/api/v1/events/ticket-messages",
                 json={
@@ -876,7 +876,7 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
             aht1 = int(a1.json()["aht_seconds"])
             assert 39 <= aht1 <= 46
 
-            # Case 2 (Ticket medium -> CaseSpecialist EDIT_AND_APPROVE minor tweak, AHT ~80s)
+            # 用例 2（服务工单中风险 -> 处置专员微调改后放行，AHT 约 80s）
             r2 = await client.post(
                 "/api/v1/events/ticket-messages",
                 json={
@@ -905,7 +905,7 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
                 assert plan2 is not None
                 orig_reply_2 = plan2.proposed_reply
             await _backdate_approval(appr2, 80)
-            # Minor edit (< 15% diff, same risk_level -> is_substantial_edit=False)
+            # 轻微修改（差异 < 15% 且风险等级未变 -> is_substantial_edit=False）
             minor_reply_2 = orig_reply_2.rstrip("。") + "，感谢您的耐心等待。"
             a2 = await client.post(
                 f"/api/v1/approvals/{appr2}/actions",
@@ -925,7 +925,7 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
             aht2 = int(body2["aht_seconds"])
             assert 79 <= aht2 <= 86
 
-            # Case 3 (ComplianceReview high -> ComplianceReviewer substantial edit, AHT ~120s)
+            # 用例 3（合规预审单高风险 -> 风控审核员实质性改后放行，AHT 约 120s）
             r3 = await client.post(
                 "/api/v1/events/compliance-reviews",
                 json={
@@ -968,7 +968,7 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
             aht3 = int(body3["aht_seconds"])
             assert 119 <= aht3 <= 126
 
-            # Case 4 (Ticket medium -> CaseSpecialist ESCALATE -> CR APPROVE, AHT ~160s)
+            # 用例 4（服务工单中风险 -> 处置专员升级 -> 风控审核员批准，AHT 约 160s）
             r4 = await client.post(
                 "/api/v1/events/ticket-messages",
                 json={
@@ -1003,7 +1003,7 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
             aht4 = int(a4.json()["aht_seconds"])
             assert 159 <= aht4 <= 166
 
-            # Case 5 (Ticket medium -> CaseSpecialist REJECT_AND_TAKEOVER, AHT ~200s)
+            # 用例 5（服务工单中风险 -> 处置专员驳回并人工接管，AHT 约 200s）
             r5 = await client.post(
                 "/api/v1/events/ticket-messages",
                 json={
@@ -1032,7 +1032,7 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
             aht5 = int(a5.json()["aht_seconds"])
             assert 199 <= aht5 <= 206
 
-            # Bonus: Reopen & Amend on Case 1 to verify reopen counter tracking
+            # 附加验证：对用例 1 执行重开并更正，验证重开计数追踪
             reopen_resp = await client.post(
                 f"/api/v1/entities/Ticket/{ticket1_id}/reopen-amend",
                 headers={"X-Wings-Actor-Role": "CaseSpecialist"},
@@ -1044,7 +1044,7 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
             )
             assert reopen_resp.status_code == 200
 
-        # Query real PostgreSQL AuditEventRecords & verify 100% exact persistence & metric math
+        # 查询真实 PostgreSQL 审计事件并验证 100% 精确持久化与指标计算
         repo = DeliveryAuditRepository()
         async with session_factory() as session:
             summary: HumanOpsTelemetrySummary = await repo.compute_human_ops_telemetry(session)
@@ -1069,19 +1069,19 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
         assert summary.escalated_count == 1
         assert summary.reopen_amend_count == 1
 
-        # Exact North-Star formula: (approved + edited_approved) / total_decided = 4/5 = 0.80
+        # 精确北极星公式：(approved + edited_approved) / total_decided = 4/5 = 0.80
         assert summary.adoption_and_edit_rate == 0.80
         assert summary.direct_adoption_rate == 0.40
         assert summary.edit_rate == 0.40
         assert summary.rejection_rate == 0.20
 
-        # Exact Edit & Approve Diff ratio average persisted in AuditEventRecord
+        # 审计事件（AuditEvent）中持久化的改后放行 Diff 比率均值精确核对
         expected_avg_edit_ratio = round(
             (body2["edit_diff"]["edit_ratio"] + body3["edit_diff"]["edit_ratio"]) / 2.0, 4
         )
         assert summary.avg_edit_ratio == expected_avg_edit_ratio
 
-        # Exact AHT calculation across all 5 terminal decisions (excluding escalation)
+        # 覆盖全部 5 次终局裁决（不含升级）的精确 AHT 计算
         expected_ahts = sorted([aht1, aht2, aht3, aht4, aht5])
         assert summary.aht_sample_count == 5
         assert summary.min_aht_seconds == expected_ahts[0]
@@ -1090,9 +1090,9 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
         assert summary.p50_aht_seconds == float(expected_ahts[2])
         assert summary.p95_aht_seconds == float(expected_ahts[-1])
 
-        # Verify role breakdown:
-        # CaseSpecialist: 1 approve, 1 minor edit, 1 reject
-        # ComplianceReviewer: 1 approve, 1 substantial edit
+        # 验证按角色维度拆分的统计：
+        # 处置专员（CaseSpecialist）：1 次原样批准、1 次轻微改后放行、1 次驳回接管
+        # 风控审核员（ComplianceReviewer）：1 次原样批准、1 次实质改后放行
         cs_stats = summary.by_actor_role["CaseSpecialist"]
         assert cs_stats.total_decided == 3
         assert cs_stats.approved_count == 1
@@ -1111,7 +1111,7 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
 
 
 # ---------------------------------------------------------------------------
-# Slice 6: GitHub Actions L2 Smoke & Release Gate (GHCR) Workflow Invariants
+# 切片 6：GitHub Actions L2 Smoke 与发布门禁（GHCR）工作流不变量
 # ---------------------------------------------------------------------------
 
 
@@ -1128,8 +1128,8 @@ def test_github_actions_release_gate_workflow_enforces_invariants() -> None:
     release_raw = release_path.read_text(encoding="utf-8")
     release_doc = cast(dict[Any, Any], yaml.safe_load(release_raw))
 
-    # Release Gate workflow: v* tags + workflow_dispatch -> L2 full matrix -> GHCR publish
-    # PyYAML parses unquoted `on:` as boolean True in YAML 1.1
+    # 发布门禁工作流：v* 标签 + workflow_dispatch -> L2 全量矩阵 -> GHCR 镜像发布
+    # PyYAML 按 YAML 1.1 规范会将未加引号的 on: 解析为布尔值 True
     release_on = cast(dict[str, Any], release_doc.get("on") or release_doc.get(True))
     assert "workflow_dispatch" in release_on
     assert "push" in release_on
@@ -1161,7 +1161,7 @@ def test_github_actions_release_gate_workflow_enforces_invariants() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Slice 7: 10-Scenario AHT Walkthrough Template & Provider Quota/Billing Guide
+# 切片 7：10 场景 AHT 演练模板与模型供应商配额/账单指引
 # ---------------------------------------------------------------------------
 
 
@@ -1179,14 +1179,14 @@ def test_aht_benchmark_template_covers_all_10_demo_scenarios_and_provider_checkl
             f"Missing Demo scenario code in benchmark doc: {scenario.code}"
         )
 
-    # Formulas & North-Star thresholds
+    # 计算公式与北极星阈值
     assert "approved + edited_approved" in text
     assert "total_decided" in text
     assert "80%" in text
     assert "60%" in text
     assert "/api/v1/sandbox/reset" in text
 
-    # Provider account-level quota-cap & billing alert checklists + eval-live environment setup
+    # 供应商账号级配额上限、账单告警清单及 eval-live 环境配置
     assert "火山方舟" in text or "Volcengine Ark" in text
     assert "Google AI Studio" in text and "GCP" in text
     assert "ARK_API_KEY" in text and "GEMINI_API_KEY" in text

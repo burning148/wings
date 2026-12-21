@@ -1,4 +1,4 @@
-"""Cross-provider message sanitization: strips encrypted thought signatures before fallback."""
+"""跨厂商消息清洗：在回退前剥离加密思维链签名（thought signature）。"""
 
 from __future__ import annotations
 
@@ -57,10 +57,9 @@ def _strip_recursive(value: Any) -> tuple[Any, bool]:
 def strip_provider_thought_signatures(
     messages: Sequence[GatewayMessage],
 ) -> tuple[list[GatewayMessage], bool]:
-    """Deep-copy messages and strip source-provider encrypted thought signatures & reasoning.
+    """深拷贝消息并剥离源厂商加密思维链签名与推理内容。
 
-    Prevents HTTP 400 rejections when falling back across different model providers
-    (e.g., Doubao Ark <-> Google Gemini).
+    防止在不同模型厂商之间回退时触发 HTTP 400 拒收错误（如火山方舟 <-> Google Gemini）。
     """
     sanitized: list[GatewayMessage] = []
     stripped_any = False

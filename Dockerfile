@@ -1,4 +1,4 @@
-# Stage 1: Build React + Vite static frontend assets
+# 阶段 1：构建 React + Vite 前端静态资源
 FROM node:22-alpine AS frontend-builder
 WORKDIR /frontend
 COPY frontend/package.json frontend/package-lock.json ./
@@ -6,7 +6,7 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-# Stage 2: Install Python 3.12 backend dependencies via uv
+# 阶段 2：通过 uv 安装 Python 3.12 后端依赖
 FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim AS backend-builder
 WORKDIR /app
 ENV UV_COMPILE_BYTECODE=1 \
@@ -16,7 +16,7 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY backend/src ./src
 RUN uv sync --frozen --no-dev --no-editable
 
-# Stage 3: Minimal non-root runtime serving same-origin Vite dist + FastAPI
+# 阶段 3：最小化非 root 运行时镜像，同源提供 Vite 构建产物与 FastAPI 服务
 FROM python:3.12-slim-bookworm AS runtime
 WORKDIR /app
 

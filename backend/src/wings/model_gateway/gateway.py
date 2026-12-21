@@ -1,4 +1,4 @@
-"""In-process ModelGateway facade: 3-tier routing, fallback, sanitization, and budget fuses."""
+"""进程内 ModelGateway 门面：三层路由、跨厂商回退、消息清洗与预算熔断。"""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ from wings.shared import ConfigurationError
 
 
 class ModelGateway:
-    """Deep in-process multi-model gateway (100% zero DB dependencies)."""
+    """深度进程内多模型网关（100% 零数据库依赖）。"""
 
     def __init__(
         self,
@@ -109,7 +109,7 @@ class ModelGateway:
         adapters: Mapping[ProviderName, LLMProviderAdapter] | None = None,
         budget_guard: BudgetGuard | None = None,
     ) -> ModelGateway:
-        """Fail-Fast factory validating routing, pricing, and keys before constructing gateway."""
+        """Fail-Fast 工厂方法：构造网关前先校验路由、定价与密钥配置。"""
         report = validate_gateway_configuration(settings)
 
         resolved_adapters: dict[ProviderName, LLMProviderAdapter] = {}
@@ -167,7 +167,7 @@ class ModelGateway:
         )
 
     async def get_budget_status(self) -> BudgetStatus:
-        """Return current daily/monthly budget consumption and 80% warning/breaker status."""
+        """返回当前日/月预算消耗及 80% 预警/熔断器状态。"""
         return await self._budget_guard.get_status()
 
     def _resolve_candidate_slots(
@@ -215,7 +215,7 @@ class ModelGateway:
         response_schema_name: str | None = None,
         response_json_schema: dict[str, object] | None = None,
     ) -> GatewayResponse:
-        """Invoke an LLM strictly by ModelTier with budget guard, fallback, and cost accounting."""
+        """严格按 ModelTier 调用 LLM，内置预算守卫、回退与成本核算。"""
         await self._budget_guard.check_before_call(
             turn_spent_cny=request.turn_spent_cny,
             ticket_spent_cny=request.ticket_spent_cny,
@@ -327,7 +327,7 @@ class ModelGateway:
         ) from last_error
 
     def total_attempt_cost(self, attempts: list[GatewayAttempt]) -> Decimal:
-        """Sum estimated_cost_cny across gateway attempts."""
+        """汇总各次网关尝试的 estimated_cost_cny。"""
         return sum((a.estimated_cost_cny for a in attempts), Decimal("0"))
 
     async def invoke_structured[OutputModelT: BaseModel](
@@ -335,11 +335,11 @@ class ModelGateway:
         request: GatewayRequest,
         output_model: type[OutputModelT],
     ) -> StructuredGatewayResponse[OutputModelT]:
-        """Execute 3-stage structured output degradation before Fail-Closed error.
+        """在 Fail-Closed 报错前执行三阶段结构化输出降级。
 
-        Stage 1: Native Strict JSON Schema (`strict_schema`)
-        Stage 2: Tool Calling extraction (`tool_calling`)
-        Stage 3: Controlled JSON repair retry (`json_object`)
+        阶段 1：原生严格 JSON Schema（`strict_schema`）
+        阶段 2：工具调用提取（`tool_calling`）
+        阶段 3：受控 JSON 修复重试（`json_object`）
         """
         schema_name = output_model.__name__
         json_schema: dict[str, Any] = output_model.model_json_schema()
@@ -375,7 +375,7 @@ class ModelGateway:
                 deep=False,
             )
 
-        # Stage 1: Native Strict Schema
+        # 阶段 1：原生严格 Schema
         stages_tried.append("strict_schema")
         resp1 = await self.invoke(
             _stage_request(forward_text_delta=True),
@@ -402,7 +402,7 @@ class ModelGateway:
         except ValueError as exc:
             last_error = f"strict_schema validation failed: {exc}"
 
-        # Stage 2: Tool Calling extraction
+        # 阶段 2：工具调用提取
         stages_tried.append("tool_calling")
         extraction_tool = ToolDefinition(
             name=extraction_tool_name,
@@ -436,7 +436,7 @@ class ModelGateway:
         else:
             last_error = "tool_calling produced no extraction tool call"
 
-        # Stage 3: Controlled JSON repair retry (single bounded attempt)
+        # 阶段 3：受控 JSON 修复重试（单次有界尝试）
         stages_tried.append("json_repair")
         repair_instruction = GatewayMessage(
             role="user",

@@ -1,4 +1,4 @@
-"""Platform workspace models, auth, schemas, plugins, and services (ADR-0008)."""
+"""平台工作空间模型、鉴权、Schema、插件与服务导出入口（ADR-0008）。"""
 
 from wings.platform.workspace.action_service import (
     WorkspaceActionService,

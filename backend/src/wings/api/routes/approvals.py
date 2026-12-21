@@ -1,4 +1,4 @@
-"""Thin synchronous HITL Approval & Entity Takeover / Reopen-Amend HTTP routers (zero SQL)."""
+"""轻量级同步 HITL 审批与人工接管/重开更正 HTTP 路由（零 SQL）。"""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ def _resolve_hitl_actor_role(
     staff: StaffPrincipal | None,
     header_role: ActorRole | None,
 ) -> ActorRole:
-    """Enforce server-bound StaffAccount role when authenticated; reject spoofed mismatch."""
+    """已认证时强制使用服务端绑定的员工账号（StaffAccount）角色，拒绝伪造不匹配。"""
     if staff is not None:
         if header_role is not None and header_role != staff.role:
             raise HTTPException(
@@ -45,7 +45,7 @@ def build_hitl_router(
     verify_token: Callable[[Request], Awaitable[None]],
     get_optional_staff: Callable[[Request], Awaitable[StaffPrincipal | None]] | None = None,
 ) -> APIRouter:
-    """Create thin synchronous HITL approval action and entity takeover endpoints."""
+    """创建轻量级同步 HITL 审批动作与人工接管接口路由。"""
     router = APIRouter(
         prefix="/api/v1",
         tags=["approvals"],

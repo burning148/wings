@@ -1,4 +1,4 @@
-"""Thin AG-UI Protocol SSE streaming endpoint (`POST /api/v1/ag-ui/runs`, zero SQL)."""
+"""轻量级 AG-UI 协议 SSE 流式接口（`POST /api/v1/ag-ui/runs`，零 SQL）。"""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ def build_ag_ui_router(
     get_ag_ui_service: Callable[[], AgUiRunService],
     verify_token: Callable[[Request], Awaitable[None]],
 ) -> APIRouter:
-    """Create the thin AG-UI SSE streaming router."""
+    """创建轻量级 AG-UI SSE 流式路由。"""
     router = APIRouter(prefix="/api/v1/ag-ui", tags=["ag-ui"])
 
     @router.post(

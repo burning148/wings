@@ -1,1 +1,1 @@
-"""Wings flex-work compliance and ticket triage agent platform."""
+"""Wings 灵活用工合规与工单处置智能体平台。"""

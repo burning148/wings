@@ -1,4 +1,4 @@
-"""Ticket vertical ingestion service (`/api/v1/events/ticket-messages`, ADR-0008)."""
+"""服务工单垂直领域接入服务（`/api/v1/events/ticket-messages`，ADR-0008）。"""
 
 from __future__ import annotations
 
@@ -61,7 +61,7 @@ def _merge_prescreen_payload(
     existing: dict[str, Any] | None,
     incoming: PreScreenResult,
 ) -> dict[str, Any]:
-    """Merge newly triggered rules/flags into latest_prescreen_payload without losing prior."""
+    """将新触发的规则与标记合并至 latest_prescreen_payload，同时保留既有记录。"""
     base: dict[str, Any] = dict(existing or {})
     inc_dump = incoming.model_dump(mode="json")
 
@@ -104,7 +104,7 @@ def _merge_prescreen_payload(
 
 
 class TicketMessageEventRequest(BaseModel):
-    """Standard event payload for ingesting a Worker Ticket message."""
+    """接入零工服务工单消息的标准事件载荷。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -118,7 +118,7 @@ class TicketMessageEventRequest(BaseModel):
 
 
 class TicketMessageEventResponse(BaseModel):
-    """Unified response returned for both sync (200 OK) and deferred (202 Accepted) intake."""
+    """同步（200 OK）与异步延迟（202 Accepted）接入的统一响应。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -148,7 +148,7 @@ class TicketMessageEventResponse(BaseModel):
 
 
 class TicketIntakeService:
-    """Idempotent Worker message ingestion, prescreening, and Ticket turn dispatch."""
+    """零工消息幂等接入、前置快筛与服务工单轮次调度服务。"""
 
     def __init__(
         self,
@@ -163,7 +163,7 @@ class TicketIntakeService:
         self,
         payload: TicketMessageEventRequest,
     ) -> tuple[int, TicketMessageEventResponse]:
-        """Ingest a Worker Ticket message event and return `(http_status_code, response)`."""
+        """接入零工服务工单消息事件并返回 `(http_status_code, response)`。"""
         now = datetime.now(tz=UTC)
 
         async with self._session_factory() as session, session.begin():

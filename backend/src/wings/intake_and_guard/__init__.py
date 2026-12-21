@@ -1,6 +1,6 @@
-"""Single locality for deterministic pre-screen and pure post-guardrails (ADR-0004 / ADR-0005).
+"""确定性前置风控快筛与纯函数后置护栏的单一职责模块（ADR-0004 / ADR-0005）。
 
-Depends strictly on `wings.shared` and `wings.compliance_knowledge`.
+严格依赖 `wings.shared` 与 `wings.compliance_knowledge`。
 """
 
 from wings.intake_and_guard.post_guard import (

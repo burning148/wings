@@ -1,9 +1,9 @@
-"""Checkpoint TTL maintenance for PostgreSQL `langgraph` schema (ADR-0003 / ADR-0005).
+"""PostgreSQL `langgraph` Schema 检查点 TTL 维护工具（ADR-0003 / ADR-0005）。
 
-Deletes ONLY expired terminal checkpoint rows (`checkpoints`, `checkpoint_blobs`,
-`checkpoint_writes`) inside the isolated `langgraph` schema.
-NEVER deletes checkpoints belonging to active `pending_approval` or `processing` entities,
-and NEVER writes or deletes any row in `public` domain or audit tables.
+仅删除隔离的 `langgraph` Schema 中已过期的终态检查点行（`checkpoints`、
+`checkpoint_blobs`、`checkpoint_writes`）。
+绝不删除仍处于 `pending_approval` 或 `processing` 实体的检查点，
+也绝不读写或删除 `public` 业务表或审计表中的任何记录。
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ def _empty_str_list() -> list[str]:
 
 
 class PruneCheckpointsReport(BaseModel):
-    """Structured summary of a `langgraph` checkpoint TTL pruning run."""
+    """`langgraph` 检查点 TTL 清理运行的结构化摘要报告。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -62,7 +62,7 @@ def _table_exists(conn: psycopg.Connection[Any], schema: str, table: str) -> boo
 def _load_active_protected_keys(
     conn: psycopg.Connection[Any],
 ) -> tuple[set[str], set[tuple[str, int]], set[tuple[str, str, int]], set[str]]:
-    """Read-only inspection of `public` domain tables to identify active/pending threads."""
+    """只读检查 `public` 业务表以识别仍处于活跃或待审状态的工作线程。"""
     active_ticket_threads: set[str] = set()
     active_ticket_turns: set[tuple[str, int]] = set()
     pending_approvals: set[tuple[str, str, int]] = set()
@@ -136,7 +136,7 @@ def _is_thread_protected(
             or ("ComplianceReview", entity_id, turn_no) in pending_approvals
         )
 
-    # Unrecognized thread naming pattern: preserve conservatively
+    # 未识别的线程命名模式：保守保留
     return True
 
 
@@ -156,7 +156,7 @@ def prune_expired_checkpoints(
     dry_run: bool = False,
     now_utc: datetime | None = None,
 ) -> PruneCheckpointsReport:
-    """Prune expired terminal threads in `langgraph` schema without touching `public` tables."""
+    """清理 `langgraph` Schema 中已过期的终态线程，且不触及 `public` 业务表。"""
     if older_than_days < 0:
         raise ValueError("older_than_days must be >= 0")
 

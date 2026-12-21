@@ -1,4 +1,4 @@
-"""Real-PostgreSQL HTTP API seam tests for T2 (#29): WorkThread ledger & workspace endpoints."""
+"""T2（#29）真实 PostgreSQL HTTP API 接缝测试：WorkThread 台账与工作台端点。"""
 
 from __future__ import annotations
 
@@ -232,7 +232,7 @@ async def test_workspace_requires_staff_auth_and_ignores_spoofed_role_header(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        # Unauthenticated must 401 even with spoofed header
+        # 未认证请求即使携带伪造请求头也必须返回 401
         unauth_list = await client.get(
             "/api/v1/workspace/threads",
             headers={"X-Wings-Actor-Role": "ComplianceReviewer"},
@@ -245,7 +245,7 @@ async def test_workspace_requires_staff_auth_and_ignores_spoofed_role_header(
         unauth_detail = await client.get("/api/v1/workspace/threads/cr-CR-WS-AUTH-1")
         assert unauth_detail.status_code == 401
 
-        # Authenticated CaseSpecialist with spoofed ComplianceReviewer header
+        # 已认证的处置专员携带伪造风控审核员请求头
         await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
         cs_list = await client.get(
             "/api/v1/workspace/threads",
@@ -264,7 +264,7 @@ async def test_workspace_threads_role_aggregation_auto_close_escalation_and_sear
 
     now = datetime.now(tz=UTC)
     async with session_factory() as session, session.begin():
-        # 1. Low-risk AI auto-closed Ticket -> quiet in CaseSpecialist recent, NOT pending
+        # 1. 低风险 AI 自动结案服务工单 -> 归入处置专员近期列表，不进待处理
         t_auto = Ticket(
             id="TKT-AUTO-001",
             worker_id="WK-SH-001",
@@ -314,7 +314,7 @@ async def test_workspace_threads_role_aggregation_auto_close_escalation_and_sear
             created_at=now - timedelta(minutes=25),
         )
 
-        # 2. Medium-risk pending Ticket for CaseSpecialist (to stay pending for CS)
+        # 2. 归属处置专员的中风险待审服务工单（保持待处理）
         t_cs_med = Ticket(
             id="TKT-CS-MED-001",
             worker_id="WK-SH-003",
@@ -384,7 +384,7 @@ async def test_workspace_threads_role_aggregation_auto_close_escalation_and_sear
             updated_at=now - timedelta(minutes=15),
         )
 
-        # 3. Medium-risk pending Ticket for CaseSpecialist (escalated to ComplianceReviewer)
+        # 3. 归属处置专员的中风险待审服务工单（后续将升级至风控审核员）
         t_esc = Ticket(
             id="TKT-ESC-001",
             worker_id="WK-SZ-001",
@@ -437,7 +437,7 @@ async def test_workspace_threads_role_aggregation_auto_close_escalation_and_sear
             updated_at=now - timedelta(minutes=10),
         )
 
-        # 4. High-risk pending ComplianceReview for ComplianceReviewer (with diffs & batch)
+        # 4. 归属风控审核员的高风险待审合规预审单（含改写对比与批次）
         cr_high = ComplianceReview(
             id="CR-HIGH-001",
             review_code="CR-HIGH-001",
@@ -510,7 +510,7 @@ async def test_workspace_threads_role_aggregation_auto_close_escalation_and_sear
             updated_at=now - timedelta(minutes=2),
         )
 
-        # Trace with sensitive engineering fields that MUST NEVER leak into WorkThreadDetail
+        # 包含敏感工程字段的追踪记录，绝不可泄露至 WorkThreadDetail
         tr_leak_guard = AgentRunTraceRecord(
             id="TRC-CS-MED-001",
             thread_id="th-cs-med-001",
@@ -559,7 +559,7 @@ async def test_workspace_threads_role_aggregation_auto_close_escalation_and_sear
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        # CaseSpecialist view BEFORE escalation
+        # 升级前处置专员视图
         await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
         cs_resp = await client.get("/api/v1/workspace/threads")
         assert cs_resp.status_code == 200
@@ -575,7 +575,7 @@ async def test_workspace_threads_role_aggregation_auto_close_escalation_and_sear
         assert "CR-HIGH-001" not in pending_ids
         assert "CR-HIGH-001" not in recent_ids
 
-        # CaseSpecialist escalates TKT-ESC-001 to ComplianceReviewer
+        # 处置专员将 TKT-ESC-001 升级转交风控审核员
         esc_resp = await client.post(
             "/api/v1/approvals/APR-ESC-001/actions",
             json={
@@ -586,20 +586,20 @@ async def test_workspace_threads_role_aggregation_auto_close_escalation_and_sear
         )
         assert esc_resp.status_code == 200
 
-        # CaseSpecialist view AFTER escalation: TKT-ESC-001 moves to recent as escalated
+        # 升级后处置专员视图：TKT-ESC-001 以已升级状态移入近期列表
         cs_after = (await client.get("/api/v1/workspace/threads")).json()
         assert [i["entity_id"] for i in cs_after["pending"]] == ["TKT-CS-MED-001"]
         esc_summary = next(i for i in cs_after["recent"] if i["entity_id"] == "TKT-ESC-001")
         assert esc_summary["status"] == "escalated"
 
-        # CaseSpecialist reads detail of escalated thread -> read_only_reason set, no draft
+        # 处置专员查看已升级会话详情 -> 存在只读原因，无草稿
         esc_detail_cs = await client.get(f"/api/v1/workspace/threads/{esc_summary['id']}")
         assert esc_detail_cs.status_code == 200
         esc_detail_json = esc_detail_cs.json()
         assert esc_detail_json["draft"] is None
         assert esc_detail_json["read_only_reason"]
 
-        # CaseSpecialist reads detail of TKT-CS-MED-001 -> clean evidence + draft, zero leaks
+        # 处置专员查看 TKT-CS-MED-001 详情 -> 干净的证据与草稿，零字段泄露
         med_item = cs_after["pending"][0]
         med_detail_resp = await client.get(f"/api/v1/workspace/threads/{med_item['id']}")
         assert med_detail_resp.status_code == 200
@@ -624,7 +624,7 @@ async def test_workspace_threads_role_aggregation_auto_close_escalation_and_sear
         ):
             assert forbidden not in serialized_med
 
-        # Search query filters by title/subtitle case-insensitively
+        # 搜索参数按标题和副标题不区分大小写过滤
         search_resp = await client.get("/api/v1/workspace/threads", params={"q": "静安"})
         assert search_resp.status_code == 200
         search_data = search_resp.json()
@@ -634,14 +634,14 @@ async def test_workspace_threads_role_aggregation_auto_close_escalation_and_sear
             for i in [*search_data["pending"], *search_data["recent"]]
         )
 
-        # ComplianceReviewer login: sees high-risk CR first, then escalated medium Ticket
+        # 风控审核员登录：优先看到高风险合规预审单，其次为已升级中风险服务工单
         await client.post("/api/v1/auth/logout")
         await _login(client, account="13900002002", password="wings-risk-123")
         cr_list = (await client.get("/api/v1/workspace/threads")).json()
         cr_pending_ids = [i["entity_id"] for i in cr_list["pending"]]
         assert cr_pending_ids == ["CR-HIGH-001", "TKT-ESC-001"]
 
-        # ComplianceReviewer detail for CR-HIGH-001 includes diffs
+        # 风控审核员查看 CR-HIGH-001 详情包含改写对比
         cr_thread_id = cr_list["pending"][0]["id"]
         cr_detail = (await client.get(f"/api/v1/workspace/threads/{cr_thread_id}")).json()
         assert cr_detail["draft"]["kind"] == "compliance_rewrite"
@@ -677,7 +677,7 @@ async def test_copilot_thread_creation_and_owner_isolation(
         assert own_detail.status_code == 200
         assert own_detail.json()["id"] == thread_id
 
-        # Switch to ComplianceReviewer: must NOT see CaseSpecialist's private Copilot thread
+        # 切换至风控审核员：不可见处置专员的私有 Copilot 工作会话
         await client.post("/api/v1/auth/logout")
         await _login(client, account="chen.mo@wings-hr.cn", password="wings-risk-123")
 

@@ -1,4 +1,4 @@
-"""Canonical domain enums aligned with GLOSSARY.md and Phase 1 Spec."""
+"""与 GLOSSARY.md 及 Phase 1 规格对齐的规范领域枚举。"""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ _RISK_ORDER: dict[str, int] = {
 
 
 class RiskLevel(StrEnum):
-    """Compliance and dispute severity tier determining auto-close vs HITL approval."""
+    """决定自动闭环或人工审批（HITL）路由的合规与争议严重度分级。"""
 
     LOW = "low"
     MEDIUM = "medium"
@@ -20,21 +20,21 @@ class RiskLevel(StrEnum):
 
     @classmethod
     def escalate(cls, baseline: RiskLevel, proposed: RiskLevel) -> RiskLevel:
-        """Return the higher risk level; risk may only escalate and never downgrade."""
+        """返回较高的风险等级；风险等级只允许单调升级，绝不可降级。"""
         if _RISK_ORDER[proposed.value] >= _RISK_ORDER[baseline.value]:
             return proposed
         return baseline
 
 
 class ActorRole(StrEnum):
-    """Internal workbench operator role enforcing approval boundaries."""
+    """限定人工审批权限边界的内部工作台操作员岗位角色。"""
 
     CASE_SPECIALIST = "CaseSpecialist"
     COMPLIANCE_REVIEWER = "ComplianceReviewer"
 
 
 class TicketStatus(StrEnum):
-    """Lifecycle status of a Worker service Ticket."""
+    """零工（Worker）服务工单（Ticket）的生命周期状态。"""
 
     PROCESSING = "processing"
     PENDING_APPROVAL = "pending_approval"
@@ -43,7 +43,7 @@ class TicketStatus(StrEnum):
 
 
 class ComplianceReviewStatus(StrEnum):
-    """Lifecycle status of a Client ComplianceReview."""
+    """用工企业（Client）合规预审单（ComplianceReview）的生命周期状态。"""
 
     PROCESSING = "processing"
     PENDING_APPROVAL = "pending_approval"
@@ -52,7 +52,7 @@ class ComplianceReviewStatus(StrEnum):
 
 
 class ComplianceReviewType(StrEnum):
-    """Submission category for a B-side Client ComplianceReview."""
+    """B 端用工企业（Client）合规预审单（ComplianceReview）的提交类别。"""
 
     JOB_POSTING = "job_posting"
     MANAGEMENT_SCRIPT = "management_script"
@@ -60,7 +60,7 @@ class ComplianceReviewType(StrEnum):
 
 
 class ComplianceVerdict(StrEnum):
-    """Compliance assessment verdict for a ComplianceReview."""
+    """合规预审单（ComplianceReview）的合规评估裁决结果。"""
 
     PASS = "pass"
     PASS_WITH_EDITS = "pass_with_edits"
@@ -68,7 +68,7 @@ class ComplianceVerdict(StrEnum):
 
 
 class ApprovalStatus(StrEnum):
-    """Lifecycle status of an ApprovalRequest."""
+    """人工审批单（ApprovalRequest）的生命周期状态。"""
 
     PENDING = "pending"
     APPROVED = "approved"
@@ -77,7 +77,7 @@ class ApprovalStatus(StrEnum):
 
 
 class ApprovalAction(StrEnum):
-    """Operator review action on a pending ApprovalRequest."""
+    """操作员针对待审人工审批单（ApprovalRequest）执行的审批动作。"""
 
     APPROVE = "approve"
     EDIT_AND_APPROVE = "edit_and_approve"
@@ -86,7 +86,7 @@ class ApprovalAction(StrEnum):
 
 
 class OutboundOrigin(StrEnum):
-    """Origin of an immutable OutboundMessage determining mandatory AI disclosure label."""
+    """不可变对外答复（OutboundMessage）的来源标识，用于决定强制 AI 显式标识。"""
 
     AI_AUTO = "ai_auto"
     AI_APPROVED = "ai_approved"
@@ -96,7 +96,7 @@ class OutboundOrigin(StrEnum):
 
 
 class EvidenceSourceType(StrEnum):
-    """Authoritative record source backing an EvidenceCitation."""
+    """支撑证据引证（EvidenceCitation）的权威业务记录来源类型。"""
 
     SHIFT_RECORD = "ShiftRecord"
     PAYOUT_ITEM = "PayoutItem"
@@ -106,7 +106,7 @@ class EvidenceSourceType(StrEnum):
 
 
 class EvidenceVerificationStatus(StrEnum):
-    """Deterministic post-guard verification outcome for an EvidenceCitation."""
+    """确定性后置护栏对证据引证（EvidenceCitation）的核验结果状态。"""
 
     VERIFIED = "verified"
     CITATION_MISMATCH = "citation_mismatch"

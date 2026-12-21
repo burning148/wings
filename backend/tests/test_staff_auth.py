@@ -1,4 +1,4 @@
-"""HTTP API seam tests for T1 (#28): StaffAccount auth, signed cookies, and role lock."""
+"""T1（#28）HTTP API 接缝测试：员工账号认证、签名 Cookie 与角色锁。"""
 
 from __future__ import annotations
 
@@ -129,14 +129,14 @@ async def test_login_email_phone_invalid_and_logout_lifecycle(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        # 1. Invalid password -> 401
+        # 1. 密码错误 -> 401
         bad_resp = await client.post(
             "/api/v1/auth/login",
             json={"account": "lin.xiao@wings-hr.cn", "password": "wrong-password"},
         )
         assert bad_resp.status_code == 401
 
-        # 2. Email login -> CaseSpecialist HttpOnly cookie
+        # 2. 邮箱登录 -> 处置专员（CaseSpecialist）HttpOnly Cookie
         ok_resp = await client.post(
             "/api/v1/auth/login",
             json={"account": "LIN.XIAO@wings-hr.cn", "password": "wings-staff-123"},
@@ -152,12 +152,12 @@ async def test_login_email_phone_invalid_and_logout_lifecycle(
         assert me_resp.status_code == 200
         assert me_resp.json()["role"] == "CaseSpecialist"
 
-        # 3. Logout clears session
+        # 3. 退出登录清除会话
         logout_resp = await client.post("/api/v1/auth/logout")
         assert logout_resp.status_code == 200
         assert (await client.get("/api/v1/auth/me")).status_code == 401
 
-        # 4. Phone login -> ComplianceReviewer
+        # 4. 手机号登录 -> 风控审核员（ComplianceReviewer）
         cr_resp = await client.post(
             "/api/v1/auth/login",
             json={"account": "13900002002", "password": "wings-risk-123"},

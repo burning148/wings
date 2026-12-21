@@ -1,4 +1,4 @@
-"""Ticket vertical unified LangGraph workflow (ADR-0008 / ADR-0009)."""
+"""服务工单垂直领域统一 LangGraph 工作流（ADR-0008 / ADR-0009）。"""
 
 from __future__ import annotations
 
@@ -92,7 +92,7 @@ def _build_default_ticket_registry() -> ToolRegistry:
 def get_ticket_tool_definitions(
     tool_registry: ToolRegistry | None = None,
 ) -> tuple[ToolDefinition, ...]:
-    """Export subject-scoped read-only ToolDefinitions for the Ticket vertical."""
+    """导出服务工单垂直领域受主体范围约束的只读 ToolDefinition。"""
     registry = tool_registry or _build_default_ticket_registry()
     return registry.export_tool_definitions(
         scope=CallerTrustScope.SUBJECT_SCOPED,
@@ -109,7 +109,7 @@ def select_ticket_model_tier(
     has_ledger_discrepancy: bool = False,
     has_unlawful_deduction: bool = False,
 ) -> ModelTier:
-    """Select `fast`, `standard`, or `reasoning` tier for a Ticket reasoning step."""
+    """为服务工单推理步骤选择 `fast`、`standard` 或 `reasoning` 模型层级。"""
     if prescreen.risk_floor == RiskLevel.HIGH or has_unlawful_deduction or turn_no >= 2:
         return ModelTier.REASONING
 
@@ -131,7 +131,7 @@ def _empty_citations() -> list[EvidenceCitation]:
 
 
 class TicketDispositionDraft(BaseModel):
-    """Structured LLM disposition draft validated before deterministic post-guardrail."""
+    """在确定性后置护栏校验前验证的结构化 LLM 处置草稿。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -144,7 +144,7 @@ class TicketDispositionDraft(BaseModel):
 
 
 class TicketTurnInput(BaseModel):
-    """Input identifying a persisted Ticket turn ready for LangGraph execution."""
+    """标识已持久化服务工单轮次、准备进入 LangGraph 执行的输入载荷。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -153,7 +153,7 @@ class TicketTurnInput(BaseModel):
 
 
 class TicketTurnResult(BaseModel):
-    """Final redacted outcome returned after completing or suspending a Ticket turn."""
+    """服务工单单轮运行完成或挂起中断后返回的脱敏最终结果。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -181,7 +181,7 @@ class TicketTurnResult(BaseModel):
 
 
 class _RequiredTicketGraphState(TypedDict):
-    """Required base keys guaranteed present on every LangGraph node invocation."""
+    """每次 LangGraph 节点调用保证存在的基础必填状态键。"""
 
     ticket_id: str
     turn_no: int
@@ -191,7 +191,7 @@ class _RequiredTicketGraphState(TypedDict):
 
 
 class TicketGraphState(_RequiredTicketGraphState, total=False):
-    """Redacted-only LangGraph state persisted in `langgraph` schema checkpoints."""
+    """持久化在 `langgraph` Schema 检查点中的纯脱敏 LangGraph 状态。"""
 
     rehydrated_context_block: str
     prior_verified_evidence: list[dict[str, Any]]
@@ -290,7 +290,7 @@ async def run_ticket_turn(
     turn_input: TicketTurnInput,
     on_ag_ui_event: AgUiEventCallback | None = None,
 ) -> TicketTurnResult:
-    """Execute one complete single-turn LangGraph Ticket workflow with ACID persistence & OTel."""
+    """执行一次完整的单轮服务工单 LangGraph 工作流，含 ACID 持久化与 OTel 遥测。"""
     turn_started_mono = time.monotonic()
     turn_started_ns = time.time_ns()
     run_id = f"run_{uuid.uuid4().hex[:12]}"
@@ -680,7 +680,7 @@ async def run_ticket_turn(
         }
 
     async def persist_outcome_node(state: TicketGraphState) -> dict[str, Any]:
-        """Single PostgreSQL ACID transaction writing domain_ledger + delivery_and_audit."""
+        """写入 domain_ledger 与 delivery_and_audit 的单次 PostgreSQL ACID 事务。"""
         persist_start_ns = time.time_ns()
         await _emit(build_step_started_event(step_name="persist_outcome"))
 
@@ -1064,7 +1064,7 @@ async def run_ticket_turn(
         return "__end__"
 
     async def hitl_interrupt_node(state: TicketGraphState) -> dict[str, Any]:
-        """Dedicated interrupt() node with ZERO DB writes (ADR-0003 idempotency iron rule)."""
+        """零数据库写入的专用 `interrupt()` 节点（ADR-0003 幂等铁律）。"""
         guard = PostGuardResult.model_validate(state.get("post_guard") or {})
         interrupt_payload: dict[str, Any] = {
             "entity_type": "Ticket",

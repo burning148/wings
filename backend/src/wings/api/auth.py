@@ -1,4 +1,4 @@
-"""Signed HttpOnly cookie session utilities and StaffAccount auth dependencies (zero SQL)."""
+"""基于签名 HttpOnly Cookie 的会话工具与员工账号（StaffAccount）鉴权依赖（零 SQL）。"""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def create_session_token(
     ttl_hours: int,
     now: datetime | None = None,
 ) -> str:
-    """Sign an expiration-bounded session token for a StaffAccount."""
+    """为员工账号（StaffAccount）签发带过期时间的会话令牌。"""
     issued_at = now or datetime.now(UTC)
     expires_at = issued_at + timedelta(hours=ttl_hours)
     payload = {
@@ -69,7 +69,7 @@ def parse_session_token(
     secret: str,
     now: datetime | None = None,
 ) -> dict[str, Any] | None:
-    """Verify HMAC signature and expiry on a session token, returning claims or None."""
+    """校验会话令牌的 HMAC 签名与有效期，返回声明载荷或 None。"""
     if not token:
         return None
     parts = token.strip().split(".")
@@ -100,7 +100,7 @@ def parse_session_token(
 
 
 def extract_session_token(request: Request) -> str | None:
-    """Extract a signed session token from cookie or Authorization Bearer header."""
+    """从 Cookie 或 Authorization Bearer 请求头中提取签名会话令牌。"""
     cookie_val = request.cookies.get(SESSION_COOKIE_NAME)
     if cookie_val and cookie_val.startswith(f"{_TOKEN_PREFIX}."):
         return cookie_val.strip()
@@ -122,7 +122,7 @@ def build_staff_auth_dependencies(
     Callable[[Request], Awaitable[StaffPrincipal | None]],
     Callable[[Request], Awaitable[StaffPrincipal]],
 ]:
-    """Return `(get_optional_staff, require_staff)` FastAPI dependencies."""
+    """返回 `(get_optional_staff, require_staff)` FastAPI 依赖函数。"""
 
     async def get_optional_staff(request: Request) -> StaffPrincipal | None:
         raw_token = extract_session_token(request)

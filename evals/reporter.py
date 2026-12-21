@@ -1,4 +1,4 @@
-"""Structured JSON & human-readable Markdown attribution reporters for offline Eval runs."""
+"""面向离线评测运行的结构化 JSON 与可读 Markdown 归因报告生成器。"""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from evals.schemas import (
 
 
 def render_markdown_report(report: EvalSuiteReport) -> str:
-    """Render a PR-ready Markdown summary with mandatory 5-tuple attribution & gate scorecard."""
+    """渲染含强制五元组归因与门禁评分卡的 PR 级 Markdown 摘要报告。"""
     verdict_badge = "PASS" if report.passed else "FAIL"
     attr = report.attribution
 
@@ -88,7 +88,7 @@ def render_markdown_report(report: EvalSuiteReport) -> str:
 
 
 def write_eval_reports(report: EvalSuiteReport, output_dir: Path) -> tuple[Path, Path]:
-    """Write `report.json` and `report.md` into `output_dir` and return their paths."""
+    """将 `report.json` 与 `report.md` 写入 `output_dir` 并返回文件路径。"""
     output_dir.mkdir(parents=True, exist_ok=True)
     json_path = output_dir / "report.json"
     md_path = output_dir / "report.md"
@@ -107,7 +107,7 @@ def _fmt_pct(val: float) -> str:
 
 
 def render_live_markdown_report(report: LiveEvalSuiteReport) -> str:
-    """Render a PR/release-ready Markdown report for a single-provider L2 run."""
+    """为单供应商 L2 运行渲染面向 PR 与发布的 Markdown 报告。"""
     verdict_badge = "PASS" if report.passed else "FAIL"
     attr = report.attribution
     ns = report.north_star
@@ -211,7 +211,7 @@ def render_live_markdown_report(report: LiveEvalSuiteReport) -> str:
 
 
 def write_live_eval_reports(report: LiveEvalSuiteReport, output_dir: Path) -> tuple[Path, Path]:
-    """Write single-provider L2 `report.json` and `report.md` into `output_dir`."""
+    """将单供应商 L2 的 `report.json` 与 `report.md` 写入 `output_dir`。"""
     output_dir.mkdir(parents=True, exist_ok=True)
     json_path = output_dir / "report.json"
     md_path = output_dir / "report.md"
@@ -224,7 +224,7 @@ def write_live_eval_reports(report: LiveEvalSuiteReport, output_dir: Path) -> tu
 
 
 def render_matrix_markdown_report(report: DualProviderMatrixReport) -> str:
-    """Render dual-provider (Doubao + Gemini) release-gate comparison Markdown report."""
+    """渲染双供应商（Doubao + Gemini）发布门禁对比 Markdown 报告。"""
     verdict_badge = "PASS" if report.passed else "FAIL"
     mode_tag = "FAKE-LIVE (¥0.00 real spend)" if report.fake_live_mode else "LIVE API"
 
@@ -275,7 +275,7 @@ def write_matrix_eval_reports(
     report: DualProviderMatrixReport,
     output_dir: Path,
 ) -> tuple[Path, Path]:
-    """Write dual-provider matrix JSON & Markdown reports (plus per-provider sub-reports)."""
+    """写入双供应商矩阵 JSON/Markdown 报告及各供应商子报告。"""
     output_dir.mkdir(parents=True, exist_ok=True)
     json_path = output_dir / "matrix_report.json"
     md_path = output_dir / "matrix_report.md"
@@ -285,7 +285,7 @@ def write_matrix_eval_reports(
 
     json_path.write_text(payload, encoding="utf-8")
     md_path.write_text(md_text, encoding="utf-8")
-    # Also emit canonical report.json / report.md aliases for uniform CI artifact handling
+    # 同时生成标准别名 report.json / report.md 以便 CI 统一归档处理
     (output_dir / "report.json").write_text(payload, encoding="utf-8")
     (output_dir / "report.md").write_text(md_text, encoding="utf-8")
 

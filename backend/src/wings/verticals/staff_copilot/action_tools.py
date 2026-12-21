@@ -1,4 +1,4 @@
-"""Controlled-write ToolSpecs for internal staff WorkThread commands (ADR-0009)."""
+"""内部员工工作会话指令的受控写入 ToolSpec（ADR-0009）。"""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from wings.shared import ActorRole
 
 
 class EscalateWorkItemInput(BaseModel):
-    """Controlled write input for escalating a pending WorkItem to ComplianceReviewer."""
+    """将待确认处置事项升级转交风控审核员的受控写入输入。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -30,7 +30,7 @@ class EscalateWorkItemInput(BaseModel):
 
 
 class TakeoverWorkItemInput(BaseModel):
-    """Controlled write input for moving a WorkItem into human_takeover status."""
+    """将处置事项切入 human_takeover 人工接管状态的受控写入输入。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -40,7 +40,7 @@ class TakeoverWorkItemInput(BaseModel):
 
 
 class AmendOutboundReplyInput(BaseModel):
-    """Controlled write input for reopening a closed WorkItem and appending an amendment."""
+    """重开已闭环处置事项并追加更正说明的受控写入输入。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -112,7 +112,7 @@ async def _handle_amend_outbound_reply(
 
 
 def register_staff_copilot_write_tools(registry: ToolRegistry) -> None:
-    """Register the 3 policy-gated controlled-write tools for internal staff WorkThreads."""
+    """为内部员工工作会话注册 3 个受策略门控约束的受控写入工具。"""
     internal_only = frozenset({CallerTrustScope.INTERNAL_STAFF})
     copilot_tags = frozenset({"copilot", "thread_command"})
 

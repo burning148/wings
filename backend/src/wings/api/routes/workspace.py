@@ -1,4 +1,4 @@
-"""Thin Workspace WorkThread HTTP routes protected by StaffAccount session (zero SQL)."""
+"""受员工账号（StaffAccount）会话保护的轻量级工作空间会话路由（零 SQL）。"""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ def build_workspace_router(
     get_action_service: Callable[[], WorkspaceActionService],
     require_staff: Callable[[Request], Awaitable[StaffPrincipal]],
 ) -> APIRouter:
-    """Create thin StaffAccount-authenticated WorkThread list, create, detail, stream, confirm."""
+    """创建受员工账号鉴权的工作会话（WorkThread）列表、创建、详情、流式与确认路由。"""
     router = APIRouter(prefix="/api/v1/workspace", tags=["workspace"])
 
     @router.get(

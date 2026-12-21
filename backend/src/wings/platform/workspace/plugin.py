@@ -1,4 +1,4 @@
-"""Platform Workspace plugin contracts & runner protocols (ADR-0008 / ADR-0009)."""
+"""平台工作空间插件契约与运行器协议（ADR-0008 / ADR-0009）。"""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from wings.shared import ActorRole, EvidenceCitation, RiskLevel
 
 @dataclass(frozen=True, slots=True)
 class WorkItemCommandContext:
-    """Context loaded by a WorkItemPlugin for running a conversational ThreadCommand."""
+    """由 WorkItemPlugin 加载的、用于运行对话式 ThreadCommand 的上下文。"""
 
     entity_type: str
     entity_id: str
@@ -48,7 +48,7 @@ class WorkItemCommandContext:
 
 @dataclass(frozen=True, slots=True)
 class ClaimedRunTarget:
-    """Atomic DB claim descriptor returned when claiming a WorkItem turn for execution."""
+    """在抢占处置事项（WorkItem）轮次执行权时返回的原子级数据库抢占描述符。"""
 
     entity_type: str
     entity_id: str
@@ -58,7 +58,7 @@ class ClaimedRunTarget:
 
 @runtime_checkable
 class WorkItemWorkspacePlugin(WorkItemPlugin, Protocol):
-    """Extended WorkItemPlugin contract supporting Workspace projections & SSE execution."""
+    """支持工作空间投影与 SSE 执行的扩展 WorkItemPlugin 契约。"""
 
     async def list_workspace_summaries(
         self,
@@ -117,7 +117,7 @@ class WorkItemWorkspacePlugin(WorkItemPlugin, Protocol):
 
 
 class ThreadCommandRunner(Protocol):
-    """Callable protocol for executing a conversational command on a WorkItem thread."""
+    """在处置事项（WorkItem）会话上执行对话式指令的可调用协议。"""
 
     async def __call__(
         self,
@@ -150,7 +150,7 @@ class ThreadCommandRunner(Protocol):
 
 
 class CopilotTurnRunner(Protocol):
-    """Callable protocol for executing a read-only free Copilot turn."""
+    """执行只读自由 Copilot 轮次的可调用协议。"""
 
     async def __call__(
         self,

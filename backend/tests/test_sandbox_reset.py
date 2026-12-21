@@ -1,4 +1,4 @@
-"""Behavior tests for Demo Sandbox Seed & dual-gated POST /api/v1/sandbox/reset."""
+"""演示沙盒种子数据及双门禁 POST /api/v1/sandbox/reset 的行为测试。"""
 
 from __future__ import annotations
 
@@ -121,8 +121,8 @@ async def test_sandbox_reset_idempotently_seeds_10_scenarios_and_preserves_other
     run_serialized_migrations(db_url)
     sync_dsn = to_sync_psycopg_dsn(db_url)
 
-    # Plant sentinel rows in `public.compliance_rules` (only if table doesn't exist yet, create
-    # temporary sentinel) and in `langgraph._t2_sandbox_sentinel` to prove reset never touches them.
+    # 在 public.compliance_rules（若表尚不存在则建临时哨兵表）与 langgraph._t2_sandbox_sentinel 中
+    # 写入哨兵行，以验证重置操作绝不会触及这些表。
     created_temp_compliance_rules = False
     with psycopg.connect(sync_dsn, autocommit=True) as conn:
         conn.execute("CREATE SCHEMA IF NOT EXISTS langgraph")
@@ -185,7 +185,7 @@ async def test_sandbox_reset_idempotently_seeds_10_scenarios_and_preserves_other
         assert body1["scenario_count"] == 10
         assert len(body1["scenario_codes"]) == 10
 
-        # Verify database contents directly on real Postgres
+        # 直接在真实 PostgreSQL 中校验数据库内容
         with psycopg.connect(sync_dsn) as conn:
             clients = {
                 row[0]: row[1]
@@ -193,7 +193,7 @@ async def test_sandbox_reset_idempotently_seeds_10_scenarios_and_preserves_other
             }
             assert clients == {"Client-SH": "SH", "Client-SZ": "SZ"}
 
-            # Verify reserved synthetic PII prefixes for all workers
+            # 校验所有零工记录均使用预留的合成 PII 前缀
             workers = conn.execute(
                 "SELECT worker_code, mobile_phone, bank_card_no, id_card_no FROM public.workers"
             ).fetchall()
@@ -203,7 +203,7 @@ async def test_sandbox_reset_idempotently_seeds_10_scenarios_and_preserves_other
                 assert bank_card.startswith("622202000000") and len(bank_card) == 16
                 assert len(id_card) == 18
 
-            # Sentinel tables must remain completely untouched
+            # 哨兵表必须完全保持原样
             lg_row = conn.execute(
                 "SELECT id FROM langgraph._t2_sandbox_sentinel WHERE id = 'keep-me'"
             ).fetchone()
@@ -215,8 +215,8 @@ async def test_sandbox_reset_idempotently_seeds_10_scenarios_and_preserves_other
                 ).fetchone()
                 assert cr_row is not None and cr_row[0] == "CN_TEST@v1"
 
-            # Verify 10 preset scenarios (4 C attendance/payout, 3 C high-risk, 3 B compliance)
-            # all reference real seeded master/fact records.
+            # 校验 10 个预设场景（4 个 C 端考勤/发薪、3 个 C 端高危、3 个 B 端合规）
+            # 均引用真实写入的主数据与事实记录。
             assert sum(1 for s in DEMO_SCENARIOS if s.category == "c_attendance_payout") == 4
             assert sum(1 for s in DEMO_SCENARIOS if s.category == "c_high_risk_adversarial") == 3
             assert sum(1 for s in DEMO_SCENARIOS if s.category == "b_compliance_review") == 3
@@ -319,11 +319,11 @@ async def test_sandbox_reset_clears_audit_traces_outbounds_checkpoints_and_reset
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        # Initial reset so sandbox seed is present
+        # 先执行初始重置，确保沙盒种子数据就位
         init_reset = await client.post("/api/v1/sandbox/reset", headers=headers)
         assert init_reset.status_code == 200
 
-        # Execute a real Ticket event -> writes trace, audit, outbound, langgraph checkpoint, cost
+        # 执行真实服务工单事件 -> 写入追踪、审计、对外答复、LangGraph 检查点与成本
         evt_resp = await client.post(
             "/api/v1/events/ticket-messages",
             headers=headers,
@@ -352,7 +352,7 @@ async def test_sandbox_reset_clears_audit_traces_outbounds_checkpoints_and_reset
             assert audits_before is not None and audits_before[0] > 0
             assert out_before is not None and out_before[0] > 0
 
-        # Now call Reset Sandbox!
+        # 现在调用重置沙盒接口
         reset_resp = await client.post("/api/v1/sandbox/reset", headers=headers)
         assert reset_resp.status_code == 200
 

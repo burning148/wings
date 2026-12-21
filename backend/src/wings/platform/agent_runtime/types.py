@@ -1,4 +1,4 @@
-"""Core domain types for unified AgentRuntime, ToolRegistry, and ToolPolicyGate (ADR-0009)."""
+"""统一 AgentRuntime、ToolRegistry 与 ToolPolicyGate 的核心领域类型（ADR-0009）。"""
 
 from __future__ import annotations
 
@@ -12,21 +12,21 @@ from wings.shared import ActorRole, AllowedEvidenceItem, RiskLevel
 
 
 class CallerTrustScope(StrEnum):
-    """Trust boundary of the caller invoking tools."""
+    """调用工具时的信任边界作用域。"""
 
     SUBJECT_SCOPED = "subject_scoped"
     INTERNAL_STAFF = "internal_staff"
 
 
 class ToolSideEffect(StrEnum):
-    """Whether a registered tool is read-only or mutates domain state."""
+    """标识已注册工具为只读还是会变更领域状态。"""
 
     READ_ONLY = "read_only"
     CONTROLLED_WRITE = "controlled_write"
 
 
 class ToolRiskTier(StrEnum):
-    """Baseline operational risk tier for a tool specification."""
+    """工具规格的基准操作风险等级。"""
 
     LOW = "low"
     MEDIUM = "medium"
@@ -34,7 +34,7 @@ class ToolRiskTier(StrEnum):
 
 
 class PolicyDecision(StrEnum):
-    """Deterministic ToolPolicyGate verdict for a tool invocation."""
+    """ToolPolicyGate 对单次工具调用的确定性判定结果。"""
 
     AUTO_ALLOW = "auto_allow"
     REQUIRE_APPROVAL = "require_approval"
@@ -51,7 +51,7 @@ def _empty_evidence_items() -> list[AllowedEvidenceItem]:
 
 @dataclass(frozen=True, slots=True)
 class ToolExecutionContext:
-    """Deterministic runtime context bound to a single tool invocation."""
+    """绑定到单次工具调用的确定性运行时上下文。"""
 
     trust_scope: CallerTrustScope
     actor_role: ActorRole | None = None
@@ -69,7 +69,7 @@ class ToolExecutionContext:
 
 
 class ActionProposalPayload(BaseModel):
-    """Pending controlled-write payload awaiting human approval (`ActionProposal`)."""
+    """等待人工审批的待执行受控写操作载荷（拟议动作 / `ActionProposal`）。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -86,7 +86,7 @@ class ActionProposalPayload(BaseModel):
 
 
 class ToolInvocationResult(BaseModel):
-    """Structured result emitted by a ToolSpec handler."""
+    """ToolSpec 处理函数产出的结构化执行结果。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -101,7 +101,7 @@ class ToolInvocationResult(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class PolicyVerdict:
-    """Outcome produced by ToolPolicyGate evaluation."""
+    """ToolPolicyGate 评估产出的判定结论。"""
 
     decision: PolicyDecision
     reason: str

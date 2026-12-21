@@ -1,4 +1,4 @@
-"""Git-versioned static Prompt registry with SHA-256 content fingerprints (ADR-0006)."""
+"""基于 Git 版本化管理与 SHA-256 内容指纹的静态 Prompt 注册表（ADR-0006）。"""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ _REQUIRED_UNTRUSTED_TAGS: dict[str, str] = {
 
 
 class PromptTemplate(BaseModel):
-    """Immutable Git-versioned prompt definition with startup content hash fingerprint."""
+    """附带启动期内容哈希指纹的不可变 Git 版本化 Prompt 定义。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -36,14 +36,14 @@ class PromptTemplate(BaseModel):
 
 
 class PromptRegistry:
-    """Read-only registry of Git-versioned PromptTemplates loaded from `config/prompts/`."""
+    """从 `config/prompts/` 加载的只读 Git 版本化 PromptTemplate 注册表。"""
 
     def __init__(self, prompts: dict[str, PromptTemplate]) -> None:
         self._prompts = dict(prompts)
 
     @classmethod
     def load_from_dir(cls, prompts_dir: Path) -> PromptRegistry:
-        """Load and validate all YAML prompt templates under `prompts_dir`."""
+        """加载并校验 `prompts_dir` 目录下的全部 YAML Prompt 模板。"""
         if not prompts_dir.is_dir():
             raise ConfigurationError(
                 f"Prompt directory not found: {prompts_dir}",
@@ -108,7 +108,7 @@ class PromptRegistry:
         return cls(loaded)
 
     def get(self, key: str) -> PromptTemplate:
-        """Retrieve a PromptTemplate by canonical key (e.g. 'ticket_triage_v1')."""
+        """按规范键（如 'ticket_triage_v1'）检索 PromptTemplate。"""
         if key not in self._prompts:
             raise ConfigurationError(
                 f"Prompt '{key}' is not registered in PromptRegistry",
@@ -117,11 +117,11 @@ class PromptRegistry:
         return self._prompts[key]
 
     def list_prompts(self) -> list[PromptTemplate]:
-        """Return all registered PromptTemplates sorted by key (read-only view)."""
+        """按键排序返回所有已注册的 PromptTemplate（只读视图）。"""
         return [self._prompts[k] for k in sorted(self._prompts.keys())]
 
     def get_by_version(self, prompt_version: str) -> PromptTemplate | None:
-        """Lookup a PromptTemplate by exact `name_vN@sha256[:8]` fingerprint or canonical key."""
+        """按精确指纹 `name_vN@sha256[:8]` 或规范键查找 PromptTemplate。"""
         normalized = prompt_version.strip()
         if not normalized:
             return None

@@ -1,11 +1,11 @@
-"""Cross-entity 100% read-only lookup tools exclusively for authenticated StaffAccount Copilot.
+"""仅限已认证内部员工账号（StaffAccount）Copilot 使用的跨主体 100% 只读查询工具。
 
-Extends ADR-0004 boundary per ADR-0007:
-- External Ticket/ComplianceReview flows remain strictly subject-bound (`WorkerLedgerTools` /
-  `ClientLedgerTools` are untouched).
-- Authenticated internal staff Copilot may perform cross-entity read-only lookups across
-  Workers, ShiftRecords, PayoutItems, SettlementBatches, and pending ApprovalRequests.
-- All outputs return strictly masked identities and pass through `_scrub_envelope` / `PiiRedactor`.
+依据 ADR-0007 扩展 ADR-0004 边界：
+- 外部服务工单（Ticket）/ 合规预审单（ComplianceReview）流程仍严格保持主体绑定
+  （`WorkerLedgerTools` / `ClientLedgerTools` 保持不变）。
+- 已认证的内部员工 Copilot 可跨零工、班次记录、结算明细、结算批次与待审人工审批单
+  执行只读查询。
+- 所有输出均严格返回掩码身份，并通过 `_scrub_envelope` / `PiiRedactor` 清洗脱敏。
 """
 
 from __future__ import annotations
@@ -45,12 +45,12 @@ _RISK_SORT_ORDER: dict[str, int] = {"high": 0, "medium": 1, "low": 2}
 
 
 # ---------------------------------------------------------------------------
-# Strict Read-Only Copilot Tool Schemas (zero write parameters)
+# 严格只读的 Copilot 工具 Schema（零写操作参数）
 # ---------------------------------------------------------------------------
 
 
 class InternalSearchWorkersInput(BaseModel):
-    """Input schema for `search_workers_read_only`."""
+    """`search_workers_read_only` 的入参 Schema。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -58,7 +58,7 @@ class InternalSearchWorkersInput(BaseModel):
 
 
 class InternalWorkerRecentShiftsInput(BaseModel):
-    """Input schema for `get_worker_recent_shifts_and_payouts`."""
+    """`get_worker_recent_shifts_and_payouts` 的入参 Schema。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -67,7 +67,7 @@ class InternalWorkerRecentShiftsInput(BaseModel):
 
 
 class InternalSettlementBatchSummaryInput(BaseModel):
-    """Input schema for `get_settlement_batch_summary`."""
+    """`get_settlement_batch_summary` 的入参 Schema。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -75,13 +75,13 @@ class InternalSettlementBatchSummaryInput(BaseModel):
 
 
 class InternalHighRiskPendingOverviewInput(BaseModel):
-    """Input schema for `get_high_risk_pending_overview` (staff_role injected by runtime)."""
+    """`get_high_risk_pending_overview` 的入参 Schema（staff_role 由运行时注入）。"""
 
     model_config = ConfigDict(extra="forbid")
 
 
 # ---------------------------------------------------------------------------
-# Internal Matching Helpers (100% Read-Only)
+# 内部匹配辅助函数（100% 只读）
 # ---------------------------------------------------------------------------
 
 
@@ -155,7 +155,7 @@ def _resolve_activity_window(
     days: int,
     as_of: date | None = None,
 ) -> tuple[date, date]:
-    """Anchor the lookback window to `today` when recent data exists, else latest record date."""
+    """若近期存在记录则以 `today` 为回溯窗口锚点，否则锚定至最新记录日期。"""
     if as_of is not None:
         return as_of - timedelta(days=days), as_of
     today = datetime.now(tz=UTC).date()
@@ -169,12 +169,12 @@ def _resolve_activity_window(
 
 
 # ---------------------------------------------------------------------------
-# 4 Public Cross-Entity Read-Only Lookup Functions
+# 4 个公共跨主体只读查询函数
 # ---------------------------------------------------------------------------
 
 
 async def search_workers_read_only(session: AsyncSession, query: str) -> ToolEnvelope:
-    """Search Workers across sites/cities returning masked identities & activity summaries."""
+    """跨用工站点/城市检索零工（Worker），返回脱敏身份与近期履约摘要。"""
     as_of = datetime.now(tz=UTC)
     matched = await _find_matching_workers(session, query, limit=10)
     if not matched:
@@ -313,7 +313,7 @@ async def get_worker_recent_shifts_and_payouts(
     worker_query: str,
     days: int = 7,
 ) -> ToolEnvelope:
-    """Return a Worker's recent ShiftRecord & PayoutItem facts plus anomaly flags (masked)."""
+    """返回指定零工（Worker）近期的班次记录与结算明细事实及异常标记（已脱敏）。"""
     as_of = datetime.now(tz=UTC)
     matched = await _find_matching_workers(session, worker_query, limit=1)
     if not matched:
@@ -526,7 +526,7 @@ async def get_worker_recent_shifts_and_payouts(
 
 
 async def get_settlement_batch_summary(session: AsyncSession, query: str) -> ToolEnvelope:
-    """Query matching SettlementBatch records with deterministic Four-Flow & overlap flags."""
+    """查询匹配的结算批次（SettlementBatch）记录，附带确定性四流合一与重叠标记。"""
     as_of = datetime.now(tz=UTC)
     rows = (
         await session.execute(
@@ -738,7 +738,7 @@ async def get_high_risk_pending_overview(
     session: AsyncSession,
     staff_role: str,
 ) -> ToolEnvelope:
-    """Summarize pending ApprovalRequests (Tickets & ComplianceReviews) prioritized by risk."""
+    """按风险等级优先汇总待审人工审批单（服务工单与合规预审单）。"""
     as_of = datetime.now(tz=UTC)
     pending_rows = (
         await session.execute(
@@ -851,7 +851,7 @@ async def get_high_risk_pending_overview(
             }
         )
 
-        # Carry over valid existing evidence citations from pending plans (up to 6)
+        # 透传待审拟议处置方案中的有效既有证据引证（最多 6 条）
         raw_cits: Any = plan.evidence_citations
         if len(evidence_index) < 6 and isinstance(raw_cits, list):
             for raw_cit in cast(list[Any], raw_cits):

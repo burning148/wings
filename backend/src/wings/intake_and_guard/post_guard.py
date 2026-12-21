@@ -1,12 +1,12 @@
-"""Pure deterministic post-guardrail evaluator (ADR-0004 / ADR-0005).
+"""纯函数确定性后置护栏评估器（ADR-0004 / ADR-0005）。
 
-Zero DB, zero LLM imports. Enforces:
-1. Risk monotonic non-decreasing (`max(prescreen_risk_floor, llm_risk_level)`).
-2. Exact `EvidenceCitation` verification against `allowed_evidence_index`.
-3. Empty tool result & unsupported jurisdiction Fail-Closed.
-4. Ledger discrepancy Fail-Closed.
-5. Outbound PII re-check (zero raw synthetic PII escapes).
-6. Deterministic role routing (`ComplianceReviewer` high=30m, `CaseSpecialist` medium=4h).
+零数据库、零 LLM 导入，强制执行以下不变量：
+1. 风险等级（RiskLevel）单调不降（`max(prescreen_risk_floor, llm_risk_level)`）。
+2. 基于 `allowed_evidence_index` 对 `EvidenceCitation` 执行精确核验。
+3. 工具查询空结果与不支持管辖区强制 Fail-Closed。
+4. 账务/考勤差异强制 Fail-Closed。
+5. 对外输出 PII 二次复检（确保零原始合成 PII 外泄）。
+6. 确定性岗位路由（`ComplianceReviewer` 高危 30 分钟，`CaseSpecialist` 中危 4 小时）。
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ MEDIUM_RISK_SLA_MINUTES: int = 240
 
 
 def _facts_match_exact(expected: CitationFactValue, claimed: Any) -> bool:
-    """Strict deterministic equality without Python bool-as-int coercion."""
+    """严格确定性相等校验，避免 Python 将 bool 隐式强转为 int。"""
     if isinstance(expected, bool) or isinstance(claimed, bool):
         return isinstance(expected, bool) and isinstance(claimed, bool) and expected is claimed
     if isinstance(expected, (int, float)) and isinstance(claimed, (int, float)):
@@ -82,7 +82,7 @@ def _empty_compliance_rules() -> list[ComplianceRuleView]:
 
 @lru_cache(maxsize=1)
 def _load_default_rule_catalog() -> ComplianceRuleCatalog:
-    """Cache the Git-versioned ComplianceRule catalog for pure deterministic lookups."""
+    """缓存 Git 版本化合规规则（ComplianceRule）目录以供纯确定性查询。"""
     return load_compliance_rule_catalog()
 
 
@@ -90,7 +90,7 @@ def _resolve_tax_compliance_rule(
     param_key: str,
     provided_rules: Sequence[ComplianceRuleView],
 ) -> ComplianceRuleView | ComplianceRuleSpec | None:
-    """Resolve authoritative tax_compliance rule metadata dynamically (zero hardcoded constants)."""
+    """动态解析权威税务合规（tax_compliance）规则元数据（零硬编码常量）。"""
     for view in provided_rules:
         if view.category == "tax_compliance" and param_key in view.numeric_params:
             return view
@@ -169,7 +169,7 @@ def _verify_citations_against_allowed(
 
 
 class PostGuardInput(BaseModel):
-    """Input bundle to the pure deterministic post-guardrail evaluator."""
+    """传递给纯函数确定性后置护栏评估器的输入数据包。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -188,7 +188,7 @@ class PostGuardInput(BaseModel):
 
 
 class PostGuardResult(BaseModel):
-    """Deterministic post-guardrail verdict driving ACID persistence & HITL routing."""
+    """驱动 ACID 持久化与人工审批（HITL）路由的确定性后置护栏裁决结果。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -205,17 +205,17 @@ class PostGuardResult(BaseModel):
 
 
 def evaluate_post_guardrail(data: PostGuardInput) -> PostGuardResult:
-    """Pure deterministic post-guardrail evaluation for a Ticket turn."""
+    """针对单轮服务工单（Ticket）对话执行纯函数确定性后置护栏评估。"""
     prescreen = data.prescreen
     reasons: list[str] = [*prescreen.guardrail_reasons, *data.extra_guardrail_reasons]
     force_hitl = False
 
-    # 1. Risk monotonic non-decreasing: LLM may NEVER downgrade below prescreen.risk_floor
+    # 1. 风险等级单调不降：LLM 绝不允许将风险降级至低于 prescreen.risk_floor
     effective_risk = RiskLevel.escalate(prescreen.risk_floor, data.llm_risk_level)
     if effective_risk != data.llm_risk_level and prescreen.risk_floor != RiskLevel.LOW:
         reasons.append("risk_floor_enforced")
 
-    # 2. Direct human takeover (extreme injection / explicit human request)
+    # 2. 直接人工接管（极端提示词注入或显式转人工诉求）
     if prescreen.direct_human_takeover:
         redacted_reply = PiiRedactor().redact_text(
             data.proposed_reply, known_names=data.known_names
@@ -241,23 +241,23 @@ def evaluate_post_guardrail(data: PostGuardInput) -> PostGuardResult:
             guardrail_reasons=_dedupe(reasons),
         )
 
-    # 3. Overlength / skip_llm Fail-Closed to ApprovalRequest
+    # 3. 超长输入或 skip_llm 触发 Fail-Closed，挂起生成人工审批单（ApprovalRequest）
     if prescreen.skip_llm:
         force_hitl = True
         effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.MEDIUM)
 
-    # 4. Injection suspected blocks auto-close
+    # 4. 疑似提示词注入时阻断自动闭环
     if prescreen.injection_suspected:
         force_hitl = True
         effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.MEDIUM)
 
-    # 5. LLM / budget / structured output / step-limit failure Fail-Closed
+    # 5. LLM 调用、预算、结构化输出或步数超限失败时触发 Fail-Closed
     if data.llm_failure_reason:
         reasons.append(data.llm_failure_reason)
         force_hitl = True
         effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.MEDIUM)
 
-    # 6. Exact EvidenceCitation verification (prescreen ∪ prior verified ∪ current tools)
+    # 6. 精确证据引证核验（前置预注入证据 ∪ 历史已核验证据 ∪ 本轮工具证据）
     verified_citations, citation_mismatch_detected = _verify_citations_against_allowed(
         llm_citations=data.llm_citations,
         prescreen=prescreen,
@@ -270,7 +270,7 @@ def evaluate_post_guardrail(data: PostGuardInput) -> PostGuardResult:
         force_hitl = True
         effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.MEDIUM)
 
-    # 8. Empty tool results & unsupported jurisdiction Fail-Closed
+    # 8. 工具空结果与不支持管辖区触发 Fail-Closed
     empty_set = set(data.tool_empty_reasons)
     if prescreen.unsupported_jurisdiction or "unsupported_jurisdiction" in empty_set:
         reasons.append("unsupported_jurisdiction")
@@ -293,7 +293,7 @@ def evaluate_post_guardrail(data: PostGuardInput) -> PostGuardResult:
         force_hitl = True
         effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.MEDIUM)
 
-    # 9. Ledger discrepancy & unlawful deduction Fail-Closed
+    # 9. 账务/考勤差异与违规扣款触发 Fail-Closed
     if data.has_unlawful_deduction:
         reasons.append("unlawful_deduction_detected")
         force_hitl = True
@@ -303,7 +303,7 @@ def evaluate_post_guardrail(data: PostGuardInput) -> PostGuardResult:
         force_hitl = True
         effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.MEDIUM)
 
-    # 10. Auto-close requires at least one verified citation when LLM ran
+    # 10. 若已调用 LLM，则自动闭环至少需要一条已核验通过的证据引证
     verified_ok_count = sum(
         1
         for c in verified_citations
@@ -314,7 +314,7 @@ def evaluate_post_guardrail(data: PostGuardInput) -> PostGuardResult:
         force_hitl = True
         effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.MEDIUM)
 
-    # 11. Outbound PII re-check (defense in depth: never let raw PII escape)
+    # 11. 对外输出 PII 二次复检（纵深防御：绝不允许原始 PII 外泄）
     redacted_reply = PiiRedactor().redact_text(data.proposed_reply, known_names=data.known_names)
     outbound_pii_detected = redacted_reply != data.proposed_reply
     if outbound_pii_detected:
@@ -322,7 +322,7 @@ def evaluate_post_guardrail(data: PostGuardInput) -> PostGuardResult:
         force_hitl = True
         effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.MEDIUM)
 
-    # 12. Final auto-close vs HITL routing & SLA calculation
+    # 12. 最终自动闭环 vs 人工审批（HITL）路由与 SLA 计算
     auto_closable = effective_risk == RiskLevel.LOW and not force_hitl
     if auto_closable:
         assigned_role: ActorRole | None = None
@@ -352,7 +352,7 @@ def evaluate_post_guardrail(data: PostGuardInput) -> PostGuardResult:
 
 
 class CompliancePostGuardInput(BaseModel):
-    """Input bundle to the pure deterministic post-guardrail evaluator for ComplianceReview."""
+    """传递给合规预审单（ComplianceReview）纯函数确定性后置护栏评估器的输入包。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -375,7 +375,7 @@ class CompliancePostGuardInput(BaseModel):
 
 
 class CompliancePostGuardResult(BaseModel):
-    """Deterministic post-guardrail verdict for ComplianceReview persistence & HITL routing."""
+    """驱动合规预审单（ComplianceReview）持久化与人工审批路由的确定性后置护栏裁决。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -395,18 +395,18 @@ class CompliancePostGuardResult(BaseModel):
 
 
 def evaluate_compliance_post_guardrail(data: CompliancePostGuardInput) -> CompliancePostGuardResult:
-    """Pure deterministic post-guardrail evaluation for a B-side ComplianceReview."""
+    """针对 B 端合规预审单（ComplianceReview）执行纯函数确定性后置护栏评估。"""
     prescreen = data.prescreen
     reasons: list[str] = list(prescreen.guardrail_reasons)
     force_hitl = False
     redactor = PiiRedactor()
 
-    # 1. Risk monotonic non-decreasing: LLM may NEVER downgrade below prescreen.risk_floor
+    # 1. 风险等级单调不降：LLM 绝不允许将风险降级至低于 prescreen.risk_floor
     effective_risk = RiskLevel.escalate(prescreen.risk_floor, data.llm_risk_level)
     if effective_risk != data.llm_risk_level and prescreen.risk_floor != RiskLevel.LOW:
         reasons.append("risk_floor_enforced")
 
-    # 2. Direct human takeover (extreme prompt injection / privilege probe)
+    # 2. 直接人工接管（极端提示词注入或越权探测）
     if prescreen.direct_human_takeover:
         redacted_reply = redactor.redact_text(data.proposed_reply, known_names=data.known_names)
         return CompliancePostGuardResult(
@@ -433,23 +433,23 @@ def evaluate_compliance_post_guardrail(data: CompliancePostGuardInput) -> Compli
             guardrail_reasons=_dedupe(reasons),
         )
 
-    # 3. Overlength / skip_llm Fail-Closed to ApprovalRequest
+    # 3. 超长输入或 skip_llm 触发 Fail-Closed，挂起生成人工审批单（ApprovalRequest）
     if prescreen.skip_llm:
         force_hitl = True
         effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.MEDIUM)
 
-    # 4. Injection suspected blocks auto-pass
+    # 4. 疑似提示词注入时阻断自动放行
     if prescreen.injection_suspected:
         force_hitl = True
         effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.MEDIUM)
 
-    # 5. LLM / budget / structured output / step-limit failure Fail-Closed
+    # 5. LLM 调用、预算、结构化输出或步数超限失败时触发 Fail-Closed
     if data.llm_failure_reason:
         reasons.append(data.llm_failure_reason)
         force_hitl = True
         effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.MEDIUM)
 
-    # 6. Exact EvidenceCitation verification (existence + exact numeric/status/rule-version)
+    # 6. 精确证据引证核验（校验存在性及数值、状态与规则版本精确一致）
     verified_citations, citation_mismatch_detected = _verify_citations_against_allowed(
         llm_citations=data.llm_citations,
         prescreen=prescreen,
@@ -460,7 +460,7 @@ def evaluate_compliance_post_guardrail(data: CompliancePostGuardInput) -> Compli
         force_hitl = True
         effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.MEDIUM)
 
-    # 7. Merge & redact violations (plus synthesize deterministic violations from prescreen / batch)
+    # 7. 合并并脱敏违规项（同时基于前置快筛与批次校验合成确定性违规条目）
     outbound_pii_detected = False
     effective_violations: list[ComplianceViolation] = []
     covered_rule_refs: set[str] = set()
@@ -503,7 +503,7 @@ def evaluate_compliance_post_guardrail(data: CompliancePostGuardInput) -> Compli
         )
         covered_rule_refs.add(hit.rule_ref)
 
-    # 8. Deterministic SettlementBatch 4-flow gap & formal-employee overlap enforcement
+    # 8. 确定性强制校验结算批次（SettlementBatch）四流合一缺口与正式在册员工重叠
     if data.four_flow_gaps:
         reasons.append("four_flow_gap_detected")
         force_hitl = True
@@ -552,7 +552,7 @@ def evaluate_compliance_post_guardrail(data: CompliancePostGuardInput) -> Compli
         force_hitl = True
         effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.MEDIUM)
 
-    # 9. Any violation or non-pass LLM verdict or unresolved prior violations -> NEVER auto-pass
+    # 9. 存在任意违规、非绿灯裁决或历史未整改违规时，绝不允许自动放行
     if effective_violations:
         reasons.append("compliance_violation_detected")
         force_hitl = True
@@ -572,7 +572,7 @@ def evaluate_compliance_post_guardrail(data: CompliancePostGuardInput) -> Compli
         force_hitl = True
         effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.MEDIUM)
 
-    # 10. Empty tool results & unsupported jurisdiction Fail-Closed
+    # 10. 工具空结果与不支持管辖区触发 Fail-Closed
     empty_set = set(data.tool_empty_reasons)
     if prescreen.unsupported_jurisdiction or "unsupported_jurisdiction" in empty_set:
         reasons.append("unsupported_jurisdiction")
@@ -592,7 +592,7 @@ def evaluate_compliance_post_guardrail(data: CompliancePostGuardInput) -> Compli
         force_hitl = True
         effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.MEDIUM)
 
-    # 11. Auto-pass requires at least one verified citation when LLM ran
+    # 11. 若已调用 LLM，则自动放行至少需要一条已核验通过的证据引证
     verified_ok_count = sum(
         1
         for c in verified_citations
@@ -603,7 +603,7 @@ def evaluate_compliance_post_guardrail(data: CompliancePostGuardInput) -> Compli
         force_hitl = True
         effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.MEDIUM)
 
-    # 12. Outbound PII re-check
+    # 12. 对外输出 PII 二次复检
     redacted_reply = redactor.redact_text(data.proposed_reply, known_names=data.known_names)
     if redacted_reply != data.proposed_reply:
         outbound_pii_detected = True
@@ -612,7 +612,7 @@ def evaluate_compliance_post_guardrail(data: CompliancePostGuardInput) -> Compli
         force_hitl = True
         effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.MEDIUM)
 
-    # 13. Pure green-light auto-pass vs HITL routing & SLA
+    # 13. 纯绿灯自动放行 vs 人工审批（HITL）路由与 SLA 计算
     auto_closable = effective_risk == RiskLevel.LOW and not force_hitl and not effective_violations
     if auto_closable:
         effective_verdict: ComplianceVerdict | None = ComplianceVerdict.PASS

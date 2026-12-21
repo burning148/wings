@@ -1,4 +1,4 @@
-"""Backend-driven confirmation action projection helpers (ADR-0008)."""
+"""由后端驱动的确认动作投影辅助函数（ADR-0008）。"""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ def resolve_action_success_message(
     kind: str,
     custom_message: str | None = None,
 ) -> str:
-    """Resolve UI confirmation toast text from backend action metadata."""
+    """根据后端动作元数据解析 UI 确认提示文案。"""
     if custom_message is not None and custom_message.strip():
         return custom_message.strip()
     return DEFAULT_ACTION_SUCCESS_MESSAGES.get(kind.strip(), FALLBACK_ACTION_SUCCESS_MESSAGE)

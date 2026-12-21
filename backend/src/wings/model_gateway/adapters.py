@@ -1,4 +1,4 @@
-"""LLMProviderAdapter Protocol (Core Seam #1), DoubaoArkAdapter, GeminiNativeAdapter, and Fake."""
+"""LLMProviderAdapter 协议（核心接缝 #1）、DoubaoArkAdapter、GeminiNativeAdapter 与桩适配器。"""
 
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ from wings.shared import ConfigurationError
 
 
 class LLMProviderAdapter(Protocol):
-    """Core Test Seam #1: single outermost boundary between ModelGateway and LLM providers."""
+    """核心测试接缝 #1：ModelGateway 与外部 LLM 厂商之间的唯一最外层边界。"""
 
     @property
     def provider_name(self) -> ProviderName: ...
@@ -47,7 +47,7 @@ class LLMProviderAdapter(Protocol):
 
 
 class _SupportsAsyncStream(Protocol):
-    """Minimal protocol satisfied by LangChain chat models and test stand-ins."""
+    """LangChain 聊天模型与测试替身需满足的最小流式协议。"""
 
     def bind_tools(self, tools: list[Any], **kwargs: Any) -> Any: ...
 
@@ -133,7 +133,7 @@ def _to_openai_tool_schemas(tools: Sequence[ToolDefinition]) -> list[dict[str, A
 def _extract_text_and_thinking(
     chunk_content: Any,
 ) -> tuple[str, str | None, str | None]:
-    """Extract (text_delta, thinking_delta, thought_signature) from LangChain chunk content."""
+    """从 LangChain 分块内容中提取 `(text_delta, thinking_delta, thought_signature)`。"""
     if isinstance(chunk_content, str):
         return chunk_content, None, None
     if not isinstance(chunk_content, list):
@@ -225,7 +225,7 @@ async def _stream_with_segmented_timeouts(
     invocation: ProviderInvocation,
     endpoint: ProviderEndpointConfig,
 ) -> ProviderResponse:
-    """Consume a LangChain chat model stream with connect / first-token / total timeouts."""
+    """按建连、首 Token 与总超时三段式约束消费 LangChain 聊天模型流。"""
     policy = invocation.timeout_policy
     started = time.monotonic()
     first_token_at: float | None = None
@@ -240,7 +240,7 @@ async def _stream_with_segmented_timeouts(
         stream = model.astream(messages)
         iterator = stream.__aiter__()
 
-        # Enforce first-token hard timeout (default 10s) on the very first chunk
+        # 对首个分块强制执行首 Token 硬超时限制（默认 10s）
         try:
             first_chunk = await asyncio.wait_for(
                 iterator.__anext__(),
@@ -375,7 +375,7 @@ async def _stream_with_segmented_timeouts(
 
 
 class DoubaoArkAdapter:
-    """Volcengine Ark (Doubao) adapter with reasoning_content & stream_usage=True."""
+    """火山引擎方舟（豆包）适配器，启用 reasoning_content 与 stream_usage=True。"""
 
     def __init__(
         self,
@@ -413,7 +413,7 @@ class DoubaoArkAdapter:
         *,
         http_async_client: httpx.AsyncClient | None = None,
     ) -> dict[str, Any]:
-        """Build kwargs for ChatOpenAI targeting Volcengine Ark (never exposes raw secret str)."""
+        """构建面向火山方舟的 ChatOpenAI 参数（绝不暴露原始密钥明文）。"""
         if endpoint.api_key is None or not endpoint.has_api_key:
             raise ConfigurationError("ARK_API_KEY must be configured for DoubaoArkAdapter")
 
@@ -500,7 +500,7 @@ class DoubaoArkAdapter:
 
 
 class GeminiNativeAdapter:
-    """Google Gemini native protocol adapter preserving encrypted thought_signature."""
+    """Google Gemini 原生协议适配器，透传加密的 thought_signature。"""
 
     def __init__(
         self,
@@ -536,7 +536,7 @@ class GeminiNativeAdapter:
         invocation: ProviderInvocation,
         endpoint: ProviderEndpointConfig,
     ) -> dict[str, Any]:
-        """Build ChatGoogleGenerativeAI kwargs with independent base_url, proxy, and timeouts."""
+        """构建包含独立 base_url、代理与超时的 ChatGoogleGenerativeAI 参数。"""
         if endpoint.api_key is None or not endpoint.has_api_key:
             raise ConfigurationError("GEMINI_API_KEY must be configured for GeminiNativeAdapter")
 
@@ -606,7 +606,7 @@ def _empty_metadata_dict() -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class ScriptedResponse:
-    """Deterministic canned response item for FakeLLMProviderAdapter."""
+    """FakeLLMProviderAdapter 使用的确定性预设响应条目。"""
 
     content: str = ""
     tool_calls: list[ToolCall] = field(default_factory=_empty_tool_call_list)
@@ -622,7 +622,7 @@ class ScriptedResponse:
 
 @dataclass(frozen=True)
 class ScriptedError:
-    """Deterministic canned error item for FakeLLMProviderAdapter."""
+    """FakeLLMProviderAdapter 使用的确定性预设错误条目。"""
 
     error: Exception
     simulated_delay_seconds: float = 0.0
@@ -633,7 +633,7 @@ FakeHandler = Callable[[ProviderInvocation], ScriptedOutcome]
 
 
 class FakeLLMProviderAdapter:
-    """Programmable deterministic fake LLM provider for L1 / unit / E2E tests (zero cost)."""
+    """用于 L1 / 单元测试 / E2E 测试的可编程确定性伪造 LLM 适配器（零成本）。"""
 
     def __init__(
         self,
@@ -654,7 +654,7 @@ class FakeLLMProviderAdapter:
         return self._provider_name
 
     def enqueue(self, *items: ScriptedOutcome) -> None:
-        """Append additional scripted outcomes to the FIFO queue."""
+        """向 FIFO 队列追加更多预设响应或错误条目。"""
         self._queue.extend(items)
 
     async def invoke(self, invocation: ProviderInvocation) -> ProviderResponse:

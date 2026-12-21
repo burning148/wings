@@ -1,4 +1,4 @@
-"""Behavior tests for wings.api app factory: probes, DEMO_ACCESS_TOKEN gate, and static hosting."""
+"""wings.api 应用工厂行为测试：探针、DEMO_ACCESS_TOKEN 鉴权门禁与静态资源托管。"""
 
 from __future__ import annotations
 
@@ -120,11 +120,11 @@ async def test_demo_access_token_gate_protects_api_but_exempts_probes() -> None:
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        # Probes always bypass token auth
+        # 探针接口始终跳过令牌鉴权
         assert (await client.get("/healthz")).status_code == 200
         assert (await client.get("/readyz")).status_code == 200
 
-        # API requires valid token
+        # API 接口需要有效令牌
         assert (await client.get("/api/v1/system/info")).status_code == 401
         assert (
             await client.get(
@@ -133,7 +133,7 @@ async def test_demo_access_token_gate_protects_api_but_exempts_probes() -> None:
             )
         ).status_code == 401
 
-        # Valid Bearer token succeeds
+        # 有效的 Bearer 令牌请求成功
         bearer_resp = await client.get(
             "/api/v1/system/info",
             headers={"Authorization": "Bearer secret-demo-token-123"},
@@ -141,7 +141,7 @@ async def test_demo_access_token_gate_protects_api_but_exempts_probes() -> None:
         assert bearer_resp.status_code == 200
         assert bearer_resp.json()["auth_required"] is True
 
-        # Valid X-Demo-Access-Token header also succeeds
+        # 有效的 X-Demo-Access-Token 请求头同样成功
         header_resp = await client.get(
             "/api/v1/system/info",
             headers={"X-Demo-Access-Token": "secret-demo-token-123"},
@@ -199,7 +199,7 @@ async def test_static_vite_dist_hosting_and_spa_fallback(tmp_path: Path) -> None
 def test_create_app_fail_fast_on_missing_active_provider_keys_and_missing_pricing(
     tmp_path: Path,
 ) -> None:
-    # Missing active provider API keys (live mode) -> Fail-Fast ConfigurationError
+    # 真实模式缺少活跃模型供应商 API Key -> 快速失败并抛出 ConfigurationError
     with pytest.raises(ConfigurationError) as key_exc:
         create_app(
             AppSettings(
@@ -213,7 +213,7 @@ def test_create_app_fail_fast_on_missing_active_provider_keys_and_missing_pricin
         )
     assert "doubao_ark" in key_exc.value.message or "google_gemini" in key_exc.value.message
 
-    # Missing model in pricing_catalog.yaml -> Fail-Fast even when fake mode enabled
+    # pricing_catalog.yaml 缺少模型定价 -> 即使启用 Fake 模式也快速失败
     (tmp_path / "model_routing.yaml").write_text(
         """
 routing_version: "2026-04-broken"
@@ -329,6 +329,6 @@ async def test_legacy_workbench_and_ops_routes_are_permanently_removed() -> None
                 "/api/v1/compliance-rules",
             ):
                 assert (await client.get(removed_path)).status_code == 404
-            # Production workspace auth & threads remain mounted
+            # 生产环境工作空间认证与工作会话（WorkThread）路由保持挂载
             assert (await client.get("/api/v1/auth/me")).status_code == 401
             assert (await client.get("/api/v1/workspace/threads")).status_code == 401

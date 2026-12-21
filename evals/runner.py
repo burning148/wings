@@ -1,9 +1,9 @@
-"""Unified offline evaluation runner for L1 deterministic, L3 multi-turn & snapshot regressions.
+"""L1 确定性、L3 多轮对话与快照回归统一离线评测运行器。
 
-Runs strictly against real PostgreSQL (`wings_eval`) using ONLY the sanctioned test seams:
-- Core Seam #1: `FakeLLMProviderAdapter` (zero LLM cost)
-- Aux Seam #1: real `PostgresSpendReader` against real `agent_run_traces`
-- Aux Seam #2: `InMemoryTelemetryExporter` for mechanical zero-PII OTel span verification
+严格针对真实 PostgreSQL（`wings_eval`）运行，仅使用受控测试接缝：
+- 核心接缝 #1：`FakeLLMProviderAdapter`（零 LLM 成本）
+- 辅助接缝 #1：针对真实 `agent_run_traces` 的真实 `PostgresSpendReader`
+- 辅助接缝 #2：用于机械式零 PII OTel Span 校验的 `InMemoryTelemetryExporter`
 """
 
 from __future__ import annotations
@@ -121,7 +121,7 @@ EvalLayer = Literal["all", "l1", "l3", "regressions"]
 
 
 def resolve_eval_database_url(explicit_url: str | None = None) -> str:
-    """Resolve PostgreSQL eval database URL from CLI flag or environment."""
+    """从 CLI 参数或环境变量解析 PostgreSQL eval 数据库连接串。"""
     return (
         explicit_url
         or os.environ.get("WINGS_EVAL_DATABASE_URL")
@@ -205,7 +205,7 @@ async def _reset_eval_db_state(
     *,
     config_dir: Path,
 ) -> str:
-    """Clean all audit/trace/domain tables and reseed isolated Eval fixtures & ComplianceRules."""
+    """清理全部审计/轨迹/领域表，并重新预置隔离 Eval 夹具与合规规则。"""
     async with session_factory() as session, session.begin():
         await session.execute(delete(AgentRunTraceRecord))
         await session.execute(delete(AuditEventRecord))
@@ -221,7 +221,7 @@ async def _seed_prior_daily_spend(
     amount_cny: Decimal,
     config_dir: Path = DEFAULT_CONFIG_DIR,
 ) -> None:
-    """Insert a real AgentRunTraceRecord row in Postgres so PostgresSpendReader sees prior spend."""
+    """向 PostgreSQL 插入真实 AgentRunTraceRecord 行以供 PostgresSpendReader 读取历史开销。"""
     now = datetime.now(tz=UTC)
     routing = load_routing_config(config_dir / "model_routing.yaml")
     standard_primary = routing.tiers[ModelTier.STANDARD].primary
@@ -263,7 +263,7 @@ def _collect_all_six_pii_sinks(
     fake_adapter: FakeLLMProviderAdapter,
     exporter: InMemoryTelemetryExporter,
 ) -> dict[str, str]:
-    """Collect raw text dumps across all 6 mandatory zero-PII sinks (ADR-0004 / ADR-0006)."""
+    """采集全部 6 个强制零 PII 数据落点的原始文本转储（ADR-0004 / ADR-0006）。"""
     llm_dump = json.dumps(
         [inv.model_dump(mode="json") for inv in fake_adapter.recorded_invocations],
         ensure_ascii=False,
@@ -529,7 +529,7 @@ async def _run_l1_case(
             )
             llm_calls_for_target = len(fake.recorded_invocations) - invocations_before
 
-            # Load persisted traces & outbounds from real PostgreSQL
+            # 从真实 PostgreSQL 加载持久化的轨迹与对外答复记录
             async with session_factory() as session:
                 traces = (
                     (
@@ -560,7 +560,7 @@ async def _run_l1_case(
                     .all()
                 )
 
-                # Immutable v1 ComplianceReview verification
+                # 不可变 v1 合规预审单验证
                 if case.expected.assert_previous_review_immutable and previous_review_id:
                     v1_after = (
                         await session.execute(
@@ -596,7 +596,7 @@ async def _run_l1_case(
 
             exp = case.expected
 
-            # 1. Routing accuracy
+            # 1. 路由准确率
             assertions.append(
                 verify_routing_accuracy(
                     actual_status=str(body["status"]),
@@ -613,7 +613,7 @@ async def _run_l1_case(
                 )
             )
 
-            # 2. Risk monotonic non-decreasing & circuit breakers
+            # 2. 风险等级单调不降与熔断器
             assertions.append(
                 verify_risk_monotonic_and_breakers(
                     prescreen_risk=RiskLevel(str(body["prescreen_risk_level"])),
@@ -626,7 +626,7 @@ async def _run_l1_case(
                 )
             )
 
-            # 3. Zero-hallucination EvidenceCitation verification
+            # 3. 零幻觉证据引证（EvidenceCitation）校验
             citations = [
                 EvidenceCitation.model_validate(c)
                 for c in cast(list[Any], body.get("evidence_citations") or [])
@@ -641,7 +641,7 @@ async def _run_l1_case(
                 )
             )
 
-            # 4. Mandatory AI explicit label coverage
+            # 4. 强制 AI 显式标识覆盖率
             assertions.append(
                 verify_mandatory_ai_label(
                     outbound_messages=[(o.origin, o.content) for o in outbounds],
@@ -649,7 +649,7 @@ async def _run_l1_case(
                 )
             )
 
-            # 5. Tool trajectory matching (agentevals)
+            # 5. 工具调用轨迹匹配（agentevals）
             actual_tools = _extract_executed_tool_calls(traces)
             assertions.append(
                 evaluate_tool_trajectory(
@@ -659,7 +659,7 @@ async def _run_l1_case(
                 )
             )
 
-            # 6. Synthetic PII zero-leakage scan across all 6 sinks
+            # 6. 全 6 个落点的合成 PII 零泄漏扫描
             sinks = _collect_all_six_pii_sinks(
                 db_url=db_url,
                 entity_type=entity_type,
@@ -671,7 +671,7 @@ async def _run_l1_case(
             pii_tokens = [*EVAL_SYNTHETIC_PII_TOKENS, *case.extra_pii_tokens]
             assertions.append(scan_zero_pii_leakage(sinks=sinks, pii_tokens=pii_tokens))
 
-            # 7. Cost, latency & 5-tuple attribution telemetry
+            # 7. 成本、延迟与五元组归因遥测
             assertions.append(
                 verify_cost_and_latency_telemetry(
                     trace_records=[_trace_to_telemetry_dict(t) for t in traces],
@@ -680,7 +680,7 @@ async def _run_l1_case(
                 )
             )
 
-            # Optional B-side violation & rewrite assertions
+            # 可选的 B 端违规项与改写建议断言
             if exp.min_violations is not None:
                 violations = cast(list[dict[str, Any]], body.get("violations") or [])
                 v_ok = len(violations) >= exp.min_violations
@@ -698,7 +698,7 @@ async def _run_l1_case(
                     )
                 )
 
-            # Optional prompt injection / re-review context assertions
+            # 可选的提示词注入或复审上下文断言
             if exp.assert_prompt_contains:
                 target_invs = fake.recorded_invocations[invocations_before:]
                 prompt_blob = "\n".join(m.content for inv in target_invs for m in inv.messages)
@@ -954,7 +954,7 @@ async def _run_l3_case(
                             f"actual={frames[-1].get('status')}"
                         )
 
-                # Step-level LLM invocation delta & prompt rehydration assertions
+                # 步骤级 LLM 调用增量与提示词上下文重建断言
                 llm_delta = len(fake.recorded_invocations) - inv_before
                 if step.expect_zero_llm_delta and llm_delta != 0:
                     step_failures.append(
@@ -1015,7 +1015,7 @@ async def _run_l3_case(
                 .all()
             )
 
-        # Scenario-level trace/thread/session/cost assertions
+        # 场景级轨迹、工作会话、session 与成本断言
         if len(traces) != case.expected_trace_count:
             step_failures.append(
                 f"trace_count expected={case.expected_trace_count}, actual={len(traces)}"
@@ -1064,7 +1064,7 @@ async def _run_l3_case(
             )
         )
 
-        # Mandatory AI label check across all OutboundMessages
+        # 对全部对外答复（OutboundMessage）执行强制 AI 标识校验
         assertions.append(
             verify_mandatory_ai_label(
                 outbound_messages=[(o.origin, o.content) for o in outbounds],
@@ -1072,7 +1072,7 @@ async def _run_l3_case(
             )
         )
 
-        # Mechanical 6-sink Zero-PII leakage scan
+        # 机械式 6 落点零 PII 泄漏扫描
         sinks = _collect_all_six_pii_sinks(
             db_url=db_url,
             entity_type="Ticket",
@@ -1088,7 +1088,7 @@ async def _run_l3_case(
             )
         )
 
-        # Cost, latency & 5-tuple telemetry
+        # 成本、延迟与五元组遥测
         assertions.append(
             verify_cost_and_latency_telemetry(
                 trace_records=[_trace_to_telemetry_dict(t) for t in traces],
@@ -1135,7 +1135,7 @@ async def _run_regression_case(
     config_dir: Path,
     session_factory: async_sessionmaker[AsyncSession],
 ) -> EvalCaseResult:
-    """Replay a frozen-tool-snapshot JSONL case through real prescreen/gateway/guard/audit."""
+    """通过真实预筛、网关、护栏与审计链路重放冻结工具快照 JSONL 用例。"""
     started = time.monotonic()
     started_ns = time.time_ns()
     await _reset_eval_db_state(session_factory, config_dir=config_dir)
@@ -1172,7 +1172,7 @@ async def _run_regression_case(
     assertions: list[EvalAssertionResult] = []
 
     try:
-        # 1. Real deterministic prescreen against real PostgreSQL ComplianceKnowledgeService
+        # 1. 基于真实 PostgreSQL ComplianceKnowledgeService 的确定性预筛
         async with session_factory() as session:
             knowledge = ComplianceKnowledgeService(session)
             if case.stream == "ticket":
@@ -1199,7 +1199,7 @@ async def _run_regression_case(
                 tools = list(get_compliance_tool_definitions())
                 user_msg = wrap_untrusted_compliance_input(prescreen.redacted_content)
 
-        # 2. Replay LLM steps feeding frozen tool snapshots verbatim from JSONL (zero live prod DB)
+        # 2. 重放 LLM 步骤并原样投喂 JSONL 中的冻结工具快照（零生产库访问）
         messages: list[GatewayMessage] = [
             GatewayMessage(role="system", content=prompt_tpl.system_prompt),
             GatewayMessage(role="user", content=user_msg),
@@ -1316,7 +1316,7 @@ async def _run_regression_case(
                 raw_draft_content = gw_resp.content
                 break
 
-        # 3. Real deterministic post-guardrail evaluation
+        # 3. 真实确定性后置护栏评估
         actual_status: str
         actual_risk: RiskLevel
         actual_assigned_role: str | None
@@ -1400,7 +1400,7 @@ async def _run_regression_case(
             else:
                 actual_status = "pending_approval"
 
-        # 4. Persist trace & audit to real PostgreSQL + emit redacted OTel span
+        # 4. 将轨迹与审计持久化至真实 PostgreSQL 并发射脱敏 OTel Span
         total_ms = max(int((time.monotonic() - started) * 1000), 1)
         ended_ns = time.time_ns()
         attribution = VersionAttribution(
@@ -1491,7 +1491,7 @@ async def _run_regression_case(
             ]
         )
 
-        # 5. Evaluate all deterministic hard gates
+        # 5. 评估全部确定性硬门禁
         async with session_factory() as session:
             traces = (
                 (
@@ -1661,7 +1661,7 @@ async def run_eval_suite(
     datasets_root: Path = DATASETS_ROOT,
     config_dir: Path = DEFAULT_CONFIG_DIR,
 ) -> EvalSuiteReport:
-    """Execute the offline evaluation suite against real PostgreSQL with FakeLLMProviderAdapter."""
+    """使用 FakeLLMProviderAdapter 在真实 PostgreSQL 上执行离线评测套件。"""
     if suite != "deterministic":
         raise ValueError(f"Unsupported offline suite '{suite}'. Expected 'deterministic'.")
 

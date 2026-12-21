@@ -1,6 +1,6 @@
-"""Domain ledger module: minimal read-only tables, Demo Sandbox seed, and 5 subject-bound tools.
+"""领域台账模块：最小化只读业务表、Demo 沙盒种子数据及 5 个主体绑定工具。
 
-Depends strictly on `wings.shared` (enforced by AST module DAG guard).
+严格依赖 `wings.shared`（由 AST 模块依赖有向无环图守卫强制约束）。
 """
 
 from wings.domain_ledger.internal_read_tools import (

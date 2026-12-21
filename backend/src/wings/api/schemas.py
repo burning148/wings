@@ -1,4 +1,4 @@
-"""Pydantic v2 HTTP response contracts for system probes and metadata."""
+"""系统探针与元数据接口的 Pydantic v2 HTTP 响应契约。"""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict
 
 
 class HealthzResponse(BaseModel):
-    """Pure liveness response (no DB or external dependency checks)."""
+    """纯存活探针响应（不检查数据库或外部依赖）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -19,7 +19,7 @@ class HealthzResponse(BaseModel):
 
 
 class ReadinessCheckResult(BaseModel):
-    """Single readiness subsystem check result."""
+    """单个就绪子系统的检查结果。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -28,7 +28,7 @@ class ReadinessCheckResult(BaseModel):
 
 
 class ReadyzResponse(BaseModel):
-    """Readiness probe payload aggregated across DB, migrations, and static configs."""
+    """跨数据库、迁移状态与静态配置汇总的就绪探针载荷。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -37,7 +37,7 @@ class ReadyzResponse(BaseModel):
 
 
 class SystemInfoResponse(BaseModel):
-    """Authenticated system runtime summary."""
+    """已鉴权的系统运行时信息摘要。"""
 
     model_config = ConfigDict(extra="forbid")
 

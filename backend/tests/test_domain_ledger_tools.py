@@ -1,4 +1,4 @@
-"""Real-PostgreSQL integration tests for the 5 subject-bound read-only domain_ledger tools."""
+"""基于真实 PostgreSQL 的 5 个主体绑定只读 domain_ledger 工具集成测试。"""
 
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ async def seeded_session() -> Any:
 
 
 def test_tool_schemas_and_signatures_forbid_subject_identifiers() -> None:
-    """None of the 5 LLM-exposed tools may accept worker_id/worker_code/client_id/client_code."""
+    """暴露给 LLM 的 5 个工具均不得接受 worker_id/worker_code/client_id/client_code。"""
     forbidden = {"worker_id", "worker_code", "client_id", "client_code"}
 
     input_models = [
@@ -87,7 +87,7 @@ def test_tool_schemas_and_signatures_forbid_subject_identifiers() -> None:
     for model_cls in input_models:
         assert forbidden.isdisjoint(model_cls.model_fields.keys())
 
-    # Extra forbidden subject keys must be rejected by Pydantic validation
+    # 额外传入的禁用主体键必须被 Pydantic 校验拒绝
     with pytest.raises(ValidationError):
         WorkerShiftAttendanceInput.model_validate(
             {
@@ -100,7 +100,7 @@ def test_tool_schemas_and_signatures_forbid_subject_identifiers() -> None:
     with pytest.raises(ValidationError):
         SettlementBatchAuditInput.model_validate({"client_id": "CL-SZ-001"})
 
-    # Method signatures on bound tools must never accept worker_id or client_id
+    # 已绑定主体工具的方法签名绝不得包含 worker_id 或 client_id
     for method in (
         WorkerLedgerTools.get_worker_shift_attendance,
         WorkerLedgerTools.get_worker_payout_breakdown,
@@ -115,7 +115,7 @@ def test_tool_schemas_and_signatures_forbid_subject_identifiers() -> None:
 async def test_worker_shift_attendance_normal_missing_clock_and_empty_range(
     seeded_session: AsyncSession,
 ) -> None:
-    # 1. SCN-01 normal shifts for WK-SH-001
+    # 1. WK-SH-001 的 SCN-01 正常班次记录
     tools_sh1 = WorkerLedgerTools(
         seeded_session, WorkerBoundContext(worker_id="WK-SH-001", as_of=FIXED_AS_OF)
     )
@@ -135,7 +135,7 @@ async def test_worker_shift_attendance_normal_missing_clock_and_empty_range(
     assert envelope.evidence_index[0].verified_facts["approved_hours"] == 8.0
     assert envelope.evidence_index[0].verified_facts["attendance_status"] == "normal"
 
-    # 2. SCN-04 missing clock-out for WK-SZ-001
+    # 2. WK-SZ-001 的 SCN-04 下班缺卡记录
     tools_sz1 = WorkerLedgerTools(
         seeded_session, WorkerBoundContext(worker_id="WK-SZ-001", as_of=FIXED_AS_OF)
     )
@@ -148,7 +148,7 @@ async def test_worker_shift_attendance_normal_missing_clock_and_empty_range(
     assert sz_env.data[0]["actual_clock_out_at"] is None
     assert sz_env.evidence_index[0].verified_facts["attendance_status"] == "missing_clock"
 
-    # 3. Empty range returns data=[] + empty_reason="no_records_in_range"
+    # 3. 空区间返回 data=[] 及 empty_reason="no_records_in_range"
     empty_env = await tools_sh1.get_worker_shift_attendance(
         date_from=date(2025, 1, 1), date_to=date(2025, 1, 31)
     )
@@ -156,7 +156,7 @@ async def test_worker_shift_attendance_normal_missing_clock_and_empty_range(
     assert empty_env.empty_reason == "no_records_in_range"
     assert empty_env.evidence_index == []
 
-    # 4. Invalid date range raises DomainValidationError
+    # 4. 非法日期区间抛出 DomainValidationError
     with pytest.raises(DomainValidationError):
         await tools_sh1.get_worker_shift_attendance(
             date_from=date(2026, 4, 15), date_to=date(2026, 4, 1)
@@ -166,7 +166,7 @@ async def test_worker_shift_attendance_normal_missing_clock_and_empty_range(
 async def test_worker_payout_breakdown_failed_unlawful_deduction_and_idor_isolation(
     seeded_session: AsyncSession,
 ) -> None:
-    # 1. SCN-02 bank card failure for WK-SH-002
+    # 1. WK-SH-002 的 SCN-02 银行卡退汇失败
     tools_sh2 = WorkerLedgerTools(
         seeded_session, WorkerBoundContext(worker_id="WK-SH-002", as_of=FIXED_AS_OF)
     )
@@ -185,7 +185,7 @@ async def test_worker_payout_breakdown_failed_unlawful_deduction_and_idor_isolat
     assert failed_env.evidence_index[0].source_type == EvidenceSourceType.PAYOUT_ITEM
     assert failed_env.evidence_index[0].record_id == "PO-20260414-002"
 
-    # 2. SCN-03 missed overtime + unlawful deductions for WK-SH-003
+    # 2. WK-SH-003 的 SCN-03 漏算加班费与违规扣款
     tools_sh3 = WorkerLedgerTools(
         seeded_session, WorkerBoundContext(worker_id="WK-SH-003", as_of=FIXED_AS_OF)
     )
@@ -202,7 +202,7 @@ async def test_worker_payout_breakdown_failed_unlawful_deduction_and_idor_isolat
     assert codes == {"UNIFORM_DEPOSIT", "ARBITRARY_FINE"}
     assert deduct_env.evidence_index[0].verified_facts["has_unlawful_deduction"] is True
 
-    # 3. IDOR isolation: WK-SH-005 bound context querying a Shenzhen site returns ONLY empty
+    # 3. IDOR 越权隔离：WK-SH-005 绑定上下文查询深圳用工站点仅返回空结果
     tools_sh5 = WorkerLedgerTools(
         seeded_session, WorkerBoundContext(worker_id="WK-SH-005", as_of=FIXED_AS_OF)
     )
@@ -214,7 +214,7 @@ async def test_worker_payout_breakdown_failed_unlawful_deduction_and_idor_isolat
     assert cross_site_env.data == []
     assert cross_site_env.empty_reason == "no_records_in_range"
 
-    # And WK-SH-005 payout breakdown only contains WK-SH-005's own record
+    # 且 WK-SH-005 结算明细仅包含其本人记录
     own_payout = await tools_sh5.get_worker_payout_breakdown(
         date_from=date(2026, 4, 1), date_to=date(2026, 4, 15)
     )
@@ -247,7 +247,7 @@ async def test_settlement_batch_audit_detects_four_flow_gaps_and_active_employee
         seeded_session, ClientBoundContext(client_id="CL-SZ-001", as_of=FIXED_AS_OF)
     )
 
-    # 1. Clean batch BATCH-SZ-202604-01 passes all 4 flows with 0 active overlaps
+    # 1. 合规批次 BATCH-SZ-202604-01 通过四流合一核验且零在册员工重叠
     clean_env = await sz_tools.get_settlement_batch_audit(batch_id="BATCH-SZ-202604-01")
     assert clean_env.empty_reason is None
     assert len(clean_env.data) == 1
@@ -257,8 +257,8 @@ async def test_settlement_batch_audit_detects_four_flow_gaps_and_active_employee
     assert clean_batch["active_employee_overlap_count"] == 0
     assert clean_batch["audit_passed"] is True
 
-    # 2. SCN-10 high-risk batch BATCH-SZ-202604-02 fails 4-flow AND detects 2 active overlaps
-    #    (while distinguishing 1 resigned former employee so it is NOT counted as active overlap)
+    # 2. SCN-10 高危批次 BATCH-SZ-202604-02 四流核验失败并检出 2 名在册员工重叠
+    #    （同时区分 1 名已离职前员工，不计入在册重叠人数）
     risk_env = await sz_tools.get_settlement_batch_audit(batch_id="BATCH-SZ-202604-02")
     assert risk_env.empty_reason is None
     assert len(risk_env.data) == 1
@@ -283,7 +283,7 @@ async def test_settlement_batch_audit_detects_four_flow_gaps_and_active_employee
         assert "id_card_no" not in match
         assert "identity_match_key" not in match
 
-    # Evidence index includes the SettlementBatch AND both active ClientEmployeeDirectory records
+    # 证据索引包含结算批次与两条在册员工名册记录
     source_types = [e.source_type for e in risk_env.evidence_index]
     assert EvidenceSourceType.SETTLEMENT_BATCH in source_types
     dir_evidence = [
@@ -293,7 +293,7 @@ async def test_settlement_batch_audit_detects_four_flow_gaps_and_active_employee
     ]
     assert {e.record_id for e in dir_evidence} == {"CED-SZ-001", "CED-SZ-002"}
 
-    # 3. Cross-client IDOR isolation: Client-SH cannot audit Client-SZ's batch
+    # 3. 跨用工企业 IDOR 隔离：Client-SH 无法审计 Client-SZ 的批次
     sh_tools = ClientLedgerTools(
         seeded_session, ClientBoundContext(client_id="CL-SH-001", as_of=FIXED_AS_OF)
     )
@@ -322,7 +322,7 @@ async def test_client_compliance_profile_returns_client_sites_and_batch_summary(
 async def test_zero_raw_synthetic_pii_leaks_across_all_five_tools_and_all_subjects(
     seeded_session: AsyncSession,
 ) -> None:
-    """Acceptance gate: raw synthetic PII appears strictly 0 times across ALL tool payloads."""
+    """验收门禁：原始合成 PII 在全部工具输出载荷中严格出现 0 次。"""
     workers = (await seeded_session.execute(select(Worker))).scalars().all()
     assert len(workers) >= 10
 
@@ -341,7 +341,7 @@ async def test_zero_raw_synthetic_pii_leaks_across_all_five_tools_and_all_subjec
 
     all_envelopes: list[ToolEnvelope] = []
 
-    # Execute all 3 Worker tools for EVERY worker in the database
+    # 对数据库中每位零工（Worker）执行全部 3 个零工只读工具
     for worker in workers:
         w_tools = WorkerLedgerTools(
             seeded_session, WorkerBoundContext(worker_id=worker.id, as_of=FIXED_AS_OF)
@@ -358,7 +358,7 @@ async def test_zero_raw_synthetic_pii_leaks_across_all_five_tools_and_all_subjec
         )
         all_envelopes.append(await w_tools.get_worker_engagement_summary())
 
-    # Execute both Client tools for EVERY client in the database
+    # 对数据库中每家用工企业（Client）执行全部 2 个企业只读工具
     for client_id in ("CL-SH-001", "CL-SZ-001"):
         c_tools = ClientLedgerTools(
             seeded_session, ClientBoundContext(client_id=client_id, as_of=FIXED_AS_OF)
@@ -383,7 +383,7 @@ async def test_edge_cases_nonexistent_subject_new_worker_and_invalid_context(
     with pytest.raises(DomainValidationError):
         ClientBoundContext(client_id="")
 
-    # Newly onboarded worker WK-SH-006 with zero shifts & payouts returns empty_reason cleanly
+    # 新入驻零工 WK-SH-006 无班次与结算记录时干净返回 empty_reason
     new_worker_tools = WorkerLedgerTools(
         seeded_session, WorkerBoundContext(worker_id="WK-SH-006", as_of=FIXED_AS_OF)
     )
@@ -410,7 +410,7 @@ async def test_edge_cases_nonexistent_subject_new_worker_and_invalid_context(
     assert summary_env.data["total_payout_count"] == 0
     assert summary_env.evidence_index == []
 
-    # Non-existent subjects fail closed with empty_reason="no_records_in_range"
+    # 不存在的主体触发 Fail-Closed 并返回 empty_reason="no_records_in_range"
     missing_w = WorkerLedgerTools(
         seeded_session, WorkerBoundContext(worker_id="WK-DOES-NOT-EXIST", as_of=FIXED_AS_OF)
     )

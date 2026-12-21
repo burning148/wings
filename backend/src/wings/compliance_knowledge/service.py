@@ -1,6 +1,6 @@
-"""Deep module service exposing the narrow ComplianceRule public interface.
+"""暴露合规规则（ComplianceRule）窄公共接口的深模块服务。
 
-Depends strictly on wings.shared and PostgreSQL (public.compliance_rules with pg_trgm).
+严格依赖 wings.shared 与 PostgreSQL（启用 pg_trgm 的 public.compliance_rules）。
 """
 
 from __future__ import annotations
@@ -62,7 +62,7 @@ _UNSUPPORTED_CITY_TOKENS: tuple[str, ...] = (
     "合肥",
 )
 
-# Curated domain synonym groups (ADR-0005: deterministic expansion without external embeddings).
+# 人工整理的领域同义词组（ADR-0005：不依赖外部向量嵌入的确定性查询扩展）。
 _CURATED_SYNONYM_MAP: dict[str, tuple[str, ...]] = {
     "时薪底线": ("小时最低工资", "最低工资", "最低时薪"),
     "最低时薪": ("小时最低工资", "最低工资", "时薪底线"),
@@ -93,7 +93,7 @@ _QUERY_SPLIT_RE = re.compile(r"[\s,，。；;、/|]+")
 
 
 def _extract_query_terms(raw_query: str) -> list[str]:
-    """Tokenize query and deterministically append curated domain synonyms."""
+    """对查询文本分词并确定性地追加人工整理的领域同义词。"""
     cleaned = raw_query.strip()
     if not cleaned:
         return []
@@ -122,7 +122,7 @@ def _query_mentions_unsupported_city(query: str) -> bool:
 
 
 def _facts_match_exact(expected: ScalarFactValue, claimed: Any) -> bool:
-    """Strict deterministic equality check without Python bool-as-int coercion."""
+    """严格确定性相等校验，避免 Python 将 bool 隐式强转为 int。"""
     if isinstance(expected, bool) or isinstance(claimed, bool):
         return isinstance(expected, bool) and isinstance(claimed, bool) and expected is claimed
     if isinstance(expected, (int, float)) and isinstance(claimed, (int, float)):
@@ -171,7 +171,7 @@ def _string_list(mapping: dict[str, Any], key: str) -> list[str]:
 
 
 def _match_rule_patterns(text: str, match_patterns: dict[str, Any]) -> list[str]:
-    """Deterministically evaluate keywords and regex triggers against full input text."""
+    """针对完整输入文本确定性地评估关键词与正则触发器。"""
     if not text or not match_patterns:
         return []
 
@@ -203,13 +203,13 @@ def _match_rule_patterns(text: str, match_patterns: dict[str, Any]) -> list[str]
 
 
 class ComplianceKnowledgeService:
-    """Narrow public facade for ComplianceRule prescreening, pg_trgm search, and verification."""
+    """面向合规规则（ComplianceRule）前置快筛、pg_trgm 检索与核验的窄公共门面。"""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
     async def get_active_rule_set_version(self) -> str:
-        """Return the active version hash of persisted ComplianceRules."""
+        """返回当前生效的已持久化合规规则（ComplianceRule）版本哈希。"""
         return await self._resolve_rule_set_version()
 
     async def _resolve_rule_set_version(self) -> str:
@@ -229,7 +229,7 @@ class ComplianceKnowledgeService:
         category: str | None = None,
         city_code: str | None = None,
     ) -> PrescreenMatchResult:
-        """Method 1: Deterministic pre-screen matcher returning hits, risk floor, and citations."""
+        """方法 1：确定性前置风控快筛匹配器，返回命中规则、风险底线与证据引证。"""
         stmt = select(ComplianceRuleRecord).where(ComplianceRuleRecord.is_active.is_(True))
 
         if category is not None and category.strip():
@@ -239,7 +239,7 @@ class ComplianceKnowledgeService:
             try:
                 normalized_city = normalize_jurisdiction(city_code)
             except ValueError:
-                # Even for unsupported cities, national redlines must still fire.
+                # 即使面对不受支持的城市，全国性法规红线仍必须触发。
                 normalized_city = "national"
             if normalized_city == "national":
                 stmt = stmt.where(ComplianceRuleRecord.jurisdiction == "national")
@@ -305,7 +305,7 @@ class ComplianceKnowledgeService:
         city_code: str | None = None,
         top_k: int = _MAX_SEARCH_TOP_K,
     ) -> RuleSearchResult:
-        """Method 2: Structured filter + PostgreSQL native pg_trgm + curated synonym search."""
+        """方法 2：结构化过滤 + PostgreSQL 原生 pg_trgm + 领域同义词检索。"""
         as_of = datetime.now(tz=UTC).isoformat()
         rule_set_version = await self._resolve_rule_set_version()
 
@@ -341,7 +341,7 @@ class ComplianceKnowledgeService:
                 rule_set_version=rule_set_version,
             )
 
-        # Infer SH/SZ scoping when caller omits city_code but explicitly names SH/SZ in query
+        # 当调用方省略 city_code 但查询文本显式提及上海/深圳时，自动推断 SH/SZ 作用域
         effective_city = normalized_city
         if effective_city is None:
             if "上海" in cleaned_query and "深圳" not in cleaned_query:
@@ -349,7 +349,7 @@ class ComplianceKnowledgeService:
             elif "深圳" in cleaned_query and "上海" not in cleaned_query:
                 effective_city = "SZ"
 
-        # Compute PostgreSQL native pg_trgm similarity & word_similarity across query & synonyms
+        # 基于查询文本与同义词计算 PostgreSQL 原生 pg_trgm similarity 与 word_similarity
         trgm_expressions = [
             func.similarity(literal(cleaned_query), ComplianceRuleRecord.searchable_text)
         ]
@@ -390,7 +390,7 @@ class ComplianceKnowledgeService:
             trgm_score = float(raw_trgm_score or 0.0)
             view = _record_to_view(record)
 
-            # Deterministic bonus for exact keyword/synonym/title matches on curated terms
+            # 对精确命中关键词/同义词/整理词条的候选规则给予确定性加分
             searchable_lower = record.searchable_text.lower()
             keyword_pool = {
                 *(kw.lower() for kw in view.search_keywords),
@@ -465,7 +465,7 @@ class ComplianceKnowledgeService:
         rule_ref: str,
         claimed_facts: Mapping[str, Any] | None = None,
     ) -> CitationVerificationResult:
-        """Method 3a: Verify exact rule_code@version existence and key parameter equality."""
+        """方法 3a：核验精确的 rule_code@version 存在性及关键参数一致性。"""
         cleaned_ref = rule_ref.strip()
         if "@" not in cleaned_ref:
             return CitationVerificationResult(
@@ -541,7 +541,7 @@ class ComplianceKnowledgeService:
         )
 
     async def get_city_parameters(self, city_code: str) -> CityParametersSummary | None:
-        """Method 3b: Return authoritative active municipal labor parameters for SH / SZ."""
+        """方法 3b：返回上海/深圳（SH / SZ）权威有效的地方用工参数。"""
         try:
             normalized = normalize_jurisdiction(city_code)
         except ValueError:
@@ -585,7 +585,7 @@ class ComplianceKnowledgeService:
         category: str | None = None,
         include_national: bool = False,
     ) -> tuple[list[ComplianceRuleView], dict[str, CityParametersSummary], str, str | None]:
-        """Read-only catalog listing for the version library API endpoint."""
+        """面向版本库 API 端点的只读规则目录列表查询。"""
         rule_set_version = await self._resolve_rule_set_version()
         normalized_city: SupportedJurisdiction | None = None
         if city_code is not None and city_code.strip():

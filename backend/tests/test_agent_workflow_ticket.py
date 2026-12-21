@@ -1,4 +1,4 @@
-"""Real-PostgreSQL integration tests for wings.agent_workflow Ticket flow (ADR-0003..0006)."""
+"""基于真实 PostgreSQL 的服务工单（Ticket）工作流集成测试（ADR-0003..0006）。"""
 
 from __future__ import annotations
 
@@ -155,7 +155,7 @@ def test_prompt_registry_loads_ticket_triage_with_deterministic_hash_fingerprint
 
     assert re.match(r"^ticket_triage_v1@[0-9a-f]{8}$", prompt.prompt_version)
     assert "<untrusted_worker_message>" in prompt.system_prompt
-    # Deterministic across reloads
+    # 多次重载保持确定性一致
     registry2 = PromptRegistry.load_from_dir(CONFIG_DIR / "prompts")
     assert registry2.get("ticket_triage_v1").prompt_version == prompt.prompt_version
 
@@ -266,7 +266,7 @@ async def test_ticket_workflow_low_risk_auto_closes_and_exports_redacted_spans(
     assert "STATE_SNAPSHOT" in event_types
     assert event_types[-1] == "RUN_FINISHED"
 
-    # Verify DB persistence & 5-tuple attribution
+    # 验证数据库持久化与五元组版本归因
     async with session_factory() as session:
         trace = (
             await session.execute(
@@ -282,13 +282,13 @@ async def test_ticket_workflow_low_risk_auto_closes_and_exports_redacted_spans(
         assert trace.estimated_cost_cny > Decimal("0")
         assert len(trace.step_spans) >= 3
 
-    # Verify OTel exported spans carry 5-tuple
+    # 验证 OTel 导出的 Span 携带五元组归因
     assert len(exporter.exported_spans) >= 1
     root_span = exporter.exported_spans[0]
     assert root_span.attributes["wings.git_sha"] == "6a26e14"
     assert str(root_span.attributes["wings.prompt_version"]).startswith("ticket_triage_v1@")
 
-    # Verify checkpointer wrote tables ONLY in `langgraph` schema, NOT `public`
+    # 验证检查点仅在 langgraph schema 下写入表，而非 public schema
     with psycopg.connect(to_sync_psycopg_dsn(db_url)) as conn:
         lg_tables = {
             r[0]
@@ -417,7 +417,7 @@ async def test_ticket_persist_outcome_replay_does_not_double_count_cumulative_co
             ),
         ]
 
-    # First execution
+    # 首次执行
     fake1 = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=_make_resolved_script(),
@@ -443,7 +443,7 @@ async def test_ticket_persist_outcome_replay_does_not_double_count_cumulative_co
         cost_after_first = Decimal(t_after_first.cumulative_cost_cny)
         assert cost_after_first == res1.estimated_cost_cny
 
-    # Replay execution on the exact same (ticket_id, turn_no=1) idempotency key
+    # 使用完全相同的 (ticket_id, turn_no=1) 幂等键重放执行
     fake2 = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=_make_resolved_script(),
@@ -484,7 +484,7 @@ async def test_ticket_workflow_dynamically_routes_all_three_model_tiers(
 ) -> None:
     db_url, session_factory = db_env
 
-    # 1. Low-risk routine first-turn Ticket -> step 1 uses FAST, step 2 multi-tool uses STANDARD
+    # 1. 低风险常规首轮服务工单 -> 第 1 步用 FAST，第 2 步多工具综合用 STANDARD
     t_low, _ = await _seed_ticket(
         session_factory,
         worker_id="WK-SH-001",
@@ -545,7 +545,7 @@ async def test_ticket_workflow_dynamically_routes_all_three_model_tiers(
     assert fake_low.recorded_invocations[0].model_id == "doubao-1-5-lite-32k-250115"
     assert fake_low.recorded_invocations[1].model_id == "doubao-1-5-pro-32k-250115"
 
-    # 2. Medium-risk Ticket (claims missing record) -> STANDARD on step 1
+    # 2. 中风险服务工单（主张漏单缺记录）-> 第 1 步即路由至 STANDARD
     t_med, _ = await _seed_ticket(
         session_factory,
         worker_id="WK-SH-001",
@@ -584,7 +584,7 @@ async def test_ticket_workflow_dynamically_routes_all_three_model_tiers(
     await run_ticket_turn(deps=deps_med, turn_input=TicketTurnInput(ticket_id=t_med, turn_no=1))
     assert fake_med.recorded_invocations[0].model_id == "doubao-1-5-pro-32k-250115"
 
-    # 3. High-risk escalation Ticket -> REASONING
+    # 3. 高危升级服务工单 -> 路由至 REASONING
     t_high, _ = await _seed_ticket(
         session_factory,
         worker_id="WK-SH-001",
@@ -629,7 +629,7 @@ async def test_ticket_workflow_dynamically_routes_all_three_model_tiers(
     await run_ticket_turn(deps=deps_high, turn_input=TicketTurnInput(ticket_id=t_high, turn_no=1))
     assert fake_high.recorded_invocations[0].model_id == "doubao-1-5-thinking-pro-250415"
 
-    # 4. Multi-turn Ticket (turn_no=2) -> REASONING even when follow-up text itself is low-risk
+    # 4. 多轮服务工单（turn_no=2）-> 即使跟进文本本身为低风险也路由至 REASONING
     fake_t2 = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[

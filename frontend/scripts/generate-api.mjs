@@ -1,9 +1,9 @@
 /**
- * Deterministic OpenAPI 3.1 -> TypeScript schema generator and zero-drift guard.
+ * 确定性 OpenAPI 3.1 -> TypeScript Schema 生成器与零漂移守卫脚本。
  *
- * Usage:
- *   node scripts/generate-api.mjs          # regenerate src/api/schema.d.ts
- *   node scripts/generate-api.mjs --check  # fail with exit code 1 if any drift exists
+ * 用法：
+ *   node scripts/generate-api.mjs          # 重新生成 src/api/schema.d.ts
+ *   node scripts/generate-api.mjs --check  # 若存在任何契约漂移则以退出码 1 失败
  */
 
 import fs from "node:fs";

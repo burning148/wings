@@ -1,4 +1,4 @@
-"""Deterministic ToolPolicyGate for tiered controlled-write approval (ADR-0009)."""
+"""用于分级受控写操作审批的确定性 ToolPolicyGate（ADR-0009）。"""
 
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ def _build_proposal_idempotency_key(
 
 
 class ToolPolicyGate:
-    """Deterministic policy gate deciding AUTO_ALLOW, REQUIRE_APPROVAL, or DENY."""
+    """决定 AUTO_ALLOW、REQUIRE_APPROVAL 或 DENY 的确定性策略闸门。"""
 
     def __init__(self, registry: ToolRegistry) -> None:
         self._registry = registry
@@ -61,7 +61,7 @@ class ToolPolicyGate:
         ctx: ToolExecutionContext,
         validated_args: BaseModel,
     ) -> PolicyVerdict:
-        """Evaluate a validated tool call without executing side effects."""
+        """在不执行副作用的前提下评估已校验的工具调用。"""
         if ctx.trust_scope not in spec.allowed_scopes:
             return PolicyVerdict(
                 decision=PolicyDecision.DENY,
@@ -98,8 +98,8 @@ class ToolPolicyGate:
         else:
             decision = PolicyDecision.REQUIRE_APPROVAL
 
-        # Hard compliance guardrail: subject-scoped callers cannot auto-execute writes when
-        # prescreen flags HIGH risk or deterministic post/pre guardrails have not passed.
+        # 硬性合规护栏：当预筛标记为高风险或确定性前置/后置护栏未通过时，
+        # 受试者作用域（SUBJECT_SCOPED）调用方不得自动执行写操作。
         if (
             decision == PolicyDecision.AUTO_ALLOW
             and ctx.trust_scope == CallerTrustScope.SUBJECT_SCOPED
@@ -146,7 +146,7 @@ class ToolPolicyGate:
         session: AsyncSession,
         raw_arguments: Mapping[str, Any],
     ) -> tuple[PolicyVerdict, ToolInvocationResult | None]:
-        """Bind, validate, evaluate policy, and execute only when AUTO_ALLOW."""
+        """绑定参数、校验输入、评估策略，并仅在 AUTO_ALLOW 时执行工具。"""
         spec = self._registry.get(tool_name)
         if ctx.trust_scope not in spec.allowed_scopes:
             return (
@@ -177,7 +177,7 @@ class ToolPolicyGate:
         original_arguments: Mapping[str, Any],
         edited_fields: Mapping[str, Any] | None = None,
     ) -> tuple[ToolInvocationResult, dict[str, Any]]:
-        """Re-validate editable overrides and execute an approved write on the caller's session."""
+        """重新校验可编辑覆写字段，并在调用方会话上执行已批准的写操作。"""
         spec = self._registry.get(tool_name)
         validated = self._registry.validate_edited_arguments(
             spec,

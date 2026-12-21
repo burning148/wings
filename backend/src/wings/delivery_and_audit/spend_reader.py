@@ -1,6 +1,6 @@
-"""PostgreSQL SpendReader summing estimated_cost_cny from agent_run_traces (ADR-0002 / ADR-0006).
+"""从 agent_run_traces 汇总 estimated_cost_cny 的 PostgreSQL SpendReader（ADR-0002/0006）。
 
-Structurally satisfies `wings.model_gateway.SpendReader` WITHOUT importing `model_gateway`.
+在结构上满足 `wings.model_gateway.SpendReader` 协议，且不导入 `model_gateway`。
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ def _utc_month_bounds(now: datetime) -> tuple[datetime, datetime]:
 
 
 class PostgresSpendReader:
-    """Reads cumulative daily and monthly LLM spend from public.agent_run_traces."""
+    """从 public.agent_run_traces 读取日度与月度累计 LLM 开销。"""
 
     def __init__(self, *, session_factory: async_sessionmaker[AsyncSession]) -> None:
         self._session_factory = session_factory
@@ -54,11 +54,11 @@ class PostgresSpendReader:
         return Decimal(total)
 
     async def get_daily_spend_cny(self, now: datetime) -> Decimal:
-        """Sum estimated_cost_cny across all traces recorded on the UTC day of `now`."""
+        """汇总 `now` 所在 UTC 自然日内所有轨迹记录的 estimated_cost_cny。"""
         start, end = _utc_day_bounds(now)
         return await self._sum_range(start, end)
 
     async def get_monthly_spend_cny(self, now: datetime) -> Decimal:
-        """Sum estimated_cost_cny across all traces recorded in the UTC month of `now`."""
+        """汇总 `now` 所在 UTC 自然月内所有轨迹记录的 estimated_cost_cny。"""
         start, end = _utc_month_bounds(now)
         return await self._sum_range(start, end)

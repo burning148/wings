@@ -1,6 +1,6 @@
--- Initialize physically isolated wings_demo and wings_eval databases,
--- enable pg_trgm extension, and isolate the langgraph checkpoint schema
--- from Alembic-managed public schema.
+-- 初始化物理隔离的 wings_demo 与 wings_eval 数据库，
+-- 启用 pg_trgm 扩展，并将 langgraph 检查点 Schema
+-- 与 Alembic 管理的 public Schema 隔离。
 
 \connect wings_demo
 CREATE EXTENSION IF NOT EXISTS pg_trgm;

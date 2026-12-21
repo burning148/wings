@@ -1,4 +1,4 @@
-"""Versioned structured ComplianceRule knowledge module (depends only on wings.shared)."""
+"""版本化结构化合规规则（ComplianceRule）知识模块（仅依赖 wings.shared）。"""
 
 from wings.compliance_knowledge.loader import load_compliance_rule_catalog, resolve_rules_dir
 from wings.compliance_knowledge.models import ComplianceKnowledgeBase, ComplianceRuleRecord

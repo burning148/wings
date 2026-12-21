@@ -1,4 +1,4 @@
-"""Real-PostgreSQL behavior tests for wings.delivery_and_audit (ADR-0004 / ADR-0006)."""
+"""基于真实 PostgreSQL 的 wings.delivery_and_audit 行为测试（ADR-0004 / ADR-0006）。"""
 
 from __future__ import annotations
 
@@ -114,7 +114,7 @@ async def test_append_only_repo_enforces_idempotency_and_single_acid_tx_rollback
     now = datetime.now(tz=UTC)
     key = IdempotencyKey("Ticket", entity_id, 1, "outbound_auto")
 
-    # 1. Idempotent double-insert commits exactly one row
+    # 1. 幂等重复写入仅提交严格一行记录
     async with session_factory() as session, session.begin():
         first = await repo.append_outbound_message(
             session,
@@ -153,7 +153,7 @@ async def test_append_only_repo_enforces_idempotency_and_single_acid_tx_rollback
         ).scalar_one()
         assert count == 1
 
-    # 2. Single ACID transaction across domain_ledger + delivery_and_audit rolls back atomically
+    # 2. 跨 domain_ledger 与 delivery_and_audit 的单 ACID 事务发生异常时原子回滚
     rollback_ticket_id = f"TKT-{uuid.uuid4().hex[:8]}"
     with pytest.raises(RuntimeError, match="forced_tx_failure"):
         async with session_factory() as session, session.begin():

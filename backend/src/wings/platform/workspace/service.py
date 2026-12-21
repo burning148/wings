@@ -1,4 +1,4 @@
-"""Platform WorkThread aggregation, Copilot creation, and detail service (ADR-0008)."""
+"""平台工作会话（WorkThread）聚合、Copilot 创建与详情查询服务（ADR-0008）。"""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ from wings.shared import AuthorizationError, DomainValidationError, EntityNotFou
 
 
 class WorkspaceService:
-    """Role-scoped WorkThread aggregation, Copilot creation, and clean detail assembly."""
+    """按角色作用域聚合工作会话、创建 Copilot 会话与组装脱敏详情的服务。"""
 
     def __init__(
         self,
@@ -59,7 +59,7 @@ class WorkspaceService:
         staff: StaffPrincipal,
         query: str | None = None,
     ) -> WorkThreadListResponse:
-        """Return `pending` and `recent` WorkThread summaries scoped to `staff`."""
+        """返回按 `staff` 权限过滤的 `pending` 与 `recent` 工作会话摘要。"""
         q_norm = query.strip().lower() if query and query.strip() else None
 
         async with self._session_factory() as session:
@@ -157,7 +157,7 @@ class WorkspaceService:
         staff: StaffPrincipal,
         title: str | None = None,
     ) -> WorkThreadDetail:
-        """Create an empty Copilot WorkThread owned by `staff.id`."""
+        """创建由 `staff.id` 持有的空白 Copilot 工作会话（WorkThread）。"""
         now = datetime.now(tz=UTC)
         clean_title = title.strip() if title and title.strip() else "新对话"
         thread = WorkThread(
@@ -206,7 +206,7 @@ class WorkspaceService:
         staff: StaffPrincipal,
         thread_id: str,
     ) -> WorkThreadDetail:
-        """Return unified WorkThreadDetail while enforcing Copilot ownership & zero leak."""
+        """返回统一 WorkThreadDetail，同时强制执行 Copilot 所有权隔离与零泄漏约束。"""
         async with self._session_factory() as session:
             explicit = (
                 await session.execute(select(WorkThread).where(WorkThread.id == thread_id))

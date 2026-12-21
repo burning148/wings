@@ -1,4 +1,4 @@
-"""Platform AG-UI atomic re-entry guard and SSE streaming service (ADR-0003 / ADR-0008)."""
+"""平台 AG-UI 原子重入保护与 SSE 流式执行服务（ADR-0003 / ADR-0008）。"""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from wings.shared import DomainValidationError
 
 
 class AgUiRunRequest(BaseModel):
-    """Request payload to drive a deferred Ticket or ComplianceReview run via AG-UI SSE."""
+    """通过 AG-UI SSE 驱动延迟执行的服务工单或合规预审单轮次的请求载荷。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -43,7 +43,7 @@ class AgUiRunRequest(BaseModel):
 
 
 class AgUiRunService:
-    """Atomic DB re-entry claim and AG-UI SSE run execution via WorkItemWorkspacePlugin."""
+    """通过 WorkItemWorkspacePlugin 实现原子级数据库重入抢占与 AG-UI SSE 执行。"""
 
     def __init__(
         self,
@@ -59,7 +59,7 @@ class AgUiRunService:
         self._keepalive_seconds = keepalive_seconds
 
     async def prepare_stream(self, payload: AgUiRunRequest) -> AsyncIterator[str]:
-        """Claim the WorkItem turn atomically and stream AG-UI SSE events."""
+        """原子抢占处置事项（WorkItem）轮次并流式输出 AG-UI SSE 事件。"""
         base_plugin = self._work_item_registry.get(payload.entity_type)
         if not isinstance(base_plugin, WorkItemWorkspacePlugin):
             raise DomainValidationError(

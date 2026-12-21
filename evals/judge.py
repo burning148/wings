@@ -1,13 +1,13 @@
-"""Cross-Family LLM-as-a-Judge for Wings L2 offline evaluation (ADR-0006).
+"""用于 Wings L2 离线评测的跨家族 LLM-as-a-Judge（ADR-0006）。
 
-Hard architectural invariants enforced at the code level:
-1. STRICT 2-DIMENSION SCOPE: ONLY evaluates the 2 approved soft-quality dimensions:
+代码层强制执行的硬性架构不变量：
+1. 严格双维度范围：仅评估 2 项经批准的软质量维度：
    - `c_reply_clarity_and_no_unauthorized_commitment`
    - `b_rewrite_usability`
-   All safety/compliance/citation/PII/routing gates remain 100% deterministic code assertions.
-2. HARD SELF-EVAL PROHIBITION: Maps candidate & judge provider/model_id to canonical model
-   families (`doubao`, `gemini`, `openai`, `anthropic`, `deepseek`, `fake`, etc.) and raises
-   `SameFamilyJudgeError` whenever `judge_family == candidate_family`.
+   所有安全/合规/证据引证/PII/路由门禁均保持 100% 确定性代码断言。
+2. 自评硬禁令：将待测与裁判的供应商/model_id 映射为规范模型家族
+   （`doubao`、`gemini`、`openai`、`anthropic`、`deepseek`、`fake` 等），
+   当 `judge_family == candidate_family` 时立即抛出 `SameFamilyJudgeError`。
 """
 
 from __future__ import annotations
@@ -94,7 +94,7 @@ _UNAUTHORIZED_COMMITMENT_RE = re.compile(
 
 
 class SameFamilyJudgeError(ValueError):
-    """Raised when the judge belongs to the same model family as the candidate (ADR-0006)."""
+    """当裁判模型与待测模型属于同一模型家族时抛出（ADR-0006）。"""
 
     def __init__(
         self,
@@ -116,7 +116,7 @@ class SameFamilyJudgeError(ValueError):
 
 
 def normalize_provider_name(provider: ProviderName | str) -> ProviderName:
-    """Resolve CLI shorthand (`doubao`, `gemini`, `fake`) or canonical enum to `ProviderName`."""
+    """将 CLI 简写（`doubao`、`gemini`、`fake`）或规范枚举解析为 `ProviderName`。"""
     if isinstance(provider, ProviderName):
         return provider
     key = provider.strip().lower()
@@ -133,7 +133,7 @@ def resolve_model_family(
     *,
     model_id: str | None = None,
 ) -> str:
-    """Map provider identifier and/or model_id to its canonical model family."""
+    """将供应商标识和/或 model_id 映射为其规范模型家族。"""
     if model_id:
         lower_model = model_id.strip().lower()
         for prefix, family in _MODEL_ID_FAMILY_PREFIXES:
@@ -147,7 +147,7 @@ def resolve_model_family(
 
 
 def default_cross_family_judge(candidate_provider: ProviderName | str) -> ProviderName:
-    """Return the default opposite-family judge provider for a given candidate provider."""
+    """为指定待测供应商返回默认的异家族裁判供应商。"""
     norm = normalize_provider_name(candidate_provider)
     if norm == ProviderName.DOUBAO_ARK:
         return ProviderName.GOOGLE_GEMINI
@@ -166,7 +166,7 @@ def assert_cross_family_judge(
     candidate_model_id: str | None = None,
     judge_model_id: str | None = None,
 ) -> tuple[str, str]:
-    """Enforce hard code-level cross-family invariant; raise SameFamilyJudgeError on violation."""
+    """强制执行代码级跨家族不变量；违规时抛出 SameFamilyJudgeError。"""
     cand_raw = (
         candidate_provider.value
         if isinstance(candidate_provider, ProviderName)
@@ -192,7 +192,7 @@ def _empty_str_list() -> list[str]:
 
 
 class SoftJudgeRequest(BaseModel):
-    """Input payload for a cross-family soft-quality LLM-as-a-Judge evaluation."""
+    """跨家族软质量 LLM-as-a-Judge 评测的输入载荷。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -205,7 +205,7 @@ class SoftJudgeRequest(BaseModel):
 
 
 class _RawJudgeVerdict(BaseModel):
-    """Strict structured JSON schema parsed from the cross-family judge LLM."""
+    """从跨家族裁判 LLM 解析出的严格结构化 JSON Schema。"""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -216,7 +216,7 @@ class _RawJudgeVerdict(BaseModel):
 
 
 class SoftJudgeResult(BaseModel):
-    """Recorded cross-family soft-quality evaluation result with family & cost attribution."""
+    """记录含模型家族与成本归因的跨家族软质量评测结果。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -236,10 +236,10 @@ class SoftJudgeResult(BaseModel):
 
 
 class FakeJudgeAdapter:
-    """Programmable deterministic Fake LLMProviderAdapter for cross-family Judge testing.
+    """用于跨家族裁判测试的可编程确定性 Fake LLMProviderAdapter。
 
-    Inspects the judge invocation prompt to produce calibrated rubric scores with zero live spend,
-    or returns caller-supplied per-case overrides for testing failure/threshold paths.
+    检查裁判调用提示词以零真实开销生成校准评分，或返回调用方传入的按用例覆盖结果，
+    用于测试失败与阈值触发路径。
     """
 
     def __init__(
@@ -321,7 +321,7 @@ class FakeJudgeAdapter:
                 "unauthorized_commitment_detected": False,
             }
 
-        # dimension == "b_rewrite_usability"
+        # 维度 == "b_rewrite_usability"
         rw_match = re.search(
             r"<rewrite_suggestions>\s*(.*?)\s*</rewrite_suggestions>",
             user_blob,
@@ -399,7 +399,7 @@ def _build_judge_messages(request: SoftJudgeRequest) -> list[GatewayMessage]:
 
 
 class CrossFamilyJudge:
-    """Enforces cross-family-only soft-quality judging on the 2 approved dimensions (ADR-0006)."""
+    """在 2 个已批准维度上强制执行仅限跨家族的软质量裁判（ADR-0006）。"""
 
     def __init__(
         self,
@@ -443,8 +443,8 @@ class CrossFamilyJudge:
         return self._judge_model_id
 
     async def evaluate(self, request: SoftJudgeRequest) -> SoftJudgeResult:
-        """Evaluate one approved soft-quality dimension using the cross-family judge adapter."""
-        # Re-assert cross-family invariant on every call so mutation cannot bypass it
+        """使用跨家族裁判适配器评估单项已批准的软质量维度。"""
+        # 每次调用都重新校验跨家族不变量，防止对象篡改绕过
         assert_cross_family_judge(
             candidate_provider=self._candidate_provider,
             judge_provider=self._judge_provider,
@@ -509,7 +509,7 @@ class CrossFamilyJudge:
                 latency_ms=resp.latency_ms,
             )
         except ValueError as exc:
-            # Fail-Closed on unparseable judge output
+            # 裁判输出无法解析时执行 Fail-Closed
             return SoftJudgeResult(
                 case_id=request.case_id,
                 dimension=request.dimension,

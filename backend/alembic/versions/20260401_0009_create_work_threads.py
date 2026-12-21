@@ -1,4 +1,4 @@
-"""Create work_threads and work_thread_messages tables in public schema.
+"""在 public Schema 中创建 work_threads 与 work_thread_messages 表。
 
 Revision ID: 20260401_0009
 Revises: 20260401_0008

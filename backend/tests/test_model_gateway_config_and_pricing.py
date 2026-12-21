@@ -1,4 +1,4 @@
-"""Behavior tests for model_gateway pricing catalog, routing config, and Fail-Fast checks."""
+"""model_gateway 计费目录、路由配置与 Fail-Fast 校验的行为测试。"""
 
 from __future__ import annotations
 
@@ -34,11 +34,11 @@ def test_loads_repo_routing_and_pricing_catalog_and_calculates_exact_cny_and_usd
     assert pricing.pricing_version == "2026-04-v1"
     assert pricing.usd_to_cny_rate == Decimal("7.25")
 
-    # Worked example 1 (CNY): doubao-1-5-pro-32k-250115
-    # input=0.80/1M, cached=0.16/1M, output=2.00/1M
-    # 10,000 total input tokens of which 4,000 are cached => 6,000 uncached + 4,000 cached
-    # output = 2,000 tokens
-    # cost = (6000*0.80 + 4000*0.16 + 2000*2.00) / 1_000_000
+    # 示例 1（CNY）：doubao-1-5-pro-32k-250115
+    # 输入=0.80/1M，缓存命中=0.16/1M，输出=2.00/1M
+    # 总输入 10,000 tokens 中含 4,000 缓存命中 => 6,000 未命中 + 4,000 缓存命中
+    # 输出 = 2,000 tokens
+    # 费用 = (6000*0.80 + 4000*0.16 + 2000*2.00) / 1_000_000
     #      = (4800 + 640 + 4000) / 1_000_000 = 0.009440 CNY
     doubao_cost = pricing.estimate_cost_cny(
         provider=ProviderName.DOUBAO_ARK,
@@ -47,11 +47,11 @@ def test_loads_repo_routing_and_pricing_catalog_and_calculates_exact_cny_and_usd
     )
     assert doubao_cost == Decimal("0.009440")
 
-    # Worked example 2 (USD -> CNY at 7.25): gemini-2.5-flash
-    # input=0.30/1M, cached=0.075/1M, output=2.50/1M
-    # 10,000 uncached input, 0 cached, 1,000 output
-    # usd = (10000*0.30 + 1000*2.50) / 1_000_000 = 0.0055 USD
-    # cny = 0.0055 * 7.25 = 0.039875 CNY
+    # 示例 2（USD 按 7.25 折算 CNY）：gemini-2.5-flash
+    # 输入=0.30/1M，缓存命中=0.075/1M，输出=2.50/1M
+    # 10,000 未命中输入，0 缓存命中，1,000 输出
+    # 美元 = (10000*0.30 + 1000*2.50) / 1_000_000 = 0.0055 USD
+    # 人民币 = 0.0055 * 7.25 = 0.039875 CNY
     gemini_cost = pricing.estimate_cost_cny(
         provider=ProviderName.GOOGLE_GEMINI,
         model_id="gemini-2.5-flash",
@@ -102,7 +102,7 @@ tiers:
 
     assert "doubao-unpriced-model" in exc_info.value.message
 
-    # Runtime estimation for an unpriced model also fails explicitly (never silent ¥0)
+    # 未定价模型在运行时估算成本也必须显式失败（绝不静默返回 ¥0）
     with pytest.raises(ConfigurationError):
         pricing.estimate_cost_cny(
             provider=ProviderName.DOUBAO_ARK,
@@ -112,7 +112,7 @@ tiers:
 
 
 def test_active_route_key_validation_requires_all_active_providers_and_masks_secrets() -> None:
-    # Missing both keys -> Fail-Fast
+    # 缺少两个密钥 -> Fail-Fast
     settings_missing_both = ModelGatewaySettings(
         config_dir=REPO_CONFIG_DIR,
         ark_api_key=None,
@@ -124,7 +124,7 @@ def test_active_route_key_validation_requires_all_active_providers_and_masks_sec
     assert "doubao_ark" in exc_info.value.message
     assert "google_gemini" in exc_info.value.message
 
-    # Only Ark key present without degraded flag -> Fail-Fast, and secret NEVER leaks in repr/error
+    # 未开启降级开关且仅提供 Ark 密钥 -> Fail-Fast，且密钥绝不泄露到 repr/异常信息
     secret_ark = "ark-super-secret-value-998877"
     settings_missing_gemini = ModelGatewaySettings(
         config_dir=REPO_CONFIG_DIR,
@@ -141,7 +141,7 @@ def test_active_route_key_validation_requires_all_active_providers_and_masks_sec
     assert secret_ark not in exc_info2.value.message
     assert secret_ark not in repr(exc_info2.value.details)
 
-    # Both active keys present -> Ready (reserved openai/anthropic/deepseek remain empty cleanly)
+    # 两个活跃密钥均存在 -> 就绪（预留的 openai/anthropic/deepseek 可保持为空）
     secret_gemini = "AIzaSy-secret-gemini-value-5566"
     settings_ok = ModelGatewaySettings(
         config_dir=REPO_CONFIG_DIR,
@@ -193,7 +193,7 @@ def test_single_provider_degraded_mode_still_fails_if_no_provider_available_for_
 def test_fake_provider_mode_bypasses_live_api_key_requirement_but_still_validates_pricing(
     tmp_path: Path,
 ) -> None:
-    # Valid config + fake mode -> passes without live API keys
+    # 有效配置 + fake 模式 -> 无需真实 API 密钥即可通过校验
     fake_settings = ModelGatewaySettings(
         config_dir=REPO_CONFIG_DIR,
         use_fake_provider=True,
@@ -204,7 +204,7 @@ def test_fake_provider_mode_bypasses_live_api_key_requirement_but_still_validate
     assert report.ok is True
     assert report.degraded is False
 
-    # Broken pricing catalog still fails even in fake mode
+    # 即使在 fake 模式下，损坏的计费目录仍会校验失败
     (tmp_path / "model_routing.yaml").write_text(
         (REPO_CONFIG_DIR / "model_routing.yaml").read_text(encoding="utf-8"),
         encoding="utf-8",

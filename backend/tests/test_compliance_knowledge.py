@@ -1,7 +1,7 @@
-"""Real-PostgreSQL behavior tests for wings.compliance_knowledge (Ticket #19).
+"""基于真实 PostgreSQL 的 wings.compliance_knowledge 行为测试（Ticket #19）。
 
-All persistence and pg_trgm search tests execute directly against real PostgreSQL
-(`wings_eval` / `wings_eval_t3`) with zero SQLAlchemy or repository mocks.
+所有持久化与 pg_trgm 检索测试均直接针对真实 PostgreSQL（`wings_eval` / `wings_eval_t3`）执行，
+不使用任何 SQLAlchemy 或仓储 Mock。
 """
 
 from __future__ import annotations
@@ -86,7 +86,7 @@ def test_git_versioned_catalog_contains_curated_national_sh_and_sz_rules() -> No
     }
     assert expected_categories.issubset(categories)
 
-    # Every (rule_code, version) pair must be unique
+    # 每个 (rule_code, version) 组合必须唯一
     refs = [rule.rule_ref for rule in catalog.rules]
     assert len(refs) == len(set(refs))
 
@@ -94,7 +94,7 @@ def test_git_versioned_catalog_contains_curated_national_sh_and_sz_rules() -> No
 async def test_migration_creates_trgm_index_and_sync_is_idempotent(
     db_session: AsyncSession,
 ) -> None:
-    # Verify GIN pg_trgm index exists on public.compliance_rules
+    # 验证 public.compliance_rules 上存在 GIN pg_trgm 索引
     idx_rows = (
         await db_session.execute(
             text(
@@ -112,12 +112,12 @@ async def test_migration_creates_trgm_index_and_sync_is_idempotent(
         for index_def in index_defs.values()
     ), f"Expected GIN pg_trgm index on searchable_text, found: {index_defs}"
 
-    # First sync populates all active rules
+    # 首次同步写入全部启用规则
     first = await sync_compliance_rules(db_session, config_dir=CONFIG_DIR)
     await db_session.commit()
     assert first.total_loaded >= 30
 
-    # Second sync is strictly idempotent (zero inserts, zero updates)
+    # 第二次同步严格幂等（零新增、零更新）
     second = await sync_compliance_rules(db_session, config_dir=CONFIG_DIR)
     await db_session.commit()
     assert second.total_loaded == first.total_loaded
@@ -214,7 +214,7 @@ async def test_prescreen_respects_city_and_category_filters(
     assert any(item.rule_code == "CITY-SH-MINWAGE-001" for item in sh_result.matched_rules)
     assert sh_result.risk_floor == RiskLevel.HIGH
 
-    # Filtering by unrelated category excludes minimum_wage rule
+    # 按不相关分类过滤时排除最低工资（minimum_wage）规则
     filtered = await service.match_prescreen_rules(
         "上海门店招聘小时工，每小时20元日结",
         category="employment_discrimination",
@@ -329,7 +329,7 @@ async def test_verify_rule_citation_exact_match_and_numeric_mismatch_detection(
 ) -> None:
     service = ComplianceKnowledgeService(db_session)
 
-    # Exact match (int 25 matches float 25.0)
+    # 精确匹配（整数 25 匹配浮点数 25.0）
     ok = await service.verify_rule_citation(
         "CITY-SH-MINWAGE-001@v2026.1",
         {"min_hourly_wage_cny": 25, "min_monthly_wage_cny": 2740.0},
@@ -339,7 +339,7 @@ async def test_verify_rule_citation_exact_match_and_numeric_mismatch_detection(
     assert ok.mismatched_fields == {}
     assert ok.verified_facts["min_hourly_wage_cny"] == 25.0
 
-    # Hallucinated minimum hourly wage
+    # 幻觉编造的最低小时工资
     bad_wage = await service.verify_rule_citation(
         "CITY-SH-MINWAGE-001@v2026.1",
         {"min_hourly_wage_cny": 22.0},
@@ -350,7 +350,7 @@ async def test_verify_rule_citation_exact_match_and_numeric_mismatch_detection(
     assert bad_wage.mismatched_fields["min_hourly_wage_cny"].expected == 25.0
     assert bad_wage.mismatched_fields["min_hourly_wage_cny"].claimed == 22.0
 
-    # Hallucinated overtime multiplier
+    # 幻觉编造的加班倍率
     bad_ot = await service.verify_rule_citation(
         "CITY-SZ-OT-001@v2026.1",
         {"statutory_holiday_overtime_multiplier": 2.5},
@@ -358,7 +358,7 @@ async def test_verify_rule_citation_exact_match_and_numeric_mismatch_detection(
     assert bad_ot.status == EvidenceVerificationStatus.CITATION_MISMATCH
     assert "statutory_holiday_overtime_multiplier" in bad_ot.mismatched_fields
 
-    # Boolean mismatch (must never coerce bool to int)
+    # 布尔值不匹配（绝不能将 bool 强制转换为 int）
     bad_bool = await service.verify_rule_citation(
         "NAT-FEE-001@v1.0",
         {"deposit_allowed": True},
@@ -366,7 +366,7 @@ async def test_verify_rule_citation_exact_match_and_numeric_mismatch_detection(
     assert bad_bool.status == EvidenceVerificationStatus.CITATION_MISMATCH
     assert "deposit_allowed" in bad_bool.mismatched_fields
 
-    # Claiming an unverified/unknown parameter key fails closed
+    # 宣称未核验或未知的参数键时触发 Fail-Closed 拦截
     unknown_key = await service.verify_rule_citation(
         "CITY-SH-MINWAGE-001@v2026.1",
         {"invented_bonus_cny": 500},
@@ -374,7 +374,7 @@ async def test_verify_rule_citation_exact_match_and_numeric_mismatch_detection(
     assert unknown_key.status == EvidenceVerificationStatus.CITATION_MISMATCH
     assert "invented_bonus_cny" in unknown_key.mismatched_fields
 
-    # Non-existent version or malformed ref
+    # 不存在的版本号或格式错误的规则引用
     for bad_ref in ("CITY-SH-MINWAGE-001@v999.0", "FAKE-RULE-001@v1.0", "NO_VERSION_AT_SIGN"):
         missing = await service.verify_rule_citation(bad_ref)
         assert missing.status == EvidenceVerificationStatus.CITATION_MISMATCH
@@ -410,11 +410,11 @@ async def test_sync_deactivates_removed_rule_versions_and_restores_idempotently(
     db_session: AsyncSession,
     tmp_path: Path,
 ) -> None:
-    # Ensure baseline catalog is synced first
+    # 确保基线规则目录已先同步
     baseline = await sync_compliance_rules(db_session, config_dir=CONFIG_DIR)
     await db_session.commit()
 
-    # Sync a reduced temporary catalog containing only one rule
+    # 同步仅包含单条规则的精简临时目录
     temp_rules_dir = tmp_path / "compliance_rules"
     temp_rules_dir.mkdir(parents=True)
     (temp_rules_dir / "subset.yaml").write_text(
@@ -448,7 +448,7 @@ rules:
         assert reduced.total_loaded == 1
         assert reduced.deactivated == baseline.total_loaded - 1
 
-        # Historical deactivated rows remain in PostgreSQL for audit trail
+        # 已停用的历史规则行仍保留在 PostgreSQL 中用于审计追溯
         total_rows = (
             await db_session.execute(text("SELECT count(*) FROM public.compliance_rules"))
         ).scalar_one()
@@ -460,7 +460,7 @@ rules:
         assert total_rows >= baseline.total_loaded
         assert active_rows == 1
     finally:
-        # Always restore the canonical Git catalog
+        # 始终恢复标准 Git 版本化规则目录
         restored = await sync_compliance_rules(db_session, config_dir=CONFIG_DIR)
         await db_session.commit()
         assert restored.total_loaded == baseline.total_loaded

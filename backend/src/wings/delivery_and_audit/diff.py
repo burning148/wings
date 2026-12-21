@@ -1,6 +1,6 @@
-"""Structured human-edit diff calculation and high-signal feedback taxonomy (ADR-0006).
+"""结构化人工改写差异计算与高信号反馈分类体系（ADR-0006）。
 
-Depends strictly on Python stdlib, Pydantic, and `wings.shared` (zero DB / zero LLM imports).
+严格依赖 Python 标准库、Pydantic 与 `wings.shared`（零数据库 / 零 LLM 导入）。
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ GUARDRAIL_FAILURE_REASONS: frozenset[str] = frozenset(
 
 
 class HighSignalCategory(StrEnum):
-    """Four canonical high-signal online feedback categories (ADR-0006)."""
+    """四个规范的高信号在线反馈分类（ADR-0006）。"""
 
     REJECT_AND_TAKEOVER = "reject_and_takeover"
     SUBSTANTIAL_EDIT_APPROVE = "substantial_edit_approve"
@@ -53,7 +53,7 @@ def _empty_field_diffs() -> dict[str, dict[str, Any]]:
 
 
 class EditDiffResult(BaseModel):
-    """Structured diff between AI original DispositionPlan draft and human final output."""
+    """AI 原始拟议处置方案（DispositionPlan）草稿与人工最终输出之间的结构化差异。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -82,7 +82,7 @@ def compute_edit_diff(
     final_verdict: ComplianceVerdict | None = None,
     substantial_threshold: float = SUBSTANTIAL_EDIT_RATIO_THRESHOLD,
 ) -> EditDiffResult:
-    """Compute structured diff & substantial-edit classification for Edit & Approve audit events."""
+    """为“改写并批准”审计事件计算结构化差异与实质性修改分类。"""
     orig_clean = original_reply.strip()
     final_clean = final_reply.strip()
 
@@ -168,7 +168,7 @@ def compute_failure_mode_key(
     reason: str | None,
     entity_type: str,
 ) -> str:
-    """Build deterministic deduplication key for high-signal feedback triage."""
+    """为高信号反馈分诊构建确定性去重键。"""
     cat_str = category.value if isinstance(category, HighSignalCategory) else str(category)
     norm_entity = entity_type.strip().lower() or "unknown"
     norm_reason = (reason or "unspecified").strip().lower().replace(" ", "_")

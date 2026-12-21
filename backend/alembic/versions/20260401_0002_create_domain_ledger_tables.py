@@ -1,4 +1,4 @@
-"""Create minimal read-only domain_ledger tables (3 master + 4 fact tables).
+"""创建最小只读 domain_ledger 账本表（3 张主数据表 + 4 张事实表）。
 
 Revision ID: 20260401_0002
 Revises: 20260401_0001

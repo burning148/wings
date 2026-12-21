@@ -48,7 +48,7 @@ export async function loginStaff(account: string, password: string): Promise<Aut
           detail = body.detail;
         }
       } catch {
-        // Keep fallback error detail
+        // 保留兜底错误提示详情
       }
       return {
         ok: false,
@@ -81,6 +81,6 @@ export async function logoutStaff(): Promise<void> {
       credentials: "include",
     });
   } catch {
-    // Ignore logout network failures
+    // 忽略登出时的网络异常
   }
 }

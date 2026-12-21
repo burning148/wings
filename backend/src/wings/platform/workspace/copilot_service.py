@@ -1,4 +1,4 @@
-"""Platform Copilot WorkThread session management & SSE streaming service (ADR-0008)."""
+"""平台 Copilot 工作会话（WorkThread）管理与 SSE 流式服务（ADR-0008）。"""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ from wings.shared import (
 
 
 class CopilotSessionService:
-    """Platform orchestration for free internal Copilot WorkThreads."""
+    """面向内部自由 Copilot 工作会话的平台编排服务。"""
 
     def __init__(
         self,
@@ -180,7 +180,7 @@ class CopilotSessionService:
         payload: CopilotMessageRequest,
         staff: StaffPrincipal,
     ) -> CopilotMessageResponse:
-        """Execute a synchronous read-only Copilot turn and persist user/AI messages."""
+        """执行同步只读 Copilot 轮次并持久化用户与 AI 消息。"""
         cleaned_content, history = await self._load_validated_copilot_history(
             thread_id=thread_id,
             raw_content=payload.content,
@@ -207,7 +207,7 @@ class CopilotSessionService:
         payload: CopilotMessageRequest,
         staff: StaffPrincipal,
     ) -> AsyncIterator[str]:
-        """Validate history and return an SSE stream yielding progress, delta, and done frames."""
+        """校验历史记录并返回产出 progress、delta 与 done 帧的 SSE 流。"""
         cleaned_content, history = await self._load_validated_copilot_history(
             thread_id=thread_id,
             raw_content=payload.content,

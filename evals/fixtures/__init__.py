@@ -1,4 +1,4 @@
-"""Physically isolated Eval Fixtures (strictly disjoint from Demo Sandbox seed)."""
+"""物理隔离的 Eval 评测数据夹具（与 Demo 沙箱预置数据严格互不重叠）。"""
 
 from evals.fixtures.eval_seed import (
     EVAL_ANCHOR_DATE,

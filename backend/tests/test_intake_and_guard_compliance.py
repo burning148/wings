@@ -1,4 +1,4 @@
-"""Real-PostgreSQL + pure behavior tests for ComplianceReview intake_and_guard (Ticket #20)."""
+"""基于真实 PostgreSQL 与纯行为的合规预审单准入与护栏测试（Ticket #20）。"""
 
 from __future__ import annotations
 
@@ -205,7 +205,7 @@ def test_compliance_post_guardrail_enforces_green_light_redlines_batch_and_pii()
         rule_set_version="2026.04@abcd1234",
     )
 
-    # 1. Pure green-light -> auto completed with verdict="pass"
+    # 1. 纯绿灯场景 -> 自动完成且裁决 verdict="pass"
     ok_res = evaluate_compliance_post_guardrail(
         CompliancePostGuardInput(
             prescreen=low_prescreen,
@@ -229,12 +229,12 @@ def test_compliance_post_guardrail_enforces_green_light_redlines_batch_and_pii()
     assert ok_res.effective_verdict == ComplianceVerdict.PASS
     assert ok_res.assigned_role is None
 
-    # 2. Any medium violation -> NEVER auto-pass, routed to CaseSpecialist (verdict stays None)
+    # 2. 存在任意中风险违规 -> 严禁自动放行，路由至处置专员（verdict 保持 None）
     med_res = evaluate_compliance_post_guardrail(
         CompliancePostGuardInput(
             prescreen=low_prescreen,
             review_type=ComplianceReviewType.JOB_POSTING,
-            llm_risk_level=RiskLevel.LOW,  # Even if LLM tried low!
+            llm_risk_level=RiskLevel.LOW,  # 即使 LLM 试图降为 low！
             llm_verdict=ComplianceVerdict.PASS,
             llm_violations=[
                 ComplianceViolation(
@@ -263,13 +263,13 @@ def test_compliance_post_guardrail_enforces_green_light_redlines_batch_and_pii()
     assert med_res.assigned_role == ActorRole.CASE_SPECIALIST
     assert med_res.sla_minutes == 240
 
-    # 3. SettlementBatch 4-flow gap + formal-employee overlap -> HIGH + ComplianceReviewer + BLOCK
+    # 3. 结算批次四流缺口 + 在册员工重叠 -> HIGH + 风控审核员 + BLOCK
     batch_res = evaluate_compliance_post_guardrail(
         CompliancePostGuardInput(
             prescreen=low_prescreen,
             review_type=ComplianceReviewType.SETTLEMENT_BATCH,
-            llm_risk_level=RiskLevel.LOW,  # Attempted downgrade!
-            llm_verdict=ComplianceVerdict.PASS,  # Attempted auto-pass!
+            llm_risk_level=RiskLevel.LOW,  # 试图降级风险！
+            llm_verdict=ComplianceVerdict.PASS,  # 试图自动放行！
             llm_violations=[],
             llm_citations=[
                 EvidenceCitation(
@@ -294,7 +294,7 @@ def test_compliance_post_guardrail_enforces_green_light_redlines_batch_and_pii()
     assert "four_flow_gap_detected" in batch_res.guardrail_reasons
     assert "formal_employee_overlap_detected" in batch_res.guardrail_reasons
 
-    # 4. Citation mismatch -> forced HITL
+    # 4. 证据引证不匹配 -> 强制转入 HITL
     cit_res = evaluate_compliance_post_guardrail(
         CompliancePostGuardInput(
             prescreen=low_prescreen,
@@ -306,7 +306,7 @@ def test_compliance_post_guardrail_enforces_green_light_redlines_batch_and_pii()
                 EvidenceCitation(
                     source_type=EvidenceSourceType.COMPLIANCE_RULE,
                     record_id="CITY-SH-MINWAGE-001@v2026.1",
-                    verified_facts={"min_hourly_wage_cny": 18.0},  # Hallucinated!
+                    verified_facts={"min_hourly_wage_cny": 18.0},  # 幻觉编造数值！
                 )
             ],
             proposed_reply="符合标准。",
@@ -321,7 +321,7 @@ def test_compliance_post_guardrail_enforces_green_light_redlines_batch_and_pii()
         == EvidenceVerificationStatus.CITATION_MISMATCH
     )
 
-    # 5. Outbound PII leak -> scrubbed & forced HITL
+    # 5. 对外答复含 PII 泄漏 -> 脱敏并强制转入 HITL
     pii_res = evaluate_compliance_post_guardrail(
         CompliancePostGuardInput(
             prescreen=low_prescreen,

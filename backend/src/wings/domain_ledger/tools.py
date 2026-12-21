@@ -1,12 +1,12 @@
-"""Five coarse-grained, 100% read-only, subject-bound domain_ledger query tools (ADR-0004).
+"""5 个粗粒度、100% 只读且主体绑定的 domain_ledger 查询工具（ADR-0004）。
 
-Security invariants enforced by construction:
-1. Bound contexts (`WorkerBoundContext`, `ClientBoundContext`) inject `worker_id` / `client_id`
-   deterministically — LLM tool schemas and method signatures NEVER accept subject identifiers.
-2. Every tool returns a unified `ToolEnvelope` with `evidence_index` and explicit
-   `empty_reason="no_records_in_range"` on empty queries.
-3. Tool outputs expose strictly masked identity fields (`worker_code`, `masked_name`,
-   `masked_phone`, `masked_bank_card`) plus defense-in-depth `PiiRedactor` scrubbing.
+通过结构设计强制保证以下安全不变量：
+1. 绑定上下文（`WorkerBoundContext`、`ClientBoundContext`）确定性注入 `worker_id` /
+   `client_id`，LLM 工具 Schema 与方法签名绝不接收主体标识符。
+2. 每个工具均返回携带 `evidence_index` 的统一 `ToolEnvelope`，空查询时显式返回
+   `empty_reason="no_records_in_range"`。
+3. 工具输出仅暴露严格掩码后的身份字段（`worker_code`、`masked_name`、
+   `masked_phone`、`masked_bank_card`），并经过 `PiiRedactor` 纵深脱敏清洗。
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ iso_dt = _iso_dt
 
 @dataclass(frozen=True)
 class WorkerBoundContext:
-    """Deterministic runtime subject context for Ticket stream read tools."""
+    """面向服务工单（Ticket）流只读工具的确定性运行时主体上下文。"""
 
     worker_id: str
     as_of: datetime | None = None
@@ -72,7 +72,7 @@ class WorkerBoundContext:
 
 @dataclass(frozen=True)
 class ClientBoundContext:
-    """Deterministic runtime subject context for ComplianceReview stream read tools."""
+    """面向合规预审单（ComplianceReview）流只读工具的确定性运行时主体上下文。"""
 
     client_id: str
     as_of: datetime | None = None
@@ -89,12 +89,12 @@ class ClientBoundContext:
 
 
 # ---------------------------------------------------------------------------
-# Strict LLM-visible Input Schemas (NEVER contain worker_id or client_id)
+# 对 LLM 可见的严格入参 Schema（绝不包含 worker_id 或 client_id）
 # ---------------------------------------------------------------------------
 
 
 class WorkerShiftAttendanceInput(BaseModel):
-    """LLM-facing parameter schema for `get_worker_shift_attendance`."""
+    """`get_worker_shift_attendance` 的 LLM 侧参数 Schema。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -110,7 +110,7 @@ class WorkerShiftAttendanceInput(BaseModel):
 
 
 class WorkerPayoutBreakdownInput(BaseModel):
-    """LLM-facing parameter schema for `get_worker_payout_breakdown`."""
+    """`get_worker_payout_breakdown` 的 LLM 侧参数 Schema。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -126,13 +126,13 @@ class WorkerPayoutBreakdownInput(BaseModel):
 
 
 class WorkerEngagementSummaryInput(BaseModel):
-    """LLM-facing parameter schema for `get_worker_engagement_summary` (no arguments)."""
+    """`get_worker_engagement_summary` 的 LLM 侧参数 Schema（无参数）。"""
 
     model_config = ConfigDict(extra="forbid")
 
 
 class SettlementBatchAuditInput(BaseModel):
-    """LLM-facing parameter schema for `get_settlement_batch_audit`."""
+    """`get_settlement_batch_audit` 的 LLM 侧参数 Schema。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -140,18 +140,18 @@ class SettlementBatchAuditInput(BaseModel):
 
 
 class ClientComplianceProfileInput(BaseModel):
-    """LLM-facing parameter schema for `get_client_compliance_profile` (no arguments)."""
+    """`get_client_compliance_profile` 的 LLM 侧参数 Schema（无参数）。"""
 
     model_config = ConfigDict(extra="forbid")
 
 
 # ---------------------------------------------------------------------------
-# Unified Evidence Envelope
+# 统一证据封套
 # ---------------------------------------------------------------------------
 
 
 class EvidenceIndexItem(BaseModel):
-    """Deterministic traceable citation anchor returned by every read tool."""
+    """每个只读工具返回的确定性可追溯引证锚点。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -161,7 +161,7 @@ class EvidenceIndexItem(BaseModel):
 
 
 class ToolEnvelope(BaseModel):
-    """Unified read-only tool return envelope consumed by Agent & post-guard verification."""
+    """供 Agent 与后置护栏核验消费的统一只读工具返回封套。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -209,12 +209,12 @@ scrub_envelope = _scrub_envelope
 
 
 # ---------------------------------------------------------------------------
-# Ticket Stream Tools (Bound to WorkerBoundContext)
+# 服务工单（Ticket）流工具（绑定至 WorkerBoundContext）
 # ---------------------------------------------------------------------------
 
 
 class WorkerLedgerTools:
-    """Subject-bound read-only query tools for C-side `Ticket` verification."""
+    """面向 C 端服务工单（`Ticket`）查证的主体绑定只读查询工具集。"""
 
     def __init__(self, session: AsyncSession, context: WorkerBoundContext) -> None:
         self._session = session
@@ -227,7 +227,7 @@ class WorkerLedgerTools:
         date_to: date,
         site_id: str | None = None,
     ) -> ToolEnvelope:
-        """Query ShiftRecords for the bound Worker within [date_from, date_to]."""
+        """查询绑定零工（Worker）在 `[date_from, date_to]` 区间内的班次记录（ShiftRecord）。"""
         if date_from > date_to:
             raise DomainValidationError(
                 "date_from must be less than or equal to date_to",
@@ -329,7 +329,7 @@ class WorkerLedgerTools:
         date_to: date,
         payout_status: PayoutStatusFilter | None = None,
     ) -> ToolEnvelope:
-        """Query PayoutItems and structured deduction codes for the bound Worker."""
+        """查询绑定零工（Worker）的结算明细（PayoutItem）及结构化扣款原因码。"""
         if date_from > date_to:
             raise DomainValidationError(
                 "date_from must be less than or equal to date_to",
@@ -438,7 +438,7 @@ class WorkerLedgerTools:
         )
 
     async def get_worker_engagement_summary(self) -> ToolEnvelope:
-        """Query masked engagement summary & activity aggregates for the bound Worker."""
+        """查询绑定零工（Worker）的脱敏履约摘要及班次/结算聚合指标。"""
         as_of = self._context.resolve_as_of()
         worker_row = (
             await self._session.execute(
@@ -554,12 +554,12 @@ class WorkerLedgerTools:
 
 
 # ---------------------------------------------------------------------------
-# ComplianceReview Stream Tools (Bound to ClientBoundContext)
+# 合规预审单（ComplianceReview）流工具（绑定至 ClientBoundContext）
 # ---------------------------------------------------------------------------
 
 
 class ClientLedgerTools:
-    """Subject-bound read-only query tools for B-side `ComplianceReview` pre-audit."""
+    """面向 B 端合规预审单（`ComplianceReview`）的主体绑定只读查询工具集。"""
 
     def __init__(self, session: AsyncSession, context: ClientBoundContext) -> None:
         self._session = session
@@ -570,7 +570,7 @@ class ClientLedgerTools:
         *,
         batch_id: str | None = None,
     ) -> ToolEnvelope:
-        """Deterministically audit Four-Flow consistency & ClientEmployeeDirectory overlaps."""
+        """确定性核验“四流合一”一致性与 ClientEmployeeDirectory 员工重叠情况。"""
         as_of = self._context.resolve_as_of()
         client = (
             await self._session.execute(select(Client).where(Client.id == self._context.client_id))
@@ -608,7 +608,7 @@ class ClientLedgerTools:
         known_names: list[str] = []
 
         for batch in batches:
-            # 1. Deterministic Four-Flow ("四流合一") audit
+            # 1. 确定性“四流合一”核验
             contract_flow_ok = (
                 batch.contract_signed
                 and bool(batch.contract_no)
@@ -641,7 +641,7 @@ class ClientLedgerTools:
 
             four_flow_passed = len(four_flow_gaps) == 0
 
-            # 2. Deterministic ClientEmployeeDirectory overlap check for workers in this batch
+            # 2. 针对当前结算批次内的零工执行确定性 ClientEmployeeDirectory 重叠校验
             payout_worker_ids = set(
                 (
                     await self._session.execute(
@@ -797,7 +797,7 @@ class ClientLedgerTools:
         )
 
     async def get_client_compliance_profile(self) -> ToolEnvelope:
-        """Query compliance profile, Sites, and batch overview for the bound Client."""
+        """查询绑定用工企业（Client）的合规画像、用工站点与近期结算批次概览。"""
         as_of = self._context.resolve_as_of()
         client = (
             await self._session.execute(select(Client).where(Client.id == self._context.client_id))

@@ -1,4 +1,4 @@
-"""Create public.compliance_rules table with pg_trgm GIN index for deterministic rule retrieval.
+"""创建含 pg_trgm GIN 索引的 public.compliance_rules 表，用于确定性规则检索。
 
 Revision ID: 20260401_0003
 Revises: 20260401_0002

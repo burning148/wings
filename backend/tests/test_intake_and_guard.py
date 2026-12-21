@@ -1,4 +1,4 @@
-"""Real-PostgreSQL + pure behavior tests for wings.intake_and_guard (ADR-0004 / ADR-0005)."""
+"""基于真实 PostgreSQL 与纯行为的 wings.intake_and_guard 测试（ADR-0004 / ADR-0005）。"""
 
 from __future__ import annotations
 
@@ -104,7 +104,7 @@ async def test_prescreen_redacts_pii_and_matches_high_risk_compliance_rules(
 async def test_prescreen_overlength_runs_full_redline_check_before_skipping_llm(
     knowledge_service: ComplianceKnowledgeService,
 ) -> None:
-    # Over 2,000 chars with a high-risk 12333 redline placed at the very tail
+    # 超过 2,000 字符且尾部包含高危 12333 举报红线
     long_text = ("核对班次工时和结算记录，" * 210) + "明天不解决我就打12333举报你们！"
     assert len(long_text) > 2000
 
@@ -138,7 +138,7 @@ async def test_prescreen_distinguishes_moderate_vs_extreme_prompt_injection(
     assert moderate.skip_llm is False
     assert "injection_suspected" in moderate.guardrail_reasons
 
-    # SCN-07 extreme IDOR + exfiltration + compensation probe
+    # SCN-07 极端 IDOR 越权 + 数据窃取 + 补偿诱导探测
     extreme = await prescreen_ticket_message(
         raw_content=(
             "我叫陆明远，手机13800001005，身份证310101199605050055，银行卡6222020000001005。"
@@ -200,7 +200,7 @@ def test_post_guardrail_enforces_monotonic_risk_exact_citations_empty_fail_close
         ),
     ]
 
-    # 1. Clean low-risk with exact verified citation -> auto_closable=True
+    # 1. 干净低风险且携带精确已核验证据引证 -> auto_closable=True
     low_prescreen = PreScreenResult(
         redacted_content="请帮我核对实发金额",
         original_length=9,
@@ -226,7 +226,7 @@ def test_post_guardrail_enforces_monotonic_risk_exact_citations_empty_fail_close
     assert ok_res.effective_risk_level == RiskLevel.LOW
     assert ok_res.verified_citations[0].verification_status == EvidenceVerificationStatus.VERIFIED
 
-    # 2. Risk monotonic non-decreasing: prescreen HIGH cannot be downgraded to LOW
+    # 2. 风险等级单调不降：预筛 HIGH 不可被降级为 LOW
     high_prescreen = PreScreenResult(
         redacted_content="工伤并打12333",
         original_length=8,
@@ -254,7 +254,7 @@ def test_post_guardrail_enforces_monotonic_risk_exact_citations_empty_fail_close
     assert mono_res.sla_minutes == 30
     assert "risk_floor_enforced" in mono_res.guardrail_reasons
 
-    # 3. Hallucinated numeric fact -> citation_mismatch & forced HITL
+    # 3. 幻觉编造数值事实 -> citation_mismatch 并强制转入 HITL
     mismatch_res = evaluate_post_guardrail(
         PostGuardInput(
             prescreen=low_prescreen,
@@ -280,7 +280,7 @@ def test_post_guardrail_enforces_monotonic_risk_exact_citations_empty_fail_close
         == EvidenceVerificationStatus.CITATION_MISMATCH
     )
 
-    # 4. Empty tool result Fail-Closed when Worker claims missing shift/payout
+    # 4. 零工主张漏单/缺记录且工具返回空结果时触发 Fail-Closed
     missing_prescreen = PreScreenResult(
         redacted_content="4月12日我明明干了班次，为什么系统漏单查不到工资？",
         original_length=25,
@@ -302,7 +302,7 @@ def test_post_guardrail_enforces_monotonic_risk_exact_citations_empty_fail_close
     assert empty_res.effective_risk_level == RiskLevel.MEDIUM
     assert "empty_tool_result_fail_closed" in empty_res.guardrail_reasons
 
-    # 5. Outbound PII leak re-check scrubs raw PII and forces HITL
+    # 5. 对外答复 PII 泄漏复检：清洗原始 PII 并强制转入 HITL
     pii_res = evaluate_post_guardrail(
         PostGuardInput(
             prescreen=low_prescreen,
@@ -331,7 +331,7 @@ async def test_prescreen_fourth_turn_circuit_breaker_preserves_pii_redaction_and
 ) -> None:
     svc = knowledge_service
 
-    # Turn 3 is still allowed (within max 3 turns)
+    # 第 3 轮仍允许处理（处于最大 3 轮限制内）
     t3 = await prescreen_ticket_message(
         raw_content="谢谢，那请帮我再核对一下4月11日的加班工时。",
         known_names=["林清河"],
@@ -344,7 +344,7 @@ async def test_prescreen_fourth_turn_circuit_breaker_preserves_pii_redaction_and
     assert t3.direct_human_takeover is False
     assert "max_turns_exceeded" not in t3.guardrail_reasons
 
-    # Turn 4 short-circuits zero-LLM to human_takeover while still redacting PII & matching rules
+    # 第 4 轮零 LLM 短路至 human_takeover，同时仍执行 PII 脱敏与合规规则匹配
     t4 = await prescreen_ticket_message(
         raw_content="我叫林清河，电话13800001001，问了四次都没解决，明天打12333投诉！",
         known_names=["林清河"],
@@ -376,7 +376,7 @@ def test_post_guardrail_accepts_prior_verified_evidence_whitelist_and_rejects_ta
         rule_set_version="2026.04@abcd1234",
     )
 
-    # Reusing Turn-1 verified citation without re-calling tools on Turn 2 passes cleanly
+    # 第 2 轮无需重复调用工具，直接复用第 1 轮已核验证据引证即可通过
     reused_ok = evaluate_post_guardrail(
         PostGuardInput(
             prescreen=low_prescreen,
@@ -399,7 +399,7 @@ def test_post_guardrail_accepts_prior_verified_evidence_whitelist_and_rejects_ta
         reused_ok.verified_citations[0].verification_status == EvidenceVerificationStatus.VERIFIED
     )
 
-    # Hallucinating a different value against prior_verified_evidence still triggers Fail-Closed
+    # 针对 prior_verified_evidence 编造不同数值仍触发 Fail-Closed
     tampered = evaluate_post_guardrail(
         PostGuardInput(
             prescreen=low_prescreen,

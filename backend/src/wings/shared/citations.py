@@ -1,6 +1,6 @@
-"""Canonical EvidenceCitation value objects shared across domain modules (ADR-0004 / ADR-0005).
+"""跨领域模块共享的规范证据引证（EvidenceCitation）值对象（ADR-0004 / ADR-0005）。
 
-Zero DB and zero LLM imports.
+零数据库且零 LLM 导入。
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ CitationFactValue = str | int | float | bool
 
 
 class AllowedEvidenceItem(BaseModel):
-    """Authoritative evidence anchor returned by prescreen rules or read-only tools."""
+    """由前置风控快筛规则或只读工具返回的权威证据锚点。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -25,7 +25,7 @@ class AllowedEvidenceItem(BaseModel):
 
 
 class EvidenceCitation(BaseModel):
-    """Traceable citation supporting a DispositionPlan conclusion (GLOSSARY.md)."""
+    """支撑拟议处置方案（DispositionPlan）结论的可追溯证据引证（GLOSSARY.md）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -36,7 +36,7 @@ class EvidenceCitation(BaseModel):
 
 
 class ComplianceViolation(BaseModel):
-    """Structured compliance violation item & remediation suggestion for ComplianceReview."""
+    """面向合规预审单（ComplianceReview）的结构化违规条目与改写建议。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -48,7 +48,7 @@ class ComplianceViolation(BaseModel):
 
 
 class PreviousViolationCheck(BaseModel):
-    """Item-by-item remediation verification against a chained prior ComplianceReview."""
+    """针对关联前序合规预审单（ComplianceReview）的逐项整改核验结果。"""
 
     model_config = ConfigDict(extra="forbid")
 

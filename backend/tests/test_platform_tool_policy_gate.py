@@ -1,4 +1,4 @@
-"""Unit tests for ToolRegistry, scope schema projection, and ToolPolicyGate (ADR-0009)."""
+"""ToolRegistry、作用域 Schema 投影与 ToolPolicyGate 的单元测试（ADR-0009）。"""
 
 from __future__ import annotations
 
@@ -197,7 +197,7 @@ async def test_policy_gate_enforces_subject_binding_and_tiered_write_decisions()
     gate = ToolPolicyGate(registry)
     session = cast(AsyncSession, _DummySession())
 
-    # 1. SUBJECT_SCOPED read tool neutralizes spoofed worker_id and injects ctx.worker_id
+    # 1. SUBJECT_SCOPED 只读工具覆盖伪造的 worker_id 并注入 ctx.worker_id
     scoped_ctx = ToolExecutionContext(
         trust_scope=CallerTrustScope.SUBJECT_SCOPED,
         worker_id="WK-REAL-001",
@@ -218,7 +218,7 @@ async def test_policy_gate_enforces_subject_binding_and_tiered_write_decisions()
     assert result.data == {"worker_id": "WK-REAL-001", "days": 5}
     assert executed[-1][0] is session
 
-    # 2. SUBJECT_SCOPED cannot invoke INTERNAL_STAFF-only write tool -> DENY without executing
+    # 2. SUBJECT_SCOPED 不可调用仅限 INTERNAL_STAFF 的写工具 -> 直接拒绝且不执行
     executed_before = len(executed)
     deny_verdict, deny_result = await gate.invoke(
         tool_name="append_internal_note",
@@ -230,7 +230,7 @@ async def test_policy_gate_enforces_subject_binding_and_tiered_write_decisions()
     assert deny_result is None
     assert len(executed) == executed_before
 
-    # 3. Custom policy evaluator triggers REQUIRE_APPROVAL above threshold (>100 CNY)
+    # 3. 自定义策略评估器在超过阈值（>100 CNY）时触发 REQUIRE_APPROVAL
     req_verdict, req_result = await gate.invoke(
         tool_name="create_payout_adjustment",
         ctx=scoped_ctx,
@@ -250,7 +250,7 @@ async def test_policy_gate_enforces_subject_binding_and_tiered_write_decisions()
     assert req_verdict.proposal.editable_fields == ("amount_cny", "reason")
     assert req_verdict.proposal.idempotency_key.startswith("Ticket:TK-1001:1:tool_")
 
-    # 4. High prescreen risk prevents custom AUTO_ALLOW from bypassing approval on SUBJECT_SCOPED
+    # 4. 高风险预筛结果会阻止 SUBJECT_SCOPED 下的自定义 AUTO_ALLOW 绕过审批
     high_risk_ctx = ToolExecutionContext(
         trust_scope=CallerTrustScope.SUBJECT_SCOPED,
         worker_id="WK-REAL-001",
@@ -269,7 +269,7 @@ async def test_policy_gate_enforces_subject_binding_and_tiered_write_decisions()
     assert guarded_verdict.decision == PolicyDecision.REQUIRE_APPROVAL
     assert guarded_result is None
 
-    # 5. Custom policy DENY (>3000 CNY)
+    # 5. 自定义策略拒绝（>3000 CNY）
     denied_amt_verdict, denied_amt_res = await gate.invoke(
         tool_name="create_payout_adjustment",
         ctx=scoped_ctx,
@@ -279,7 +279,7 @@ async def test_policy_gate_enforces_subject_binding_and_tiered_write_decisions()
     assert denied_amt_verdict.decision == PolicyDecision.DENY
     assert denied_amt_res is None
 
-    # 6. INTERNAL_STAFF low-risk write tool AUTO_ALLOW + colon-safe IdempotencyKey for thread_id
+    # 6. INTERNAL_STAFF 低风险写工具自动放行，且为 thread_id 生成冒号安全的幂等键
     staff_ctx = ToolExecutionContext(
         trust_scope=CallerTrustScope.INTERNAL_STAFF,
         actor_role=ActorRole.CASE_SPECIALIST,
@@ -297,7 +297,7 @@ async def test_policy_gate_enforces_subject_binding_and_tiered_write_decisions()
     assert staff_result is not None
     assert staff_result.data == {"target_id": "TK-1001", "note": "已电话核实"}
 
-    # 7. thread_id containing ':' builds valid colon-safe IdempotencyKey on REQUIRE_APPROVAL
+    # 7. 含 ':' 的 thread_id 在触发 REQUIRE_APPROVAL 时仍构造冒号安全的幂等键
     staff_req_verdict, _ = await gate.invoke(
         tool_name="create_payout_adjustment",
         ctx=staff_ctx,
@@ -322,7 +322,7 @@ async def test_policy_gate_execute_approved_validates_editable_fields_and_shares
     )
     original_args = {"worker_id": "WK-1001", "amount_cny": 300, "reason": "夜班补贴漏发"}
 
-    # Reject attempting to edit a non-editable / subject-bound field
+    # 拒绝修改不可编辑字段或主体绑定字段
     with pytest.raises(DomainValidationError, match="not editable"):
         await gate.execute_approved(
             tool_name="create_payout_adjustment",
@@ -332,7 +332,7 @@ async def test_policy_gate_execute_approved_validates_editable_fields_and_shares
             edited_fields={"worker_id": "WK-OTHER"},
         )
 
-    # Reject invalid edited value via Pydantic re-validation
+    # 通过 Pydantic 二次校验拦截非法编辑值
     with pytest.raises(DomainValidationError, match="Invalid edited arguments"):
         await gate.execute_approved(
             tool_name="create_payout_adjustment",
@@ -342,7 +342,7 @@ async def test_policy_gate_execute_approved_validates_editable_fields_and_shares
             edited_fields={"amount_cny": -50},
         )
 
-    # Valid Edit & Approve executes on the caller's exact session and returns final args
+    # 合法的编辑并批准在调用方原会话上执行并返回最终参数
     exec_result, final_args = await gate.execute_approved(
         tool_name="create_payout_adjustment",
         ctx=staff_ctx,
@@ -355,7 +355,7 @@ async def test_policy_gate_execute_approved_validates_editable_fields_and_shares
     assert final_args == {"worker_id": "WK-1001", "amount_cny": 250, "reason": "夜班补贴漏发"}
     assert executed[-1][0] is session
 
-    # Direct bind_and_validate_arguments on unauthorized scope raises AuthorizationError
+    # 在未授权作用域直接调用 bind_and_validate_arguments 应抛出 AuthorizationError
     spec = registry.get("append_internal_note")
     with pytest.raises(AuthorizationError):
         registry.bind_and_validate_arguments(

@@ -1,4 +1,4 @@
-"""Unified ToolSpec registration for domain_ledger read tools (ADR-0008 / ADR-0009)."""
+"""domain_ledger 只读工具的统一 ToolSpec 注册模块（ADR-0008 / ADR-0009）。"""
 
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ from wings.shared import ActorRole, AllowedEvidenceItem
 
 
 class UnifiedWorkerShiftAttendanceInput(BaseModel):
-    """Unified input for `get_worker_shift_attendance` (worker_id stripped in SUBJECT_SCOPED)."""
+    """`get_worker_shift_attendance` 的统一输入（SUBJECT_SCOPED 模式下会剥离 worker_id）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -55,7 +55,7 @@ class UnifiedWorkerShiftAttendanceInput(BaseModel):
 
 
 class UnifiedWorkerPayoutBreakdownInput(BaseModel):
-    """Unified input for `get_worker_payout_breakdown` (worker_id stripped in SUBJECT_SCOPED)."""
+    """`get_worker_payout_breakdown` 的统一输入（SUBJECT_SCOPED 模式下会剥离 worker_id）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -72,7 +72,7 @@ class UnifiedWorkerPayoutBreakdownInput(BaseModel):
 
 
 class UnifiedWorkerEngagementSummaryInput(BaseModel):
-    """Unified input for `get_worker_engagement_summary`."""
+    """`get_worker_engagement_summary` 的统一输入。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -80,7 +80,7 @@ class UnifiedWorkerEngagementSummaryInput(BaseModel):
 
 
 class UnifiedSettlementBatchAuditInput(BaseModel):
-    """Unified input for `get_settlement_batch_audit` (client_id stripped in SUBJECT_SCOPED)."""
+    """`get_settlement_batch_audit` 的统一输入（SUBJECT_SCOPED 模式下会剥离 client_id）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -89,7 +89,7 @@ class UnifiedSettlementBatchAuditInput(BaseModel):
 
 
 class UnifiedClientComplianceProfileInput(BaseModel):
-    """Unified input for `get_client_compliance_profile`."""
+    """`get_client_compliance_profile` 的统一输入。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -246,7 +246,7 @@ async def _handle_high_risk_pending_overview(
 
 
 def register_domain_ledger_tools(registry: ToolRegistry) -> None:
-    """Register all 9 domain-ledger read ToolSpecs into a unified ToolRegistry."""
+    """将全部 9 个 domain_ledger 只读 ToolSpec 注册到统一 ToolRegistry。"""
     both_scopes = frozenset({CallerTrustScope.SUBJECT_SCOPED, CallerTrustScope.INTERNAL_STAFF})
     internal_only = frozenset({CallerTrustScope.INTERNAL_STAFF})
 

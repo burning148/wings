@@ -1,4 +1,4 @@
-"""Thin StaffAccount login, profile, and logout HTTP routes (zero SQL)."""
+"""轻量级员工账号（StaffAccount）登录、个人资料与登出 HTTP 路由（零 SQL）。"""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from wings.shared import ActorRole
 
 
 class StaffLoginRequest(BaseModel):
-    """Email or phone + password login payload."""
+    """邮箱或手机号 + 密码登录请求载荷。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -23,7 +23,7 @@ class StaffLoginRequest(BaseModel):
 
 
 class StaffProfileResponse(BaseModel):
-    """Authenticated internal staff profile (role determined strictly by server)."""
+    """已认证的内部员工资料（角色严格由服务端决定）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -35,7 +35,7 @@ class StaffProfileResponse(BaseModel):
 
 
 class StaffLogoutResponse(BaseModel):
-    """Logout confirmation payload."""
+    """登出确认响应载荷。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -58,7 +58,7 @@ def build_auth_router(
     get_auth_service: Callable[[], StaffAuthService],
     require_staff: Callable[[Request], Awaitable[StaffPrincipal]],
 ) -> APIRouter:
-    """Create StaffAccount session login, current-user, and logout endpoints."""
+    """创建员工账号（StaffAccount）会话登录、当前用户与登出接口路由。"""
     router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
     @router.post(

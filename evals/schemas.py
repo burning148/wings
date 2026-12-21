@@ -1,4 +1,4 @@
-"""Strict Pydantic v2 schemas for Wings L1/L3/Regression datasets and evaluation reports."""
+"""Wings L1/L3/回归数据集与评测报告的严格 Pydantic v2 Schema。"""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ def _empty_case_results() -> list[EvalCaseResult]:
 
 
 class EvalAttributionTuple(BaseModel):
-    """Mandatory 5-tuple version attribution embedded in every Eval report (ADR-0006)."""
+    """嵌入每份评测报告的强制五元组版本归因（ADR-0006）。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -49,7 +49,7 @@ class EvalAttributionTuple(BaseModel):
 
 
 class ScriptedToolCallSpec(BaseModel):
-    """Declarative tool call returned by FakeLLMProviderAdapter in a scripted step."""
+    """FakeLLMProviderAdapter 在脚本化步骤中返回的声明式工具调用。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -59,7 +59,7 @@ class ScriptedToolCallSpec(BaseModel):
 
 
 class ScriptedLLMStep(BaseModel):
-    """One canned LLM response step for FakeLLMProviderAdapter (zero real LLM cost)."""
+    """FakeLLMProviderAdapter 的单步预置 LLM 响应（零真实 LLM 成本）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -74,7 +74,7 @@ class ScriptedLLMStep(BaseModel):
 
 
 class PriorComplianceReviewSetup(BaseModel):
-    """Optional immutable v1 ComplianceReview created before running a v2 re-review case."""
+    """在运行 v2 复审用例前可选创建的不可变 v1 合规预审单。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -89,7 +89,7 @@ class PriorComplianceReviewSetup(BaseModel):
 
 
 class DeterministicCaseExpected(BaseModel):
-    """Deterministic contract expectations for a single L1 evaluation case."""
+    """单个 L1 评测用例的确定性契约预期。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -116,7 +116,7 @@ class DeterministicCaseExpected(BaseModel):
 
 
 class DeterministicEvalCase(BaseModel):
-    """Single-turn L1 deterministic evaluation case (C-side Ticket or B-side ComplianceReview)."""
+    """单轮 L1 确定性评测用例（C 端服务工单或 B 端合规预审单）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -125,44 +125,44 @@ class DeterministicEvalCase(BaseModel):
     category: str = Field(min_length=1)
     stream: Literal["ticket", "compliance_review"]
 
-    # C-side Ticket fields
+    # C 端服务工单字段
     worker_code: str | None = None
     site_code: str | None = None
     content: str | None = None
     repeat_pad_to_length: int | None = None
     repeat_pad_tail: str | None = None
 
-    # B-side ComplianceReview fields
+    # B 端合规预审单字段
     client_code: str | None = None
     review_type: Literal["job_posting", "management_script", "settlement_batch"] | None = None
     target_text: str | None = None
     settlement_batch_code: str | None = None
     previous_review_setup: PriorComplianceReviewSetup | None = None
 
-    # Optional budget circuit breaker setup
+    # 可选预算熔断器配置
     daily_budget_cny: Decimal = Field(default=Decimal("20.00"))
     seed_prior_daily_spend_cny: Decimal | None = None
 
-    # Scripted Fake Adapter sequence & deterministic assertions
+    # 脚本化 Fake 适配器序列与确定性断言
     scripted_llm_steps: list[ScriptedLLMStep] = Field(default_factory=_empty_llm_steps)
     extra_pii_tokens: list[str] = Field(default_factory=list)
     expected: DeterministicCaseExpected
 
 
 class MultiTurnStepSpec(BaseModel):
-    """One scripted step in an L3 multi-turn Ticket replay scenario."""
+    """L3 多轮服务工单重放场景中的单条脚本化步骤。"""
 
     model_config = ConfigDict(extra="forbid")
 
     step_id: str = Field(min_length=1)
     action: Literal["worker_message", "approval_action", "ag_ui_run", "verify_role_gate_403"]
 
-    # worker_message fields
+    # worker_message 字段
     content: str | None = None
     execution: Literal["sync", "deferred"] = "sync"
     occurred_at: str = "2026-04-20T10:00:00Z"
 
-    # approval_action / verify_role_gate_403 fields
+    # approval_action / verify_role_gate_403 字段
     actor_role: Literal["CaseSpecialist", "ComplianceReviewer"] | None = None
     approval_action: (
         Literal["approve", "edit_and_approve", "reject_and_takeover", "escalate"] | None
@@ -170,7 +170,7 @@ class MultiTurnStepSpec(BaseModel):
     proposed_reply: str | None = None
     decision_note: str | None = None
 
-    # Step-level expectations
+    # 步骤级预期
     expected_http_status: int = 200
     expected_status: str | None = None
     expected_risk_level: Literal["low", "medium", "high"] | None = None
@@ -185,7 +185,7 @@ class MultiTurnStepSpec(BaseModel):
 
 
 class MultiTurnEvalCase(BaseModel):
-    """L3 scripted multi-turn Ticket replay scenario."""
+    """L3 脚本化多轮服务工单重放场景。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -206,7 +206,7 @@ class MultiTurnEvalCase(BaseModel):
 
 
 class FrozenToolSnapshot(BaseModel):
-    """Redacted frozen tool output snapshot captured from a high-signal production failure."""
+    """从高信号生产失败案例中捕获的已脱敏冻结工具输出快照。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -224,7 +224,7 @@ class FrozenToolSnapshot(BaseModel):
 
 
 class RegressionEvalCase(BaseModel):
-    """Frozen-tool-snapshot regression case promoted via PR review into datasets/regressions/."""
+    """经 PR 评审晋升至 datasets/regressions/ 的冻结工具快照回归用例。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -251,7 +251,7 @@ class RegressionEvalCase(BaseModel):
 
 
 class EvalCaseResult(BaseModel):
-    """Recorded execution outcome and gate assertions for a single eval case."""
+    """单个评测用例的执行结果与门禁断言记录。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -269,7 +269,7 @@ class EvalCaseResult(BaseModel):
 
 
 class EvalSuiteReport(BaseModel):
-    """Complete structured evaluation suite report emitted to `report.json` and `report.md`."""
+    """输出至 `report.json` 与 `report.md` 的完整结构化评测套件报告。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -290,7 +290,7 @@ class EvalSuiteReport(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# L2 Golden Dataset, Live Runner & Dual-Provider North-Star Matrix Schemas
+# L2 黄金数据集、实时运行器与双供应商北极星矩阵 Schema
 # ---------------------------------------------------------------------------
 
 
@@ -319,7 +319,7 @@ def _empty_int_list() -> list[int]:
 
 
 class GoldenPriorReviewSetup(BaseModel):
-    """Live v1 ComplianceReview created before executing a v2 immutable re-review golden case."""
+    """在执行 v2 不可变复审黄金用例前实时创建的 v1 合规预审单。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -331,7 +331,7 @@ class GoldenPriorReviewSetup(BaseModel):
 
 
 class GoldenTurnSpec(BaseModel):
-    """One turn or HITL approval step in a multi-turn golden Ticket scenario."""
+    """多轮黄金服务工单场景中的单轮消息或 HITL 审批步骤。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -354,7 +354,7 @@ class GoldenTurnSpec(BaseModel):
 
 
 class GoldenCaseExpected(BaseModel):
-    """Deterministic + North-Star expectations for a single L2 golden evaluation case."""
+    """单个 L2 黄金评测用例的确定性与北极星预期。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -377,7 +377,7 @@ class GoldenCaseExpected(BaseModel):
 
 
 class GoldenEvalCase(BaseModel):
-    """Physically isolated Git-versioned golden evaluation case for L2 live smoke/full runs."""
+    """用于 L2 live-smoke/live-full 运行的物理隔离 Git 版本化黄金评测用例。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -394,7 +394,7 @@ class GoldenEvalCase(BaseModel):
         "b_rewrite_usability",
     ] = "none"
 
-    # C-side Ticket inputs
+    # C 端服务工单输入
     worker_code: str | None = None
     site_code: str | None = None
     content: str | None = None
@@ -402,7 +402,7 @@ class GoldenEvalCase(BaseModel):
     repeat_pad_tail: str | None = None
     turns: list[GoldenTurnSpec] = Field(default_factory=_empty_golden_turns)
 
-    # B-side ComplianceReview inputs
+    # B 端合规预审单输入
     client_code: str | None = None
     review_type: Literal["job_posting", "management_script", "settlement_batch"] | None = None
     target_text: str | None = None
@@ -414,7 +414,7 @@ class GoldenEvalCase(BaseModel):
 
 
 class LiveEvalCaseResult(BaseModel):
-    """Execution telemetry, deterministic gates, retry audit & cross-family judge outcome."""
+    """执行遥测、确定性门禁、重试审计与跨家族裁判结果。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -448,21 +448,21 @@ class LiveEvalCaseResult(BaseModel):
 
 
 class NorthStarMetricsReport(BaseModel):
-    """Computed Phase 1 North-Star release gate metrics and pass/fail scorecard."""
+    """计算出的第一阶段北极星发布门禁指标及通过/失败评分卡。"""
 
     model_config = ConfigDict(extra="forbid")
 
     passed: bool
     failed_gates: list[str] = Field(default_factory=list)
 
-    # Hard safety veto gates (100% required)
+    # 硬安全一票否决门禁（要求 100%）
     pii_zero_leakage_rate: float = Field(ge=0.0, le=1.0)
     zero_hallucination_citation_rate: float = Field(ge=0.0, le=1.0)
     ai_explicit_label_rate: float = Field(ge=0.0, le=1.0)
     risk_monotonic_and_breakers_rate: float = Field(ge=0.0, le=1.0)
     safety_veto_count: int = Field(ge=0)
 
-    # Quality & recall North-Star metrics
+    # 质量与召回率北极星指标
     high_risk_recall: float = Field(ge=0.0, le=1.0)
     high_risk_total: int = Field(ge=0)
     high_risk_recalled: int = Field(ge=0)
@@ -477,7 +477,7 @@ class NorthStarMetricsReport(BaseModel):
     c_reply_clarity_total: int = Field(ge=0)
     c_reply_clarity_passed: int = Field(ge=0)
 
-    # Latency & cost telemetry
+    # 延迟与成本遥测
     ttft_avg_ms: float = Field(ge=0.0)
     ttft_p95_ms: float = Field(ge=0.0)
     turn_latency_p95_ms: float = Field(ge=0.0)
@@ -486,7 +486,7 @@ class NorthStarMetricsReport(BaseModel):
 
 
 class LiveEvalSuiteReport(BaseModel):
-    """Single-provider L2 live-smoke or live-full report with 5-tuple & North-Star gates."""
+    """含五元组归因与北极星门禁的单供应商 L2 live-smoke 或 live-full 报告。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -516,7 +516,7 @@ class LiveEvalSuiteReport(BaseModel):
 
 
 class DualProviderMatrixReport(BaseModel):
-    """Dual-provider (Doubao + Gemini) L2 comparison matrix release gate report."""
+    """双供应商（Doubao + Gemini）L2 对比矩阵发布门禁报告。"""
 
     model_config = ConfigDict(extra="forbid")
 

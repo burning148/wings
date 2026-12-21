@@ -1,4 +1,4 @@
-"""Integration tests for vertical WorkItemPlugins, composition root registries, and policy gates."""
+"""垂直领域 WorkItemPlugin、组合根注册表与策略门禁集成测试。"""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ async def test_default_tool_registry_and_policy_gate_cover_13_tools() -> None:
     gate = ToolPolicyGate(registry)
     session = cast(AsyncSession, _DummySession())
 
-    # 1. Subject-scoped callers are denied internal controlled-write tools
+    # 1. 主体受限调用方禁止使用内部受控写工具
     scoped_ctx = ToolExecutionContext(
         trust_scope=CallerTrustScope.SUBJECT_SCOPED,
         worker_id="WK-1001",
@@ -84,7 +84,7 @@ async def test_default_tool_registry_and_policy_gate_cover_13_tools() -> None:
         assert deny_verdict.decision == PolicyDecision.DENY
         assert deny_res is None
 
-    # 2. Internal staff callers trigger REQUIRE_APPROVAL with proper role & editable_fields
+    # 2. 内部员工调用方应触发 REQUIRE_APPROVAL，并附带正确的审批角色与可编辑字段
     staff_ctx = ToolExecutionContext(
         trust_scope=CallerTrustScope.INTERNAL_STAFF,
         actor_role=ActorRole.CASE_SPECIALIST,

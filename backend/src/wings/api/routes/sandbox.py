@@ -1,4 +1,4 @@
-"""Thin dual-gated Demo Sandbox reset & scenario catalog HTTP routes (zero SQL)."""
+"""受双门禁保护的轻量级演示沙盒重置与场景目录 HTTP 路由（零 SQL）。"""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from wings.domain_ledger.sandbox_seed import (
 
 
 class SandboxScenarioItem(BaseModel):
-    """Single preset Demo Sandbox scenario exposed read-only for the Event Simulator."""
+    """面向事件模拟器只读暴露的单条预置演示沙盒场景。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -46,7 +46,7 @@ class SandboxScenarioItem(BaseModel):
 
 
 class SandboxScenariosResponse(BaseModel):
-    """Read-only catalog of the 10 preset Demo Sandbox scenarios."""
+    """10 条预置演示沙盒场景的只读目录。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -97,7 +97,7 @@ def _serialize_scenario(scenario: DemoScenario) -> SandboxScenarioItem:
 
 
 class SandboxResetResponse(BaseModel):
-    """Response payload returned after an idempotent Demo Sandbox reset."""
+    """幂等演示沙盒重置完成后返回的响应载荷。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -115,7 +115,7 @@ def build_sandbox_router(
     reset_sandbox_fn: Callable[[], Awaitable[SandboxResetSummary]],
     verify_token: Callable[[Request], Awaitable[None]],
 ) -> APIRouter:
-    """Create the sandbox router enforcing both auth and dual-gate environment checks."""
+    """创建同时强制校验鉴权与双门禁环境的沙盒路由。"""
     router = APIRouter(prefix="/api/v1/sandbox", tags=["sandbox"])
 
     @router.get(

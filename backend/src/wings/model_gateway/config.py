@@ -1,4 +1,4 @@
-"""Routing configuration, SecretStr provider settings, and Fail-Fast startup validators."""
+"""路由配置、SecretStr 厂商配置以及 Fail-Fast 启动校验器。"""
 
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ def _empty_str_as_none(value: Any) -> Any:
 
 
 class RouteSlot(BaseModel):
-    """Single provider + model slot assigned as primary or fallback for a tier."""
+    """分配给某个能力层级的单个厂商与模型槽位（主路由或备路由）。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -48,7 +48,7 @@ class RouteSlot(BaseModel):
 
 
 class TierRoute(BaseModel):
-    """Primary and optional cross-provider fallback routing configuration for one tier."""
+    """单个能力层级的主路由及可选跨厂商备路由配置。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -57,7 +57,7 @@ class TierRoute(BaseModel):
 
 
 class RoutingConfig(BaseModel):
-    """3-tier capability routing configuration loaded from config/model_routing.yaml."""
+    """从 config/model_routing.yaml 加载的三层能力路由配置。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -77,7 +77,7 @@ class RoutingConfig(BaseModel):
         return self
 
     def active_models(self) -> list[tuple[ProviderName, str]]:
-        """Return deduplicated list of (provider, model_id) referenced by active routes."""
+        """返回当前活跃路由引用的去重 `(provider, model_id)` 列表。"""
         seen: set[tuple[ProviderName, str]] = set()
         ordered: list[tuple[ProviderName, str]] = []
         for tier in (ModelTier.FAST, ModelTier.STANDARD, ModelTier.REASONING):
@@ -92,12 +92,12 @@ class RoutingConfig(BaseModel):
         return ordered
 
     def active_providers(self) -> set[ProviderName]:
-        """Return unique providers referenced across all active tier slots."""
+        """返回所有活跃层级槽位中涉及的唯一厂商集合。"""
         return {provider for provider, _ in self.active_models()}
 
 
 class ProviderEndpointConfig(BaseModel):
-    """Per-provider secret credential, independent endpoint/proxy, and segmented timeouts."""
+    """按厂商隔离的密钥凭据、独立端点/代理地址与分段超时配置。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -113,7 +113,7 @@ class ProviderEndpointConfig(BaseModel):
 
 
 class ModelGatewaySettings(BaseSettings):
-    """12-Factor environment settings for ModelGateway (all keys wrapped in SecretStr)."""
+    """ModelGateway 的 12-Factor 环境配置（所有密钥均以 SecretStr 封装）。"""
 
     model_config = SettingsConfigDict(
         env_file=(str(DEFAULT_CONFIG_DIR.parent / ".env"), ".env"),
@@ -123,7 +123,7 @@ class ModelGatewaySettings(BaseSettings):
 
     config_dir: Path = DEFAULT_CONFIG_DIR
 
-    # Active Phase 1 providers: Volcengine Ark (Doubao) & Google Gemini
+    # Phase 1 活跃厂商：火山引擎方舟（豆包）与 Google Gemini
     ark_api_key: SecretStr | None = None
     ark_base_url: str = DEFAULT_ARK_BASE_URL
     ark_proxy_url: str | None = None
@@ -133,7 +133,7 @@ class ModelGatewaySettings(BaseSettings):
     gemini_base_url: str | None = None
     gemini_proxy_url: str | None = None
 
-    # Reserved slots for future activation (ADR-0002)
+    # 预留给后续阶段启用的厂商槽位（ADR-0002）
     openai_api_key: SecretStr | None = None
     openai_base_url: str | None = None
     openai_proxy_url: str | None = None
@@ -146,7 +146,7 @@ class ModelGatewaySettings(BaseSettings):
     deepseek_base_url: str | None = None
     deepseek_proxy_url: str | None = None
 
-    # Startup & test seam switches
+    # 启动与测试接缝开关
     allow_single_provider_degraded: bool = False
     use_fake_provider: bool = Field(
         default=False,
@@ -157,7 +157,7 @@ class ModelGatewaySettings(BaseSettings):
         ),
     )
 
-    # 3-layer cost & budget circuit breaker limits (CNY)
+    # 三层成本与预算熔断上限（CNY）
     per_turn_budget_cny: Decimal = Field(default=Decimal("0.04"), gt=Decimal("0"))
     per_ticket_budget_cny: Decimal = Field(default=Decimal("0.08"), gt=Decimal("0"))
     daily_llm_budget_cny: Decimal = Field(default=Decimal("20.00"), gt=Decimal("0"))
@@ -169,7 +169,7 @@ class ModelGatewaySettings(BaseSettings):
     )
     spend_cache_ttl_seconds: float = Field(default=5.0, ge=0.0)
 
-    # Segmented hard timeouts (seconds)
+    # 分段硬超时限制（秒）
     connect_timeout_seconds: float = Field(default=5.0, gt=0.0)
     first_token_timeout_seconds: float = Field(default=10.0, gt=0.0)
     total_timeout_seconds: float = Field(default=30.0, gt=0.0)
@@ -205,7 +205,7 @@ class ModelGatewaySettings(BaseSettings):
         )
 
     def endpoint_config(self, provider: ProviderName) -> ProviderEndpointConfig:
-        """Return per-provider endpoint/proxy/secret config without exposing raw secrets."""
+        """返回按厂商隔离的端点/代理/密钥配置，且不暴露原始密钥明文。"""
         timeout = self.timeout_policy
         if provider == ProviderName.DOUBAO_ARK:
             return ProviderEndpointConfig(
@@ -252,7 +252,7 @@ class ModelGatewaySettings(BaseSettings):
 
 @dataclass(frozen=True)
 class GatewayValidationReport:
-    """Result of Fail-Fast startup or /readyz gateway validation (zero live LLM calls)."""
+    """Fail-Fast 启动校验或 /readyz 网关校验结果（零真实 LLM 调用）。"""
 
     ok: bool
     degraded: bool
@@ -267,7 +267,7 @@ class GatewayValidationReport:
 
 
 def load_routing_config(path: Path) -> RoutingConfig:
-    """Load and strictly validate config/model_routing.yaml."""
+    """加载并严格校验 config/model_routing.yaml。"""
     if not path.is_file():
         raise ConfigurationError(
             f"Model routing config file not found: {path}",
@@ -297,9 +297,9 @@ def load_routing_config(path: Path) -> RoutingConfig:
 
 
 def validate_gateway_configuration(settings: ModelGatewaySettings) -> GatewayValidationReport:
-    """Validate routing YAML, pricing catalog coverage, and active provider API keys Fail-Fast.
+    """对路由 YAML、定价目录覆盖率与活跃厂商 API 密钥执行 Fail-Fast 校验。
 
-    Never issues live LLM calls and never includes raw secret values in logs or errors.
+    绝不发起真实 LLM 调用，也绝不在日志或错误信息中包含原始密钥明文。
     """
     routing = load_routing_config(settings.config_dir / "model_routing.yaml")
     if settings.ark_model_override:
@@ -390,7 +390,7 @@ def validate_gateway_configuration(settings: ModelGatewaySettings) -> GatewayVal
             },
         )
 
-    # Even with ALLOW_SINGLE_PROVIDER_DEGRADED=true, every tier MUST have at least one usable slot.
+    # 即使开启 ALLOW_SINGLE_PROVIDER_DEGRADED=true，每个层级也必须至少有一个可用槽位。
     uncovered_tiers: list[str] = []
     for tier in (ModelTier.FAST, ModelTier.STANDARD, ModelTier.REASONING):
         route = routing.tiers[tier]

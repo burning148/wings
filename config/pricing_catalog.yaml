@@ -1,5 +1,5 @@
-# Wings versioned LLM pricing catalog (ADR-0002 / ADR-0006)
-# Active models in config/model_routing.yaml must exist here (Fail-Fast at startup).
+# Wings 版本化 LLM 定价目录（ADR-0002 / ADR-0006）
+# config/model_routing.yaml 中启用的模型必须存在于此（启动时快速失败校验）。
 pricing_version: "2026-04-v1"
 usd_to_cny_rate: 7.25
 

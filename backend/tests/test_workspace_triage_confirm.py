@@ -1,4 +1,4 @@
-"""Real-PostgreSQL HTTP API seam tests for T3 (#30): streaming progress & single-CTA confirm."""
+"""T3（#30）真实 PostgreSQL HTTP API 接缝测试：流式进度推送与单按钮确认。"""
 
 from __future__ import annotations
 
@@ -229,7 +229,7 @@ async def test_stream_translates_ag_ui_progress_to_human_lines_without_leaks(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        # Ingest deferred Ticket (creates processing Ticket waiting to run)
+        # 接入异步服务工单（创建等待运行的 processing 状态服务工单）
         ingest_resp = await client.post(
             "/api/v1/events/ticket-messages",
             json={
@@ -244,12 +244,12 @@ async def test_stream_translates_ag_ui_progress_to_human_lines_without_leaks(
         ticket_id = ingest_resp.json()["ticket_id"]
         thread_id = f"tkt-{ticket_id}"
 
-        # Unauthenticated stream request must 401
+        # 未认证的流式请求必须返回 401
         unauth_stream = await client.get(f"/api/v1/workspace/threads/{thread_id}/stream")
         assert unauth_stream.status_code == 401
 
-        # Authenticated ComplianceReviewer streams human-readable progress -> done WorkThreadDetail
-        # (WK-SH-003 unlawful deduction triggers high risk -> assigned to ComplianceReviewer)
+        # 已认证的风控审核员拉取人类可读进度流 -> 最终返回 done 状态的 WorkThreadDetail
+        # （WK-SH-003 违规扣款触发高风险 -> 分配给风控审核员）
         await _login(client, account="chen.mo@wings-hr.cn", password="wings-risk-123")
         stream_resp = await client.get(f"/api/v1/workspace/threads/{thread_id}/stream")
         assert stream_resp.status_code == 200
@@ -280,7 +280,7 @@ async def test_stream_translates_ag_ui_progress_to_human_lines_without_leaks(
         assert ai_msgs[0]["fact_summary_card"] is not None
         assert len(ai_msgs[0]["fact_summary_card"]["items"]) >= 1
 
-        # Calling /stream on an already-resolved/pending thread returns clean completion state
+        # 对已解决或待审会话再次调用 /stream 应干净返回完成态
         second_stream = await client.get(f"/api/v1/workspace/threads/{thread_id}/stream")
         assert second_stream.status_code == 200
         second_events = _parse_sse_events(second_stream.text)
@@ -295,7 +295,7 @@ async def test_confirm_ticket_unedited_and_inline_edited_with_pii_guard_and_role
 
     now = datetime.now(tz=UTC)
     async with session_factory() as session, session.begin():
-        # 1. Medium-risk pending Ticket for CaseSpecialist (will be confirmed unedited)
+        # 1. 归属处置专员的中风险待审服务工单（将未经修改直接确认）
         t1 = Ticket(
             id="TKT-CONF-001",
             worker_id="WK-SH-001",
@@ -363,7 +363,7 @@ async def test_confirm_ticket_unedited_and_inline_edited_with_pii_guard_and_role
             updated_at=now - timedelta(minutes=8),
         )
 
-        # 2. Medium-risk pending Ticket for CaseSpecialist (will be inline-edited with PII)
+        # 2. 归属处置专员的中风险待审服务工单（将内联编辑并包含 PII）
         t2 = Ticket(
             id="TKT-CONF-002",
             worker_id="WK-SH-003",
@@ -416,7 +416,7 @@ async def test_confirm_ticket_unedited_and_inline_edited_with_pii_guard_and_role
             updated_at=now - timedelta(minutes=4),
         )
 
-        # 3. High-risk pending ComplianceReview for ComplianceReviewer
+        # 3. 归属风控审核员的高风险待审合规预审单
         cr_high = ComplianceReview(
             id="CR-CONF-HIGH-001",
             review_code="CR-CONF-HIGH-001",
@@ -492,28 +492,28 @@ async def test_confirm_ticket_unedited_and_inline_edited_with_pii_guard_and_role
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        # Unauthenticated confirm must 401
+        # 未认证的确认请求必须返回 401
         unauth_confirm = await client.post("/api/v1/workspace/threads/tkt-TKT-CONF-001/confirm")
         assert unauth_confirm.status_code == 401
 
-        # CaseSpecialist login
+        # 处置专员登录
         await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
 
-        # Role gate: CaseSpecialist CANNOT confirm ComplianceReviewer's high-risk CR
+        # 角色门禁：处置专员不可确认风控审核员的高风险合规预审单
         forbidden_cr = await client.post(
             "/api/v1/workspace/threads/cr-CR-CONF-HIGH-001/confirm",
             json={},
         )
         assert forbidden_cr.status_code == 403
 
-        # Blank edited_content must 422
+        # 空白 edited_content 必须返回 422
         blank_edit = await client.post(
             "/api/v1/workspace/threads/tkt-TKT-CONF-001/confirm",
             json={"edited_content": "   "},
         )
         assert blank_edit.status_code == 422
 
-        # 1. Confirm TKT-CONF-001 unedited -> APPROVE
+        # 1. 未经修改直接确认 TKT-CONF-001 -> APPROVE
         confirm_1 = await client.post(
             "/api/v1/workspace/threads/tkt-TKT-CONF-001/confirm",
             json={},
@@ -527,11 +527,11 @@ async def test_confirm_ticket_unedited_and_inline_edited_with_pii_guard_and_role
         assert "经核实4月10日班次工时为8小时" in detail_1["sent_summary"]
         assert any(m["sender"] == "system" for m in detail_1["messages"])
 
-        # Duplicate confirm must 409
+        # 重复确认必须返回 409
         dup_confirm = await client.post("/api/v1/workspace/threads/tkt-TKT-CONF-001/confirm")
         assert dup_confirm.status_code == 409
 
-        # 2. Confirm TKT-CONF-002 with inline edit containing PII -> EDIT_AND_APPROVE + PII scrubbed
+        # 2. 内联编辑含 PII 后确认 TKT-CONF-002 -> EDIT_AND_APPROVE 并脱敏 PII
         confirm_2 = await client.post(
             "/api/v1/workspace/threads/tkt-TKT-CONF-002/confirm",
             json={
@@ -549,17 +549,17 @@ async def test_confirm_ticket_unedited_and_inline_edited_with_pii_guard_and_role
         assert "顾长安" not in detail_2["sent_summary"]
         assert "明晚18点前将补发2小时加班费" in detail_2["sent_summary"]
 
-        # Sidebar list for CaseSpecialist: both confirmed tickets moved from pending -> recent
+        # 处置专员侧边栏列表：两条已确认服务工单均从待处理移至近期记录
         cs_threads = (await client.get("/api/v1/workspace/threads")).json()
         assert cs_threads["pending"] == []
         recent_ids = {item["entity_id"] for item in cs_threads["recent"]}
         assert {"TKT-CONF-001", "TKT-CONF-002"}.issubset(recent_ids)
 
-        # ComplianceReviewer logs in and confirms CR-CONF-HIGH-001 with inline edit
+        # 风控审核员登录并内联编辑确认 CR-CONF-HIGH-001
         await client.post("/api/v1/auth/logout")
         await _login(client, account="chen.mo@wings-hr.cn", password="wings-risk-123")
 
-        # Role gate: ComplianceReviewer cannot confirm CaseSpecialist's thread (if still pending)
+        # 角色门禁：风控审核员不可确认处置专员的工作会话（若仍待处理）
         confirm_cr = await client.post(
             "/api/v1/workspace/threads/cr-CR-CONF-HIGH-001/confirm",
             json={
@@ -579,7 +579,7 @@ async def test_confirm_ticket_unedited_and_inline_edited_with_pii_guard_and_role
         assert all(item["entity_id"] != "CR-CONF-HIGH-001" for item in cr_threads["pending"])
         assert any(item["entity_id"] == "CR-CONF-HIGH-001" for item in cr_threads["recent"])
 
-    # Verify PostgreSQL domain_ledger + delivery_and_audit + work_thread_messages persistence
+    # 验证 PostgreSQL domain_ledger、delivery_and_audit 与 work_thread_messages 持久化
     async with session_factory() as session:
         out_1 = (
             await session.execute(
@@ -695,7 +695,7 @@ async def test_compliance_settlement_batch_stream_confirm_and_copilot_guard(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        # Ingest deferred settlement_batch ComplianceReview
+        # 接入异步模式的结算批次（settlement_batch）合规预审单
         ingest_cr = await client.post(
             "/api/v1/events/compliance-reviews",
             json={
@@ -728,7 +728,7 @@ async def test_compliance_settlement_batch_stream_confirm_and_copilot_guard(
         assert detail["draft"]["primary_action_label"] == "确认发出拦截通知"
         assert detail["draft"]["batch_metrics"] is not None
 
-        # Confirm settlement block -> resolved & moved to recent
+        # 确认拦截结算放款 -> 变为已解决并移至近期记录
         confirm_resp = await client.post(
             f"/api/v1/workspace/threads/{cr_thread_id}/confirm",
             json={},
@@ -740,7 +740,7 @@ async def test_compliance_settlement_batch_stream_confirm_and_copilot_guard(
         assert confirmed["sent_summary"] is not None
         assert len(confirmed["sent_messages"]) == 1
 
-        # Copilot guard: cannot confirm Copilot thread (422) and other staff cannot stream (403)
+        # Copilot 护栏：不可确认 Copilot 会话（422），其他员工不可拉取流（403）
         cp_create = await client.post("/api/v1/workspace/threads", json={"title": "自用查证"})
         assert cp_create.status_code == 201
         cp_id = cp_create.json()["id"]

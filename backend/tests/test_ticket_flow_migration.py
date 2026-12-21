@@ -1,4 +1,4 @@
-"""Real-PostgreSQL migration tests for Alembic 20260401_0004 (Ticket flow & audit tables)."""
+"""Alembic 20260401_0004（服务工单流转与审计表）的真实 PostgreSQL 迁移测试。"""
 
 from __future__ import annotations
 

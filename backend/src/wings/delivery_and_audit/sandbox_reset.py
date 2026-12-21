@@ -1,8 +1,8 @@
-"""Sandbox-only cleanup helper for delivery_and_audit & demo LangGraph checkpoints.
+"""仅用于沙盒环境的 delivery_and_audit 与演示用 LangGraph 检查点清理助手。
 
-NEVER imported by `domain_ledger` (module DAG stays strictly uncoupled).
-Called ONLY from the dual-gated `POST /api/v1/sandbox/reset` composition root inside the same
-ACID PostgreSQL transaction as `reset_sandbox_ledger`. NEVER touches `public.compliance_rules`.
+绝不被 `domain_ledger` 导入（保持模块依赖有向无环图严格解耦）。
+仅由双重门控的 `POST /api/v1/sandbox/reset` 组合根在与 `reset_sandbox_ledger` 相同的
+ACID PostgreSQL 事务中调用，绝不触碰 `public.compliance_rules`。
 """
 
 from __future__ import annotations
@@ -31,10 +31,10 @@ def _cursor_rowcount(result: Any) -> int:
 
 
 async def reset_sandbox_audit_and_traces(session: AsyncSession) -> dict[str, int]:
-    """Clear sandbox outbound_messages, audit_events, agent_run_traces, and demo checkpoints.
+    """清理沙盒环境的 outbound_messages、audit_events、agent_run_traces 与演示检查点。
 
-    Caller must hold an active transaction (e.g. `async with session.begin():`) and enforce the
-    dual-gate `APP_ENV in ('local', 'demo')` + `ALLOW_SANDBOX_RESET=true` guard.
+    调用方必须持有活动事务（如 `async with session.begin():`）并强制执行
+    `APP_ENV in ('local', 'demo')` 与 `ALLOW_SANDBOX_RESET=true` 双重门控守卫。
     """
     deleted_outbounds = _cursor_rowcount(await session.execute(delete(OutboundMessageRecord)))
     deleted_audits = _cursor_rowcount(await session.execute(delete(AuditEventRecord)))

@@ -1,4 +1,4 @@
-"""Conversational Chat-as-Action orchestrator on WorkItem threads via AgentLoopRunner (ADR-0009)."""
+"""基于 AgentLoopRunner 的处置事项工作会话对话即操作编排器（ADR-0009）。"""
 
 from __future__ import annotations
 
@@ -83,7 +83,7 @@ _CLIENT_RISK_TIER_LABELS: dict[str, str] = {
 
 
 class ThreadCommandAssistantDraft(BaseModel):
-    """Structured LLM payload validated for Ticket / ComplianceReview thread commands."""
+    """面向服务工单与合规预审单工作会话指令校验的结构化 LLM 载荷。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -111,7 +111,7 @@ def classify_thread_command_intent(
     has_pending_approval: bool,
     is_closed: bool,
 ) -> ThreadCommandIntent:
-    """Deterministically classify conversational intent from the user message."""
+    """根据用户消息确定性分类对话指令意图。"""
     text = user_message.strip()
     question_tokens = ("?", "？", "为什么", "为何", "是否", "有没有", "吗", "多少", "几次")
     is_question = any(q in text for q in question_tokens)
@@ -231,7 +231,7 @@ def enforce_intent_guardrails(
     has_pending_approval: bool,
     is_closed: bool,
 ) -> None:
-    """Enforce read-only, lifecycle, and role-gate invariants before mutation or confirmation."""
+    """在执行变更或生成确认卡片前强制校验只读态、生命周期与角色权限不变量。"""
     if is_read_only and intent != "read_only_followup":
         raise AuthorizationError(read_only_reason or "当前工作会话为只读状态，不可发起操作指令。")
 
@@ -284,7 +284,7 @@ def _deterministic_rewrite_draft(
     entity_type: Literal["Ticket", "ComplianceReview"],
     known_names: Sequence[str],
 ) -> tuple[str, bool]:
-    """Deterministically rewrite a pending draft preserving verified facts and scrubbing PII."""
+    """确定性改写待审草稿，保留已核验事实数值并执行 PII 脱敏。"""
     redactor = PiiRedactor()
     clean_instr = redactor.redact_text(instruction.strip(), known_names=known_names)
     clean_base = _FORGED_AI_LABEL_RE.sub("", current_draft.strip()).strip()
@@ -349,7 +349,7 @@ def _verify_and_scrub_rewritten_draft(
     existing_citations: Sequence[EvidenceCitation],
     known_names: Sequence[str],
 ) -> tuple[str, bool]:
-    """Apply deterministic guardrails: PII redaction, AI-tag strip, numeric verification."""
+    """应用确定性护栏：PII 脱敏、剥离伪造 AI 标签与事实数值核验。"""
     redactor = PiiRedactor()
     if not candidate or not candidate.strip():
         return _deterministic_rewrite_draft(
@@ -436,7 +436,7 @@ async def _deterministic_followup_lookup(
     client_id: str | None,
     settlement_batch_code: str | None,
 ) -> tuple[str, CopilotFactCard, list[AllowedEvidenceItem]]:
-    """Pure read-only lookup for follow-up questions on Ticket / ComplianceReview."""
+    """针对服务工单与合规预审单追问的纯只读查证逻辑。"""
     evidence: list[AllowedEvidenceItem] = []
 
     if entity_type == "Ticket" and worker_id:
@@ -641,7 +641,7 @@ async def run_thread_command(
     on_delta: DeltaCallback | None = None,
     on_step: StepEventCallback | None = None,
 ) -> ThreadCommandResult:
-    """Orchestrate a conversational command on a Ticket / ComplianceReview WorkThread."""
+    """编排执行服务工单或合规预审单工作会话上的一条对话式指令。"""
     turn_started_mono = time.monotonic()
     turn_started_ns = time.time_ns()
     otel_trace_id = uuid.uuid4().hex

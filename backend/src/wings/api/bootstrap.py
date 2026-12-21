@@ -1,4 +1,4 @@
-"""Serialized startup migration (PostgreSQL Advisory Lock) and ASGI entrypoint."""
+"""串行化启动迁移（PostgreSQL Advisory Lock）与 ASGI 启动入口。"""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ ALEMBIC_MIGRATION_LOCK_ID: int = 7_914_623_001
 
 
 def resolve_alembic_ini_path() -> Path:
-    """Locate alembic.ini across container runtime, cwd, and editable source checkout."""
+    """在容器运行时、当前工作目录及可编辑源码检出路径中定位 alembic.ini。"""
     env_override = os.environ.get("ALEMBIC_INI_PATH")
     if env_override:
         return Path(env_override)
@@ -47,7 +47,7 @@ def alembic_include_name(
     | str,
     parent_names: MutableMapping[str, str | None],
 ) -> bool:
-    """Manage only the 'public' schema in Alembic and explicitly ignore 'langgraph'."""
+    """仅在 Alembic 中管理 'public' Schema，并显式忽略 'langgraph' Schema。"""
     if type_ == "schema":
         return name in (None, "public")
     schema_name = parent_names.get("schema_name")
@@ -55,7 +55,7 @@ def alembic_include_name(
 
 
 def to_sync_psycopg_dsn(database_url: str) -> str:
-    """Convert SQLAlchemy PostgreSQL URL to a libpq/psycopg DSN."""
+    """将 SQLAlchemy PostgreSQL URL 转换为 libpq/psycopg DSN。"""
     if database_url.startswith("postgresql+psycopg://"):
         return "postgresql://" + database_url.removeprefix("postgresql+psycopg://")
     if database_url.startswith("postgresql+asyncpg://"):
@@ -64,7 +64,7 @@ def to_sync_psycopg_dsn(database_url: str) -> str:
 
 
 def to_sqlalchemy_psycopg_url(database_url: str) -> str:
-    """Ensure SQLAlchemy URL uses psycopg3 driver for sync Alembic migrations."""
+    """确保 SQLAlchemy URL 使用 psycopg3 驱动以执行同步 Alembic 迁移。"""
     if database_url.startswith("postgresql://"):
         return "postgresql+psycopg://" + database_url.removeprefix("postgresql://")
     if database_url.startswith("postgresql+asyncpg://"):
@@ -81,7 +81,7 @@ def run_serialized_migrations(
     seed_staff: bool = True,
     lock_id: int = ALEMBIC_MIGRATION_LOCK_ID,
 ) -> None:
-    """Acquire a PostgreSQL advisory lock, run `alembic upgrade head`, sync rules, and release."""
+    """获取 PostgreSQL 咨询锁，执行 `alembic upgrade head`、规则同步后释放锁。"""
     ini_path = alembic_ini_path or resolve_alembic_ini_path()
     sync_dsn = to_sync_psycopg_dsn(database_url)
     alembic_url = to_sqlalchemy_psycopg_url(database_url)
@@ -101,7 +101,7 @@ def run_serialized_migrations(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run startup migrations and optionally launch the ASGI server."""
+    """执行启动迁移并按需启动 ASGI 服务器。"""
     parser = argparse.ArgumentParser(description="Wings bootstrap & migration entrypoint")
     parser.add_argument(
         "--migrate-only",
@@ -116,12 +116,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.migrate_only:
         return 0
 
-    # Fail-Fast validation of runtime configuration before spawning uvicorn workers
+    # 在派生 uvicorn 工作进程前对运行时配置执行快速失败校验
     create_app(settings)
 
     if sys.platform == "win32":
-        # psycopg3 async requires SelectorEventLoop on Windows (Python 3.12);
-        # loop="none" prevents uvicorn's asyncio_setup from resetting ProactorEventLoop.
+        # psycopg3 异步模式在 Windows（Python 3.12）上需要 SelectorEventLoop；
+        # 设置 loop="none" 可防止 uvicorn 的 asyncio_setup 将其重置为 ProactorEventLoop。
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())  # pyright: ignore[reportDeprecated]
 
     uvicorn.run(

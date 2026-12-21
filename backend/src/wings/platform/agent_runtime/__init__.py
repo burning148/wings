@@ -1,4 +1,4 @@
-"""Platform unified AgentRuntime exports (ADR-0009)."""
+"""平台统一 AgentRuntime 导出入口（ADR-0009）。"""
 
 from wings.platform.agent_runtime.ag_ui import (
     DEFAULT_KEEPALIVE_SECONDS,

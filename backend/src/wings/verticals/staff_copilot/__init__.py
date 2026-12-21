@@ -1,4 +1,4 @@
-"""Staff Copilot vertical workflows, thread commands, and write tools (ADR-0008 / ADR-0009)."""
+"""员工 Copilot 垂直领域工作流、工作会话指令与写入工具导出（ADR-0008 / ADR-0009）。"""
 
 from wings.platform.workspace import (
     CopilotDiffItem,
