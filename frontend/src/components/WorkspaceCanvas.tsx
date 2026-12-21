@@ -257,7 +257,29 @@ export function WorkspaceCanvas({
 
                   <div className="ws-msg-list">
                     {messages.map((msg) => {
-                      const completedTrace = completedTracesByMsgId[msg.id];
+                      const persistedTrace = msg.trace ?? null;
+                      const persistedSteps = persistedTrace?.steps ?? [];
+                      const memoryTrace = completedTracesByMsgId[msg.id];
+                      const displayTrace =
+                        persistedTrace && persistedSteps.length > 0
+                          ? {
+                              steps: persistedSteps.map((step) => ({
+                                id: step.id,
+                                label: step.label,
+                                status: step.status,
+                                kind: step.kind,
+                                detail: step.detail ?? undefined,
+                              })),
+                              elapsedSeconds: persistedTrace.duration_seconds,
+                              finishReason: persistedTrace.finish_reason ?? "completed",
+                            }
+                          : memoryTrace
+                            ? {
+                                steps: memoryTrace.steps,
+                                elapsedSeconds: memoryTrace.elapsedSeconds,
+                                finishReason: "completed" as const,
+                              }
+                            : null;
                       return (
                         <div key={msg.id} className={`ws-msg is-${msg.sender}`}>
                           {msg.sender === "system" ? (
@@ -272,11 +294,12 @@ export function WorkspaceCanvas({
                                 <small>{msg.timestamp}</small>
                               </div>
 
-                              {msg.sender === "ai" && completedTrace && (
+                              {msg.sender === "ai" && displayTrace && (
                                 <AgentProcessTrace
-                                  steps={completedTrace.steps}
+                                  steps={displayTrace.steps}
                                   isRunning={false}
-                                  elapsedSeconds={completedTrace.elapsedSeconds}
+                                  elapsedSeconds={displayTrace.elapsedSeconds}
+                                  finishReason={displayTrace.finishReason}
                                   defaultExpanded={false}
                                 />
                               )}

@@ -122,6 +122,7 @@ class WorkThreadMessage(WingsOrmBase):
     action_confirm_json: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB_VARIANT, nullable=True
     )
+    trace_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB_VARIANT, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     thread: Mapped[WorkThread] = relationship(back_populates="messages")

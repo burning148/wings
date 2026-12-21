@@ -30,6 +30,7 @@ from wings.platform.workspace.schemas import (
     WorkspaceFactPair,
     WorkThreadMessageView,
 )
+from wings.platform.workspace.trace_codec import parse_persisted_trace
 from wings.shared import (
     ActorRole,
     ApprovalStatus,
@@ -607,6 +608,7 @@ def message_from_row(row: WorkThreadMessage) -> WorkThreadMessageView:
         text=row.content,
         fact_summary_card=fact_card,
         action_confirm=action_confirm,
+        trace=parse_persisted_trace(row.trace_json),
         created_at=row.created_at,
     )
 

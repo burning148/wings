@@ -30,6 +30,10 @@ from wings.platform.workspace.schemas import (
 )
 from wings.platform.workspace.service import WorkspaceService
 from wings.platform.workspace.title_service import ThreadTitleService
+from wings.platform.workspace.trace_codec import (
+    TraceStepCollector,
+    sanitize_trace_for_persistence,
+)
 from wings.shared import (
     AuthorizationError,
     DomainValidationError,
@@ -118,6 +122,7 @@ class CopilotSessionService:
         is_first_turn: bool = False,
         raw_user_message: str = "",
         skip_auto_title: bool = False,
+        trace_json: dict[str, Any] | None = None,
     ) -> CopilotMessageResponse:
         now = datetime.now(tz=UTC)
         ai_created_at = now + timedelta(milliseconds=1)
@@ -176,6 +181,7 @@ class CopilotSessionService:
                         else None
                     ),
                     action_confirm_json=None,
+                    trace_json=trace_json,
                     created_at=ai_created_at,
                 )
             )
@@ -213,12 +219,20 @@ class CopilotSessionService:
             staff=staff,
         )
         deps = self._get_workflow_deps()
+        trace_collector = TraceStepCollector()
         turn_result = await self._copilot_runner(
             deps=deps,
             staff_role=staff.role,
             user_message=cleaned_content,
             history=history,
             thread_id=thread_id,
+            on_step=trace_collector.record_async,
+        )
+        trace_json = sanitize_trace_for_persistence(
+            trace_collector.steps,
+            duration_seconds=trace_collector.elapsed_seconds(),
+            finish_reason="completed",
+            redactor=PiiRedactor(),
         )
         return await self._persist_copilot_turn(
             thread_id=thread_id,
@@ -226,6 +240,7 @@ class CopilotSessionService:
             turn_result=turn_result,
             is_first_turn=len(history) == 0,
             raw_user_message=cleaned_content,
+            trace_json=trace_json,
         )
 
     def _build_copilot_stream_iterator(
@@ -244,10 +259,13 @@ class CopilotSessionService:
             if initial_event is not None:
                 await queue.put(initial_event)
 
+            trace_collector = TraceStepCollector()
+
             async def _on_progress(text: str) -> None:
                 await queue.put({"type": "progress", "text": text})
 
             async def _on_step(event: dict[str, Any]) -> None:
+                trace_collector.record(event)
                 await queue.put(event)
 
             async def _on_delta(text: str) -> None:
@@ -265,6 +283,12 @@ class CopilotSessionService:
                         on_delta=_on_delta,
                         on_step=_on_step,
                     )
+                    trace_json = sanitize_trace_for_persistence(
+                        trace_collector.steps,
+                        duration_seconds=trace_collector.elapsed_seconds(),
+                        finish_reason="completed",
+                        redactor=PiiRedactor(),
+                    )
                     response_obj = await self._persist_copilot_turn(
                         thread_id=thread_id,
                         staff=staff,
@@ -272,6 +296,7 @@ class CopilotSessionService:
                         is_first_turn=len(history) == 0,
                         raw_user_message=cleaned_content,
                         skip_auto_title=skip_auto_title,
+                        trace_json=trace_json,
                     )
                     await queue.put(
                         {

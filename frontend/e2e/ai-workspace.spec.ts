@@ -636,4 +636,50 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
       "招聘启事合规风险预审",
     );
   });
+
+  // 工单 #39：AI 执行轨迹持久化至后端，刷新浏览器后仍以默认折叠摘要回看且可展开查看人话步骤
+  test("9. Persisted Agent Process Trace Survives Reload Collapsed and Expands Without Tech Leaks", async ({
+    page,
+  }) => {
+    await loginAsStaff(page, CASE_SPECIALIST_ACCOUNT, CASE_SPECIALIST_PASSWORD);
+
+    await page.getByTestId("new-chat-btn").click();
+    await expect(page.getByTestId("copilot-empty-state")).toBeVisible();
+
+    await page
+      .getByTestId("workspace-composer-input")
+      .fill("帮我审一下这段招聘启事：限35岁以下男性，入职押3天工资，日薪220元");
+    await page.getByTestId("workspace-composer-send").click();
+
+    await expect(page).toHaveURL(/\/threads\/WT-[a-zA-Z0-9-]+$/);
+    const createdUrl = page.url();
+    await expect(page.getByTestId("copilot-draft-card")).toBeVisible();
+
+    // 刷新页面后通过持久化 trace 字段恢复默认折叠态的执行轨迹摘要
+    await page.reload();
+    await expect(page).toHaveURL(createdUrl);
+    await expect(page.getByTestId("thread-detail-title")).toBeVisible();
+
+    const traceWrap = page.getByTestId("agent-process-trace").first();
+    await expect(traceWrap).toBeVisible();
+    await expect(traceWrap).toHaveAttribute("data-finish-reason", "completed");
+
+    const toggleBtn = traceWrap.locator("button.ws-trace-pill");
+    await expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
+    await expect(toggleBtn).toContainText(/已完成 \d+ 步核查/);
+
+    // 点击展开查看完整人话步骤
+    await toggleBtn.click();
+    await expect(toggleBtn).toHaveAttribute("aria-expanded", "true");
+    const timeline = traceWrap.locator(".ws-trace-timeline");
+    await expect(timeline).toBeVisible();
+    await expect(timeline.locator(".ws-trace-step").first()).toBeVisible();
+    await expect(timeline).toContainText(/已明确查证目标|已完成合规预审分析|合规规则/);
+
+    // 校验画布与展开轨迹零内部技术字段泄漏
+    const canvasText = ((await page.getByTestId("workspace-canvas").textContent()) ?? "").toLowerCase();
+    for (const forbidden of FORBIDDEN_TECH_SNIPPETS) {
+      expect(canvasText).not.toContain(forbidden.toLowerCase());
+    }
+  });
 });
