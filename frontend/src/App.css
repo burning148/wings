@@ -223,6 +223,222 @@
   text-overflow: ellipsis;
 }
 
+.ws-thread-title-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.ws-pin-badge {
+  color: var(--ws-cobalt);
+  flex-shrink: 0;
+}
+
+.ws-view-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--ws-radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ws-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  align-self: flex-start;
+}
+
+.ws-view-toggle:hover,
+.ws-view-toggle.is-archived {
+  background: rgba(24, 24, 27, 0.05);
+  color: var(--ws-ink);
+}
+
+.ws-thread-row-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.ws-thread-row-wrap .ws-thread-row {
+  padding-right: 32px;
+}
+
+.ws-thread-row-editing {
+  align-items: center;
+  padding-right: 10px !important;
+}
+
+.ws-thread-rename-input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--ws-cobalt);
+  border-radius: 6px;
+  padding: 3px 6px;
+  font-size: 13px;
+  color: var(--ws-ink);
+  background: var(--ws-surface);
+  outline: none;
+}
+
+.ws-thread-menu-trigger {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--ws-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease;
+}
+
+.ws-thread-row-wrap:hover .ws-thread-menu-trigger,
+.ws-thread-row-wrap:focus-within .ws-thread-menu-trigger,
+.ws-thread-row-wrap.is-menu-open .ws-thread-menu-trigger {
+  opacity: 1;
+}
+
+.ws-thread-menu-trigger:hover {
+  background: rgba(24, 24, 27, 0.08);
+  color: var(--ws-ink);
+}
+
+.ws-thread-menu {
+  position: absolute;
+  right: 4px;
+  top: calc(100% + 2px);
+  z-index: 40;
+  min-width: 136px;
+  background: var(--ws-surface);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 10px;
+  box-shadow: var(--ws-shadow-md);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ws-thread-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ws-ink);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ws-thread-menu-item:hover {
+  background: var(--ws-surface-hover);
+}
+
+.ws-thread-menu-item.is-danger {
+  color: var(--ws-high);
+}
+
+.ws-thread-menu-item.is-danger:hover {
+  background: var(--ws-high-bg);
+}
+
+.ws-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: rgba(24, 24, 27, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.ws-confirm-modal {
+  width: 100%;
+  max-width: 420px;
+  background: var(--ws-surface);
+  border: 1px solid var(--ws-border);
+  border-radius: 16px;
+  box-shadow: var(--ws-shadow-md);
+  padding: 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ws-confirm-modal h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ws-ink);
+}
+
+.ws-confirm-modal p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ws-ink-soft);
+}
+
+.ws-confirm-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.ws-btn-secondary {
+  padding: 8px 14px;
+  border-radius: var(--ws-radius-sm);
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-surface);
+  color: var(--ws-ink);
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ws-btn-secondary:hover {
+  background: var(--ws-surface-hover);
+}
+
+.ws-btn-primary.is-danger {
+  background: var(--ws-high);
+  border-color: var(--ws-high);
+  color: #ffffff;
+}
+
+.toast-action-btn {
+  margin-left: 6px;
+  padding: 3px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.toast-action-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
 .ws-thread-sub {
   font-size: 12.5px;
   color: var(--ws-muted);

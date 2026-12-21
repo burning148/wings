@@ -1,4 +1,4 @@
-"""平台工作空间 ORM 模型（`StaffAccount`、`WorkThread`、`WorkThreadMessage`）。"""
+"""平台工作空间 ORM 模型（员工账号、工作会话、会话消息与视图状态）。"""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from sqlalchemy import (
     Index,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -124,3 +125,43 @@ class WorkThreadMessage(WingsOrmBase):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     thread: Mapped[WorkThread] = relationship(back_populates="messages")
+
+
+class StaffThreadState(WingsOrmBase):
+    """员工账号级会话视图状态（ThreadViewState），按 `(staff_id, thread_id)` 隔离。"""
+
+    __tablename__ = "staff_thread_states"
+    __table_args__ = (
+        UniqueConstraint(
+            "staff_id",
+            "thread_id",
+            name="uq_staff_thread_states_staff_thread",
+        ),
+        Index(
+            "ix_staff_thread_states_staff_archived_deleted",
+            "staff_id",
+            "archived_at",
+            "deleted_at",
+        ),
+        Index("ix_staff_thread_states_staff_pinned", "staff_id", "pinned_at"),
+        Index("ix_staff_thread_states_thread_id", "thread_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    staff_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("staff_accounts.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    thread_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("work_threads.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    custom_title: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    title_locked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    pinned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

@@ -12,6 +12,9 @@ export type WorkspaceFactCard = components["schemas"]["WorkspaceFactCard"];
 export type WorkspaceFactPair = components["schemas"]["WorkspaceFactPair"];
 export type WorkspaceActionConfirm = components["schemas"]["WorkspaceActionConfirm"];
 export type WorkspaceDiffItem = components["schemas"]["WorkspaceDiffItem"];
+export type UpdateThreadViewStateRequest = components["schemas"]["UpdateThreadViewStateRequest"];
+export type ThreadViewStateResponse = components["schemas"]["ThreadViewStateResponse"];
+export type ThreadListView = "active" | "archived";
 type CopilotDraftPayload = components["schemas"]["CopilotDraftPayload"];
 
 export const COPILOT_STARTERS: readonly string[] = [
@@ -22,16 +25,40 @@ export const COPILOT_STARTERS: readonly string[] = [
 
 export async function fetchWorkspaceThreads(
   query?: string,
+  view: ThreadListView = "active",
 ): Promise<ApiResult<WorkThreadListResponse>> {
   const trimmed = query?.trim();
+  const queryParams: { q?: string; view?: ThreadListView } = {};
+  if (trimmed) {
+    queryParams.q = trimmed;
+  }
+  if (view !== "active") {
+    queryParams.view = view;
+  }
   const { data, error, response } = await apiClient.GET("/api/v1/workspace/threads", {
     credentials: "include",
-    params: trimmed
-      ? {
-          query: { q: trimmed },
-        }
-      : {},
+    params: Object.keys(queryParams).length > 0 ? { query: queryParams } : {},
   });
+  return {
+    ok: response.ok && Boolean(data),
+    status: response.status,
+    data: data ?? null,
+    errorDetail: response.ok ? null : extractErrorDetail(error, response.status),
+  };
+}
+
+export async function updateThreadViewState(
+  threadId: string,
+  payload: UpdateThreadViewStateRequest,
+): Promise<ApiResult<ThreadViewStateResponse>> {
+  const { data, error, response } = await apiClient.PATCH(
+    "/api/v1/workspace/threads/{thread_id}/view-state",
+    {
+      credentials: "include",
+      params: { path: { thread_id: threadId } },
+      body: payload,
+    },
+  );
   return {
     ok: response.ok && Boolean(data),
     status: response.status,

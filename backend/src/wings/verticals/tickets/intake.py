@@ -22,6 +22,7 @@ from wings.intake_and_guard import (
 )
 from wings.platform.agent_runtime import WorkflowDependencies
 from wings.platform.hitl import ApprovalRequest
+from wings.platform.workspace.view_state import wake_thread_for_pending
 from wings.shared import (
     ActorRole,
     ApprovalStatus,
@@ -342,6 +343,12 @@ class TicketIntakeService:
                     approval_id = pending_approval.id
                     disposition_plan_id = pending_approval.disposition_plan_id
                     due_at = pending_approval.due_at
+                    # 收到新的零工跟进消息后，同事务唤醒已归档或已隐藏的会话
+                    await wake_thread_for_pending(
+                        session,
+                        entity_type="Ticket",
+                        entity_id=db_ticket.id,
+                    )
 
                 await audit_repo.append_audit_event(
                     session,

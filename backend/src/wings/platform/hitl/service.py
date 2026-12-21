@@ -706,6 +706,14 @@ class HitlApprovalService:
             approval.decision_note = redacted_note
             approval.updated_at = now
             entity.escalate_risk(risk_level=new_risk, now=now)
+            # 局部导入轻量唤醒模块以避免 platform.workspace 与 platform.hitl 之间的循环导入
+            from wings.platform.workspace.view_state import wake_thread_for_pending
+
+            await wake_thread_for_pending(
+                session,
+                entity_type=entity_type,
+                entity_id=entity.work_item_id,
+            )
 
             audit = await self._audit_repo.append_audit_event(
                 session,

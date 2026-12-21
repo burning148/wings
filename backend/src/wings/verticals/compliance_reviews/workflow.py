@@ -62,6 +62,7 @@ from wings.platform.agent_runtime import (
     register_compliance_knowledge_tools,
 )
 from wings.platform.hitl import ApprovalRequest, DispositionPlan
+from wings.platform.workspace.view_state import wake_thread_for_pending
 from wings.shared import (
     ActorRole,
     AllowedEvidenceItem,
@@ -993,6 +994,12 @@ async def run_compliance_review_turn(
                 ).scalar_one()
                 approval_request_id = approval.id
                 due_at = approval.due_at
+                # 合规预审单进入 pending_approval 时，同事务唤醒已归档或已隐藏的会话
+                await wake_thread_for_pending(
+                    session,
+                    entity_type="ComplianceReview",
+                    entity_id=rid,
+                )
 
                 await audit_repo.append_audit_event(
                     session,
