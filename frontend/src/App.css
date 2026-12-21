@@ -531,6 +531,32 @@
   flex-shrink: 0;
 }
 
+.ws-thread-running-indicator {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--ws-cobalt);
+  box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.45);
+  flex-shrink: 0;
+  margin-left: auto;
+  animation: wsRunningPulse 1.5s ease-in-out infinite;
+}
+
+@keyframes wsRunningPulse {
+  0% {
+    opacity: 0.9;
+    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.45);
+  }
+  70% {
+    opacity: 1;
+    box-shadow: 0 0 0 5px rgba(37, 99, 235, 0);
+  }
+  100% {
+    opacity: 0.9;
+    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0);
+  }
+}
+
 .ws-view-toggle {
   display: inline-flex;
   align-items: center;

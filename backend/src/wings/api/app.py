@@ -60,6 +60,8 @@ from wings.platform.agent_runtime import (
 )
 from wings.platform.hitl import HitlApprovalService
 from wings.platform.workspace import (
+    DEFAULT_MAX_CONCURRENT_RUNS_PER_STAFF,
+    ActiveThreadRunManager,
     AgUiRunService,
     CopilotSessionService,
     StaffAuthService,
@@ -158,6 +160,7 @@ def create_app(
     spend_reader: SpendReader | None = None,
     telemetry_exporter: TelemetryExporter | None = None,
     ag_ui_keepalive_seconds: float = DEFAULT_KEEPALIVE_SECONDS,
+    max_concurrent_runs_per_staff: int = DEFAULT_MAX_CONCURRENT_RUNS_PER_STAFF,
 ) -> FastAPI:
     """创建并装配 Wings FastAPI 组合根。"""
     effective_settings = settings or AppSettings()
@@ -214,12 +217,14 @@ def create_app(
         | async_sessionmaker[AsyncSession]
         | WorkflowDependencies
         | ThreadTitleService
+        | ActiveThreadRunManager
         | None,
     ] = {
         "engine": None,
         "session_factory": None,
         "workflow_deps": None,
         "title_service": None,
+        "run_manager": None,
     }
 
     def get_session_factory() -> async_sessionmaker[AsyncSession]:
@@ -265,10 +270,21 @@ def create_app(
             work_item_registry=work_item_registry,
         )
 
+    def get_run_manager() -> ActiveThreadRunManager:
+        existing = lifespan_state["run_manager"]
+        if isinstance(existing, ActiveThreadRunManager):
+            return existing
+        manager = ActiveThreadRunManager(
+            max_concurrent_per_staff=max_concurrent_runs_per_staff,
+        )
+        lifespan_state["run_manager"] = manager
+        return manager
+
     def get_workspace_service() -> WorkspaceService:
         return WorkspaceService(
             session_factory=get_session_factory(),
             work_item_registry=work_item_registry,
+            run_manager=get_run_manager(),
         )
 
     def get_action_service() -> WorkspaceActionService:
@@ -277,6 +293,7 @@ def create_app(
             work_item_registry=work_item_registry,
             get_workflow_deps=get_workflow_deps,
             thread_command_runner=run_thread_command,
+            run_manager=get_run_manager(),
             keepalive_seconds=ag_ui_keepalive_seconds,
         )
 
@@ -298,6 +315,7 @@ def create_app(
             get_workflow_deps=get_workflow_deps,
             copilot_runner=run_internal_copilot_turn,
             title_service=get_title_service(),
+            run_manager=get_run_manager(),
             keepalive_seconds=ag_ui_keepalive_seconds,
         )
 
@@ -336,6 +354,11 @@ def create_app(
         lifespan_state["title_service"] = None
         return existing if isinstance(existing, ThreadTitleService) else None
 
+    def _pop_run_manager() -> ActiveThreadRunManager | None:
+        existing = lifespan_state["run_manager"]
+        lifespan_state["run_manager"] = None
+        return existing if isinstance(existing, ActiveThreadRunManager) else None
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         engine = create_async_engine(effective_settings.database_url, pool_pre_ping=True)
@@ -343,9 +366,13 @@ def create_app(
         lifespan_state["session_factory"] = async_sessionmaker(engine, expire_on_commit=False)
         lifespan_state["workflow_deps"] = None
         lifespan_state["title_service"] = None
+        lifespan_state["run_manager"] = None
         try:
             yield
         finally:
+            active_run_manager = _pop_run_manager()
+            if active_run_manager is not None:
+                await active_run_manager.drain_or_cancel()
             active_title_service = _pop_title_service()
             if active_title_service is not None:
                 await active_title_service.drain_or_cancel()
@@ -429,6 +456,7 @@ def create_app(
             get_action_service=get_action_service,
             get_copilot_service=get_copilot_service,
             require_staff=require_staff,
+            keepalive_seconds=ag_ui_keepalive_seconds,
         )
     )
     app.include_router(

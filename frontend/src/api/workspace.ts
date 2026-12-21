@@ -317,3 +317,60 @@ export async function consumeThreadProgress(
     },
   });
 }
+
+export interface ReconnectRunStreamHandlers {
+  onProgress?: (text: string, meta?: ProgressMeta) => void;
+  onDelta?: (chunk: string) => void;
+  onDone?: (thread: WorkThreadDetail, copilotDraft: CopilotDraftPayload | null, stopped: boolean) => void;
+  onError?: (message: string, status?: number) => void;
+  onUnauthorized?: () => void;
+  signal?: AbortSignal;
+}
+
+export async function reconnectThreadRunStream(
+  threadId: string,
+  handlers: ReconnectRunStreamHandlers,
+): Promise<boolean> {
+  let receivedDone = false;
+  await consumeSseStream({
+    url: `/api/v1/workspace/threads/${encodeURIComponent(threadId)}/run/stream`,
+    method: "GET",
+    signal: handlers.signal,
+    onUnauthorized: handlers.onUnauthorized,
+    onError: (msg, status) => handlers.onError?.(msg, status),
+    onEvent: (evt) => {
+      if (evt.type === "progress" && typeof evt.text === "string") {
+        handlers.onProgress?.(evt.text, extractProgressMeta(evt));
+      } else if (evt.type === "delta" && typeof evt.text === "string") {
+        handlers.onDelta?.(evt.text);
+      } else if (evt.type === "done" && evt.thread && typeof evt.thread === "object") {
+        receivedDone = true;
+        const draft =
+          evt.copilot_draft && typeof evt.copilot_draft === "object"
+            ? (evt.copilot_draft as CopilotDraftPayload)
+            : null;
+        const isStopped = Boolean(evt.stopped) || evt.finish_reason === "stopped";
+        handlers.onDone?.(evt.thread as WorkThreadDetail, draft, isStopped);
+      } else if (evt.type === "error" && typeof evt.message === "string") {
+        handlers.onError?.(evt.message);
+      }
+    },
+  });
+  return receivedDone;
+}
+
+export async function stopThreadRun(threadId: string): Promise<ApiResult<WorkThreadDetail>> {
+  const { data, error, response } = await apiClient.POST(
+    "/api/v1/workspace/threads/{thread_id}/run/stop",
+    {
+      credentials: "include",
+      params: { path: { thread_id: threadId } },
+    },
+  );
+  return {
+    ok: response.ok && Boolean(data),
+    status: response.status,
+    data: data ?? null,
+    errorDetail: response.ok ? null : extractErrorDetail(error, response.status),
+  };
+}

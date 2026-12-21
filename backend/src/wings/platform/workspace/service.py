@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import cast
 
@@ -10,6 +11,10 @@ from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from wings.platform.agent_runtime.ag_ui import (
+    DEFAULT_KEEPALIVE_SECONDS,
+    stream_ag_ui_sse,
+)
 from wings.platform.hitl.work_item import WorkItemRegistry
 from wings.platform.workspace.models import StaffThreadState, WorkThread, WorkThreadMessage
 from wings.platform.workspace.plugin import WorkItemWorkspacePlugin
@@ -28,6 +33,7 @@ from wings.platform.workspace.projection import (
     to_utc,
     truncate_text,
 )
+from wings.platform.workspace.run_manager import ActiveThreadRunManager
 from wings.platform.workspace.schemas import (
     CopilotDraftPayload,
     ThreadListView,
@@ -51,9 +57,11 @@ class WorkspaceService:
         *,
         session_factory: async_sessionmaker[AsyncSession],
         work_item_registry: WorkItemRegistry,
+        run_manager: ActiveThreadRunManager | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._work_item_registry = work_item_registry
+        self._run_manager = run_manager
 
     def _require_workspace_plugin(self, entity_type: str) -> WorkItemWorkspacePlugin:
         plugin = self._work_item_registry.get(entity_type)
@@ -225,6 +233,9 @@ class WorkspaceService:
                     for entity_id, snippet in vertical_hits.items():
                         plugin_entity_snippets[(canonical_type, entity_id)] = snippet
 
+        running_ids: set[str] = (
+            self._run_manager.running_thread_ids() if self._run_manager is not None else set()
+        )
         visible_items: list[WorkThreadSummary] = []
         for summary_item in all_candidates:
             vs = view_states.get(summary_item.id)
@@ -235,6 +246,7 @@ class WorkspaceService:
                 continue
             if view == "archived" and not is_archived:
                 continue
+            is_running = summary_item.id in running_ids
             merged = (
                 summary_item.model_copy(
                     update={
@@ -245,10 +257,15 @@ class WorkspaceService:
                         "pinned_at": vs.pinned_at,
                         "is_archived": is_archived,
                         "archived_at": vs.archived_at,
+                        "is_running": is_running,
                     }
                 )
                 if vs is not None
-                else summary_item
+                else (
+                    summary_item.model_copy(update={"is_running": True})
+                    if is_running
+                    else summary_item
+                )
             )
             if q_clean is not None:
                 entity_snippet = (
@@ -417,8 +434,11 @@ class WorkspaceService:
                 )
             )
         ).scalar_one_or_none()
+        is_running = (
+            self._run_manager.is_running(detail.id) if self._run_manager is not None else False
+        )
         if vs is None:
-            return detail
+            return detail.model_copy(update={"is_running": is_running}) if is_running else detail
         return detail.model_copy(
             update={
                 "title": vs.custom_title if vs.custom_title else detail.title,
@@ -428,6 +448,7 @@ class WorkspaceService:
                 "pinned_at": vs.pinned_at,
                 "is_archived": vs.archived_at is not None,
                 "archived_at": vs.archived_at,
+                "is_running": is_running,
             }
         )
 
@@ -694,3 +715,38 @@ class WorkspaceService:
                 is_deleted=state.deleted_at is not None,
                 deleted_at=state.deleted_at,
             )
+
+    async def prepare_run_reconnect_stream(
+        self,
+        *,
+        staff: StaffPrincipal,
+        thread_id: str,
+        keepalive_seconds: float = DEFAULT_KEEPALIVE_SECONDS,
+    ) -> AsyncIterator[str]:
+        """校验会话权限并重连活跃后台运行：回放已产生步骤与部分文本后继续推送实时帧。"""
+        detail = await self.get_thread_detail(staff=staff, thread_id=thread_id)
+        if self._run_manager is None:
+            raise EntityNotFoundError("当前会话没有正在运行的后台任务")
+        run_manager = self._run_manager
+        _run, queue = run_manager.subscribe(thread_id=detail.id, staff_id=staff.id)
+
+        async def _event_stream() -> AsyncIterator[str]:
+            try:
+                async for chunk in stream_ag_ui_sse(queue, keepalive_seconds=keepalive_seconds):
+                    yield chunk
+            finally:
+                run_manager.unsubscribe(detail.id, queue)
+
+        return _event_stream()
+
+    async def stop_thread_run(
+        self,
+        *,
+        staff: StaffPrincipal,
+        thread_id: str,
+    ) -> WorkThreadDetail:
+        """显式中止指定会话的活跃后台运行，等待半截回复落盘后返回最新详情。"""
+        detail = await self.get_thread_detail(staff=staff, thread_id=thread_id)
+        if self._run_manager is not None:
+            await self._run_manager.request_stop(thread_id=detail.id, staff_id=staff.id)
+        return await self.get_thread_detail(staff=staff, thread_id=detail.id)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
+import logging
 import uuid
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
@@ -22,6 +22,7 @@ from wings.platform.workspace.models import WorkThread, WorkThreadMessage
 from wings.platform.workspace.plugin import CopilotTurnRunner
 from wings.platform.workspace.principal import StaffPrincipal
 from wings.platform.workspace.projection import truncate_text
+from wings.platform.workspace.run_manager import ActiveThreadRun, ActiveThreadRunManager
 from wings.platform.workspace.schemas import (
     CopilotMessageRequest,
     CopilotMessageResponse,
@@ -44,6 +45,8 @@ from wings.shared import (
 )
 
 _PLACEHOLDER_TITLE_LIMIT = 24
+_STOPPED_EMPTY_PLACEHOLDER = "（已停止生成）"
+logger = logging.getLogger(__name__)
 
 
 def _build_placeholder_title(raw_content: str) -> str:
@@ -63,6 +66,7 @@ class CopilotSessionService:
         get_workflow_deps: Callable[[], WorkflowDependencies],
         copilot_runner: CopilotTurnRunner,
         title_service: ThreadTitleService | None = None,
+        run_manager: ActiveThreadRunManager | None = None,
         keepalive_seconds: float = DEFAULT_KEEPALIVE_SECONDS,
     ) -> None:
         self._session_factory = session_factory
@@ -70,6 +74,7 @@ class CopilotSessionService:
         self._get_workflow_deps = get_workflow_deps
         self._copilot_runner = copilot_runner
         self._title_service = title_service
+        self._run_manager = run_manager or ActiveThreadRunManager()
         self._keepalive_seconds = keepalive_seconds
 
     async def _load_validated_copilot_history(
@@ -113,6 +118,42 @@ class CopilotSessionService:
             ]
         return cleaned_content, history
 
+    async def _persist_user_message_for_run(
+        self,
+        *,
+        thread_id: str,
+        staff: StaffPrincipal,
+        raw_content: str,
+    ) -> str:
+        """在启动后台执行任务前，以独立短事务先行持久化脱敏用户提问。"""
+        now = datetime.now(tz=UTC)
+        user_msg_id = f"WTM-{uuid.uuid4().hex[:12]}"
+        redacted_content = PiiRedactor().redact_text(raw_content)
+
+        async with self._session_factory() as session, session.begin():
+            locked_thread = (
+                await session.execute(
+                    select(WorkThread).where(WorkThread.id == thread_id).with_for_update()
+                )
+            ).scalar_one_or_none()
+            if locked_thread is None or locked_thread.owner_staff_id != staff.id:
+                raise AuthorizationError("无权更新此工作会话")
+            locked_thread.updated_at = now
+            session.add(
+                WorkThreadMessage(
+                    id=user_msg_id,
+                    thread_id=thread_id,
+                    sender_type="user",
+                    sender_name=staff.display_name,
+                    content=redacted_content,
+                    fact_card_json=None,
+                    evidence_json=None,
+                    action_confirm_json=None,
+                    created_at=now,
+                )
+            )
+        return user_msg_id
+
     async def _persist_copilot_turn(
         self,
         *,
@@ -123,6 +164,7 @@ class CopilotSessionService:
         raw_user_message: str = "",
         skip_auto_title: bool = False,
         trace_json: dict[str, Any] | None = None,
+        existing_user_message_id: str | None = None,
     ) -> CopilotMessageResponse:
         now = datetime.now(tz=UTC)
         ai_created_at = now + timedelta(milliseconds=1)
@@ -143,19 +185,31 @@ class CopilotSessionService:
             locked_thread.subtitle = turn_result.subtitle[:240]
             locked_thread.updated_at = ai_created_at
 
-            session.add(
-                WorkThreadMessage(
-                    id=f"WTM-{uuid.uuid4().hex[:12]}",
-                    thread_id=thread_id,
-                    sender_type="user",
-                    sender_name=staff.display_name,
-                    content=turn_result.redacted_user_message,
-                    fact_card_json=None,
-                    evidence_json=None,
-                    action_confirm_json=None,
-                    created_at=now,
+            if existing_user_message_id is not None:
+                # 同步回写最终含 known_names 脱敏的用户消息内容，避免重复落盘
+                locked_user_msg = (
+                    await session.execute(
+                        select(WorkThreadMessage).where(
+                            WorkThreadMessage.id == existing_user_message_id
+                        )
+                    )
+                ).scalar_one_or_none()
+                if locked_user_msg is not None:
+                    locked_user_msg.content = turn_result.redacted_user_message
+            else:
+                session.add(
+                    WorkThreadMessage(
+                        id=f"WTM-{uuid.uuid4().hex[:12]}",
+                        thread_id=thread_id,
+                        sender_type="user",
+                        sender_name=staff.display_name,
+                        content=turn_result.redacted_user_message,
+                        fact_card_json=None,
+                        evidence_json=None,
+                        action_confirm_json=None,
+                        created_at=now,
+                    )
                 )
-            )
             fact_card_payload: dict[str, Any] | None = (
                 turn_result.fact_summary_card.model_dump(mode="json")
                 if turn_result.fact_summary_card is not None
@@ -205,6 +259,52 @@ class CopilotSessionService:
             copilot_draft=turn_result.copilot_draft,
         )
 
+    async def _persist_copilot_stopped_turn(
+        self,
+        *,
+        thread_id: str,
+        staff: StaffPrincipal,
+        run: ActiveThreadRun,
+    ) -> dict[str, Any]:
+        """显式停止时以独立短事务持久化脱敏半截回复与 `stopped` 终态执行轨迹。"""
+        now = datetime.now(tz=UTC)
+        partial_text = run.redacted_partial_text() or _STOPPED_EMPTY_PLACEHOLDER
+        trace_json = run.build_trace_json(finish_reason="stopped")
+
+        async with self._session_factory() as session, session.begin():
+            locked_thread = (
+                await session.execute(
+                    select(WorkThread).where(WorkThread.id == thread_id).with_for_update()
+                )
+            ).scalar_one_or_none()
+            if locked_thread is not None and locked_thread.owner_staff_id == staff.id:
+                locked_thread.updated_at = now
+                session.add(
+                    WorkThreadMessage(
+                        id=f"WTM-{uuid.uuid4().hex[:12]}",
+                        thread_id=thread_id,
+                        sender_type="ai",
+                        sender_name="Wings 助手",
+                        content=partial_text,
+                        fact_card_json=None,
+                        evidence_json=None,
+                        action_confirm_json=None,
+                        trace_json=trace_json,
+                        created_at=now,
+                    )
+                )
+
+        detail = await WorkspaceService(
+            session_factory=self._session_factory,
+            work_item_registry=self._work_item_registry,
+        ).get_thread_detail(staff=staff, thread_id=thread_id)
+        return {
+            "type": "done",
+            "stopped": True,
+            "finish_reason": "stopped",
+            "thread": detail.model_dump(mode="json"),
+        }
+
     async def send_message(
         self,
         *,
@@ -251,82 +351,96 @@ class CopilotSessionService:
         history: list[dict[str, str]],
         staff: StaffPrincipal,
         deps: WorkflowDependencies,
+        user_message_id: str,
         initial_event: dict[str, Any] | None = None,
         skip_auto_title: bool = False,
     ) -> AsyncIterator[str]:
-        async def _event_stream() -> AsyncIterator[str]:
-            queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
-            if initial_event is not None:
-                await queue.put(initial_event)
-
-            trace_collector = TraceStepCollector()
-
+        async def _runner(run: ActiveThreadRun) -> None:
             async def _on_progress(text: str) -> None:
-                await queue.put({"type": "progress", "text": text})
+                run.emit_progress(text)
 
             async def _on_step(event: dict[str, Any]) -> None:
-                trace_collector.record(event)
-                await queue.put(event)
+                run.emit_step(event)
 
             async def _on_delta(text: str) -> None:
-                await queue.put({"type": "delta", "text": text})
+                run.emit_delta(text)
 
-            async def _runner() -> None:
-                try:
-                    turn_result = await self._copilot_runner(
-                        deps=deps,
-                        staff_role=staff.role,
-                        user_message=cleaned_content,
-                        history=history,
-                        thread_id=thread_id,
-                        on_progress=_on_progress,
-                        on_delta=_on_delta,
-                        on_step=_on_step,
-                    )
-                    trace_json = sanitize_trace_for_persistence(
-                        trace_collector.steps,
-                        duration_seconds=trace_collector.elapsed_seconds(),
-                        finish_reason="completed",
-                        redactor=PiiRedactor(),
-                    )
-                    response_obj = await self._persist_copilot_turn(
-                        thread_id=thread_id,
-                        staff=staff,
-                        turn_result=turn_result,
-                        is_first_turn=len(history) == 0,
-                        raw_user_message=cleaned_content,
-                        skip_auto_title=skip_auto_title,
-                        trace_json=trace_json,
-                    )
-                    await queue.put(
-                        {
-                            "type": "done",
-                            "thread": response_obj.thread.model_dump(mode="json"),
-                            "copilot_draft": (
-                                response_obj.copilot_draft.model_dump(mode="json")
-                                if response_obj.copilot_draft is not None
-                                else None
-                            ),
-                        }
-                    )
-                except WingsError as exc:
-                    await queue.put({"type": "error", "message": exc.message})
-                except Exception:
-                    await queue.put({"type": "error", "message": "对话处理中断，请稍后重试"})
-                finally:
-                    await queue.put(None)
+            try:
+                turn_result = await self._copilot_runner(
+                    deps=deps,
+                    staff_role=staff.role,
+                    user_message=cleaned_content,
+                    history=history,
+                    thread_id=thread_id,
+                    on_progress=_on_progress,
+                    on_delta=_on_delta,
+                    on_step=_on_step,
+                )
+                trace_json = run.build_trace_json(finish_reason="completed")
+                response_obj = await self._persist_copilot_turn(
+                    thread_id=thread_id,
+                    staff=staff,
+                    turn_result=turn_result,
+                    is_first_turn=len(history) == 0,
+                    raw_user_message=cleaned_content,
+                    skip_auto_title=skip_auto_title,
+                    trace_json=trace_json,
+                    existing_user_message_id=user_message_id,
+                )
+                run.broadcast(
+                    {
+                        "type": "done",
+                        "thread": response_obj.thread.model_dump(mode="json"),
+                        "copilot_draft": (
+                            response_obj.copilot_draft.model_dump(mode="json")
+                            if response_obj.copilot_draft is not None
+                            else None
+                        ),
+                    }
+                )
+            except asyncio.CancelledError:
+                if run.stop_requested:
+                    try:
+                        stopped_evt = await asyncio.shield(
+                            self._persist_copilot_stopped_turn(
+                                thread_id=thread_id,
+                                staff=staff,
+                                run=run,
+                            )
+                        )
+                        run.broadcast(stopped_evt)
+                    except Exception:
+                        logger.exception(
+                            "Failed to persist stopped Copilot turn for thread %s",
+                            thread_id,
+                        )
+                        run.broadcast(
+                            {"type": "error", "message": "停止生成后保存进度失败，请刷新确认"}
+                        )
+                raise
+            except WingsError as exc:
+                run.broadcast({"type": "error", "message": exc.message})
+            except Exception:
+                logger.exception("Copilot background run failed for thread %s", thread_id)
+                run.broadcast({"type": "error", "message": "对话处理中断，请稍后重试"})
 
-            task = asyncio.create_task(_runner())
+        _run, initial_queue = self._run_manager.start_run(
+            thread_id=thread_id,
+            staff_id=staff.id,
+            user_message_id=user_message_id,
+            coro_factory=_runner,
+            initial_event=initial_event,
+        )
+
+        async def _event_stream() -> AsyncIterator[str]:
             try:
                 async for chunk in stream_ag_ui_sse(
-                    queue, keepalive_seconds=self._keepalive_seconds
+                    initial_queue, keepalive_seconds=self._keepalive_seconds
                 ):
                     yield chunk
             finally:
-                if not task.done():
-                    task.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await task
+                # 断开 SSE 连接仅解除订阅，不取消后台运行任务
+                self._run_manager.unsubscribe(thread_id, initial_queue)
 
         return _event_stream()
 
@@ -337,11 +451,17 @@ class CopilotSessionService:
         payload: CopilotMessageRequest,
         staff: StaffPrincipal,
     ) -> AsyncIterator[str]:
-        """校验历史记录并返回产出 progress、delta 与 done 帧的 SSE 流。"""
+        """校验历史与并发上限、先行落盘提问，并返回解耦的 SSE 订阅流。"""
         cleaned_content, history = await self._load_validated_copilot_history(
             thread_id=thread_id,
             raw_content=payload.content,
             staff=staff,
+        )
+        self._run_manager.check_can_start(thread_id=thread_id, staff_id=staff.id)
+        user_message_id = await self._persist_user_message_for_run(
+            thread_id=thread_id,
+            staff=staff,
+            raw_content=cleaned_content,
         )
         deps = self._get_workflow_deps()
         return self._build_copilot_stream_iterator(
@@ -350,6 +470,7 @@ class CopilotSessionService:
             history=history,
             staff=staff,
             deps=deps,
+            user_message_id=user_message_id,
         )
 
     async def prepare_lazy_message_stream(
@@ -358,34 +479,69 @@ class CopilotSessionService:
         payload: SendThreadMessageRequest | CopilotMessageRequest,
         staff: StaffPrincipal,
     ) -> AsyncIterator[str]:
-        """基于首条消息原子创建 Copilot 工作会话，首帧发出 thread_created 后进入流式生成。"""
+        """基于首条消息原子创建 Copilot 会话与提问，首帧发出 thread_created 后进入后台流式生成。"""
         cleaned_content = payload.content.strip()
         if not cleaned_content:
             raise DomainValidationError("消息内容不能为空")
+        self._run_manager.check_staff_capacity(staff_id=staff.id)
 
         placeholder_title = _build_placeholder_title(cleaned_content)
-        created = await WorkspaceService(
-            session_factory=self._session_factory,
-            work_item_registry=self._work_item_registry,
-        ).create_copilot_thread(staff=staff, title=placeholder_title)
+        now = datetime.now(tz=UTC)
+        new_thread_id = f"WT-{uuid.uuid4().hex[:12]}"
+        user_message_id = f"WTM-{uuid.uuid4().hex[:12]}"
+        redacted_content = PiiRedactor().redact_text(cleaned_content)
+
+        async with self._session_factory() as session, session.begin():
+            session.add(
+                WorkThread(
+                    id=new_thread_id,
+                    category="Copilot",
+                    entity_type=None,
+                    entity_id=None,
+                    owner_staff_id=staff.id,
+                    assigned_role=staff.role.value,
+                    title=placeholder_title,
+                    subtitle="随时查证班次结算或检查文案合规",
+                    status="chatting",
+                    risk_level="neutral",
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            await session.flush()
+            session.add(
+                WorkThreadMessage(
+                    id=user_message_id,
+                    thread_id=new_thread_id,
+                    sender_type="user",
+                    sender_name=staff.display_name,
+                    content=redacted_content,
+                    fact_card_json=None,
+                    evidence_json=None,
+                    action_confirm_json=None,
+                    created_at=now,
+                )
+            )
+
         if self._title_service is not None:
             # 与主对话流并行调度 FAST 档后台标题提炼，不阻塞首帧 thread_created 与首字输出
             self._title_service.schedule_auto_title(
-                thread_id=created.id,
+                thread_id=new_thread_id,
                 owner_staff_id=staff.id,
                 first_user_message=cleaned_content,
             )
         deps = self._get_workflow_deps()
         return self._build_copilot_stream_iterator(
-            thread_id=created.id,
+            thread_id=new_thread_id,
             cleaned_content=cleaned_content,
             history=[],
             staff=staff,
             deps=deps,
+            user_message_id=user_message_id,
             initial_event={
                 "type": "thread_created",
-                "thread_id": created.id,
-                "title": created.title,
+                "thread_id": new_thread_id,
+                "title": placeholder_title,
             },
             skip_auto_title=True,
         )
