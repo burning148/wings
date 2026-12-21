@@ -1124,8 +1124,43 @@ def _handle_thread_command_invocation(invocation: ProviderInvocation) -> Scripte
     )
 
 
+def _handle_thread_title_invocation(invocation: ProviderInvocation) -> ScriptedResponse:
+    """基于脱敏首条消息关键字生成稳定、凝练的 8-16 字中文会话标题。"""
+    user_chunks = [m.content for m in invocation.messages if m.role == "user"]
+    raw_text = "\n".join(user_chunks)
+    if "：" in raw_text and "中文标题" in raw_text:
+        raw_text = raw_text.split("：", 1)[1].strip()
+
+    if any(k in raw_text for k in ("招聘", "启事", "招人", "入职", "押金", "35岁", "年龄")):
+        title = "招聘启事合规风险预审"
+    elif any(k in raw_text for k in ("考勤", "打卡", "工时", "班次", "扣款", "结算")):
+        title = "零工考勤与扣款明细查询"
+    elif any(k in raw_text for k in ("高危", "争议", "拦截", "拍板", "待审", "待办")):
+        title = "高危争议待审事项盘点"
+    elif any(k in raw_text for k in ("投诉", "劳资", "加班", "拖欠", "补贴", "工资", "日薪")):
+        title = "薪资与劳资争议咨询"
+    elif any(k in raw_text for k in ("合同", "条款", "话术", "文案", "合规", "审核", "核查")):
+        title = "用工文案合规风险核查"
+    else:
+        cleaned = re.sub(r"\[[^\]]+\]", "", raw_text)
+        cleaned = re.sub(r"[\s\"'“”‘’`「」『』《》【】，,。！？!?；;：:、（）()]+", "", cleaned)
+        if len(cleaned) >= 8:
+            title = cleaned[:12]
+        elif cleaned:
+            title = f"{cleaned}事项核查咨询"[:14]
+        else:
+            title = "工作事项合规核查咨询"
+
+    return ScriptedResponse(
+        content=title,
+        usage=TokenUsage(input_tokens=64, output_tokens=16),
+        ttft_ms=8,
+        latency_ms=15,
+    )
+
+
 def build_deterministic_demo_fake_handler() -> FakeHandler:
-    """为 Ticket、ComplianceReview、Copilot 与 ThreadCommand 创建确定性 FakeHandler。"""
+    """为工单、预审、Copilot、指令及标题提炼创建确定性 FakeHandler。"""
 
     def _handler(invocation: ProviderInvocation) -> ScriptedResponse:
         entity_type = invocation.metadata.get("entity_type")
@@ -1137,6 +1172,8 @@ def build_deterministic_demo_fake_handler() -> FakeHandler:
             return _handle_copilot_invocation(invocation)
         if entity_type == "ThreadCommand":
             return _handle_thread_command_invocation(invocation)
+        if entity_type == "ThreadTitle":
+            return _handle_thread_title_invocation(invocation)
         return ScriptedResponse(content="deterministic-fake-response")
 
     return _handler
