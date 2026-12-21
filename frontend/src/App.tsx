@@ -89,6 +89,8 @@ export function App() {
 
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const autoTitleTimersRef = useRef<Record<string, number[]>>({});
+  const manuallyRenamedIdsRef = useRef<Set<string>>(new Set());
   const streamAbortRef = useRef<AbortController | null>(null);
   const activeThreadIdRef = useRef<string | null>(activeThreadId);
   const activeThreadRef = useRef<WorkThreadDetail | null>(activeThread);
@@ -120,6 +122,81 @@ export function App() {
       }, options?.durationMs ?? 4500);
     },
     [],
+  );
+
+  const clearAutoTitleTimers = useCallback((threadId?: string) => {
+    if (threadId) {
+      const timers = autoTitleTimersRef.current[threadId];
+      if (timers) {
+        timers.forEach((id) => window.clearTimeout(id));
+        delete autoTitleTimersRef.current[threadId];
+      }
+      return;
+    }
+    Object.values(autoTitleTimersRef.current).forEach((timers) => {
+      timers.forEach((id) => window.clearTimeout(id));
+    });
+    autoTitleTimersRef.current = {};
+  }, []);
+
+  const scheduleAutoTitleSync = useCallback(
+    (threadId: string, initialTitle: string) => {
+      clearAutoTitleTimers(threadId);
+      if (manuallyRenamedIdsRef.current.has(threadId)) {
+        return;
+      }
+      const delays = [250, 800, 1800];
+      const timers: number[] = [];
+      delays.forEach((delayMs, index) => {
+        const timerId = window.setTimeout(() => {
+          void (async () => {
+            if (manuallyRenamedIdsRef.current.has(threadId)) {
+              clearAutoTitleTimers(threadId);
+              return;
+            }
+            const res = await fetchWorkspaceThreadDetail(threadId);
+            if (!res.ok || !res.data) {
+              if (res.status === 401 || index === delays.length - 1) {
+                clearAutoTitleTimers(threadId);
+              }
+              return;
+            }
+            const detail = res.data;
+            if (
+              manuallyRenamedIdsRef.current.has(threadId) ||
+              detail.title_locked ||
+              detail.custom_title
+            ) {
+              clearAutoTitleTimers(threadId);
+              return;
+            }
+            if (detail.title && detail.title !== initialTitle) {
+              const patchTitle = (row: WorkThreadSummary) =>
+                row.id === threadId && !row.title_locked && !row.custom_title
+                  ? { ...row, title: detail.title }
+                  : row;
+              setPendingThreads((prev) => prev.map(patchTitle));
+              setRecentThreads((prev) => prev.map(patchTitle));
+              setArchivedThreads((prev) => prev.map(patchTitle));
+              setActiveThread((prev) =>
+                prev &&
+                prev.id === threadId &&
+                !prev.title_locked &&
+                !prev.custom_title
+                  ? { ...prev, title: detail.title }
+                  : prev,
+              );
+              clearAutoTitleTimers(threadId);
+            } else if (index === delays.length - 1) {
+              clearAutoTitleTimers(threadId);
+            }
+          })();
+        }, delayMs);
+        timers.push(timerId);
+      });
+      autoTitleTimersRef.current[threadId] = timers;
+    },
+    [clearAutoTitleTimers],
   );
 
   const clearTraceAndTypewriter = useCallback(() => {
@@ -293,11 +370,12 @@ export function App() {
     return () => {
       active = false;
       streamAbortRef.current?.abort();
+      clearAutoTitleTimers();
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
     };
-  }, []);
+  }, [clearAutoTitleTimers]);
 
   useEffect(() => {
     if ((!sendingMessage && activeTraceSteps.length === 0) || traceStartedAtRef.current === null) {
@@ -383,6 +461,8 @@ export function App() {
 
   const handleRenameThread = useCallback(
     async (item: WorkThreadSummary, newTitle: string) => {
+      manuallyRenamedIdsRef.current.add(item.id);
+      clearAutoTitleTimers(item.id);
       const res = await updateThreadViewState(item.id, { custom_title: newTitle });
       if (res.status === 401) {
         setCurrentStaff(null);
@@ -417,7 +497,7 @@ export function App() {
       );
       showToast("已更新会话标题", "ok");
     },
-    [showToast],
+    [clearAutoTitleTimers, showToast],
   );
 
   const handleTogglePin = useCallback(
@@ -737,6 +817,10 @@ export function App() {
       };
 
       const isCopilot = isLazyNewChat || activeThread?.category === "Copilot";
+      const previousThreadTitle = isLazyNewChat ? "" : (activeThread?.title ?? "").trim();
+      const shouldSyncAutoTitle =
+        isLazyNewChat ||
+        (isCopilot && (previousThreadTitle === "" || previousThreadTitle === "新对话"));
       const previousDraftContent = isLazyNewChat ? null : (activeThread?.draft?.content ?? null);
 
       streamAbortRef.current?.abort();
@@ -861,6 +945,13 @@ export function App() {
               });
             }
             void refreshThreadLists(searchQueryRef.current);
+            if (
+              shouldSyncAutoTitle &&
+              !finalThread.title_locked &&
+              !finalThread.custom_title
+            ) {
+              scheduleAutoTitleSync(resolvedId, finalThread.title);
+            }
             resolve();
           });
         });
@@ -1017,6 +1108,7 @@ export function App() {
       loadThreadDetail,
       markRunningStepsDone,
       refreshThreadLists,
+      scheduleAutoTitleSync,
       sendingMessage,
       showToast,
       typewriter,
@@ -1029,6 +1121,8 @@ export function App() {
     streamAbortRef.current?.abort();
     streamAbortRef.current = null;
     clearTraceAndTypewriter();
+    clearAutoTitleTimers();
+    manuallyRenamedIdsRef.current.clear();
     setPendingDraftMessage(null);
     await logoutStaff();
     setCurrentStaff(null);
@@ -1047,7 +1141,7 @@ export function App() {
     setCopilotDraftTexts({});
     setCompletedTracesByMsgId({});
     replaceThreadUrl(null);
-  }, [clearTraceAndTypewriter]);
+  }, [clearAutoTitleTimers, clearTraceAndTypewriter]);
 
   if (staffChecking) {
     return (

@@ -197,7 +197,13 @@ async def test_lazy_create_stream_emits_thread_created_first_persists_and_isolat
 
         done_event = events[-1]
         assert done_event["thread"]["id"] == thread_id
-        assert done_event["thread"]["title"] == title
+        # 工单 #41 启用后，后台 FAST 档异步提炼可能在 done 帧前已完成写回
+        done_title = done_event["thread"]["title"]
+        assert isinstance(done_title, str)
+        assert 0 < len(done_title) <= 24
+        assert "\n" not in done_title
+        assert "13812345678" not in done_title
+        assert done_title in {title, "招聘启事合规风险预审"}
         assert done_event["thread"]["category"] == "Copilot"
         assert len(done_event["thread"]["messages"]) == 2
         assert done_event["copilot_draft"] is not None

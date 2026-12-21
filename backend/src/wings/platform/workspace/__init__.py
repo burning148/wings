@@ -90,6 +90,10 @@ from wings.platform.workspace.schemas import (
     WorkThreadSummary,
 )
 from wings.platform.workspace.service import WorkspaceService
+from wings.platform.workspace.title_service import (
+    ThreadTitleService,
+    sanitize_generated_title,
+)
 
 __all__ = [
     "ATTENDANCE_LABELS",
@@ -130,6 +134,7 @@ __all__ = [
     "ThreadMessageSender",
     "ThreadRiskLevel",
     "ThreadStatus",
+    "ThreadTitleService",
     "ThreadViewStateResponse",
     "UpdateThreadViewStateRequest",
     "WorkItemCommandContext",
@@ -165,6 +170,7 @@ __all__ = [
     "resolve_action_success_message",
     "resolve_entity_lifecycle",
     "resolve_risk_label",
+    "sanitize_generated_title",
     "to_utc",
     "translate_ag_ui_event_to_progress",
     "truncate_text",

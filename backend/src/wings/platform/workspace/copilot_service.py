@@ -29,6 +29,7 @@ from wings.platform.workspace.schemas import (
     SendThreadMessageRequest,
 )
 from wings.platform.workspace.service import WorkspaceService
+from wings.platform.workspace.title_service import ThreadTitleService
 from wings.shared import (
     AuthorizationError,
     DomainValidationError,
@@ -57,12 +58,14 @@ class CopilotSessionService:
         work_item_registry: WorkItemRegistry,
         get_workflow_deps: Callable[[], WorkflowDependencies],
         copilot_runner: CopilotTurnRunner,
+        title_service: ThreadTitleService | None = None,
         keepalive_seconds: float = DEFAULT_KEEPALIVE_SECONDS,
     ) -> None:
         self._session_factory = session_factory
         self._work_item_registry = work_item_registry
         self._get_workflow_deps = get_workflow_deps
         self._copilot_runner = copilot_runner
+        self._title_service = title_service
         self._keepalive_seconds = keepalive_seconds
 
     async def _load_validated_copilot_history(
@@ -112,9 +115,13 @@ class CopilotSessionService:
         thread_id: str,
         staff: StaffPrincipal,
         turn_result: CopilotTurnResult,
+        is_first_turn: bool = False,
+        raw_user_message: str = "",
+        skip_auto_title: bool = False,
     ) -> CopilotMessageResponse:
         now = datetime.now(tz=UTC)
         ai_created_at = now + timedelta(milliseconds=1)
+        should_auto_title = False
 
         async with self._session_factory() as session, session.begin():
             locked_thread = (
@@ -127,6 +134,7 @@ class CopilotSessionService:
 
             if not locked_thread.title.strip() or locked_thread.title == "新对话":
                 locked_thread.title = turn_result.suggested_title
+                should_auto_title = is_first_turn and not skip_auto_title
             locked_thread.subtitle = turn_result.subtitle[:240]
             locked_thread.updated_at = ai_created_at
 
@@ -172,6 +180,13 @@ class CopilotSessionService:
                 )
             )
 
+        if should_auto_title and self._title_service is not None and raw_user_message.strip():
+            self._title_service.schedule_auto_title(
+                thread_id=thread_id,
+                owner_staff_id=staff.id,
+                first_user_message=raw_user_message,
+            )
+
         detail = await WorkspaceService(
             session_factory=self._session_factory,
             work_item_registry=self._work_item_registry,
@@ -209,6 +224,8 @@ class CopilotSessionService:
             thread_id=thread_id,
             staff=staff,
             turn_result=turn_result,
+            is_first_turn=len(history) == 0,
+            raw_user_message=cleaned_content,
         )
 
     def _build_copilot_stream_iterator(
@@ -220,6 +237,7 @@ class CopilotSessionService:
         staff: StaffPrincipal,
         deps: WorkflowDependencies,
         initial_event: dict[str, Any] | None = None,
+        skip_auto_title: bool = False,
     ) -> AsyncIterator[str]:
         async def _event_stream() -> AsyncIterator[str]:
             queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
@@ -251,6 +269,9 @@ class CopilotSessionService:
                         thread_id=thread_id,
                         staff=staff,
                         turn_result=turn_result,
+                        is_first_turn=len(history) == 0,
+                        raw_user_message=cleaned_content,
+                        skip_auto_title=skip_auto_title,
                     )
                     await queue.put(
                         {
@@ -322,6 +343,13 @@ class CopilotSessionService:
             session_factory=self._session_factory,
             work_item_registry=self._work_item_registry,
         ).create_copilot_thread(staff=staff, title=placeholder_title)
+        if self._title_service is not None:
+            # 与主对话流并行调度 FAST 档后台标题提炼，不阻塞首帧 thread_created 与首字输出
+            self._title_service.schedule_auto_title(
+                thread_id=created.id,
+                owner_staff_id=staff.id,
+                first_user_message=cleaned_content,
+            )
         deps = self._get_workflow_deps()
         return self._build_copilot_stream_iterator(
             thread_id=created.id,
@@ -334,4 +362,5 @@ class CopilotSessionService:
                 "thread_id": created.id,
                 "title": created.title,
             },
+            skip_auto_title=True,
         )
