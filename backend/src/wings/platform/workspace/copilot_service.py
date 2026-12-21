@@ -21,10 +21,12 @@ from wings.platform.hitl.work_item import WorkItemRegistry
 from wings.platform.workspace.models import WorkThread, WorkThreadMessage
 from wings.platform.workspace.plugin import CopilotTurnRunner
 from wings.platform.workspace.principal import StaffPrincipal
+from wings.platform.workspace.projection import truncate_text
 from wings.platform.workspace.schemas import (
     CopilotMessageRequest,
     CopilotMessageResponse,
     CopilotTurnResult,
+    SendThreadMessageRequest,
 )
 from wings.platform.workspace.service import WorkspaceService
 from wings.shared import (
@@ -32,8 +34,17 @@ from wings.shared import (
     DomainValidationError,
     EntityNotFoundError,
     InvalidOperationError,
+    PiiRedactor,
     WingsError,
 )
+
+_PLACEHOLDER_TITLE_LIMIT = 24
+
+
+def _build_placeholder_title(raw_content: str) -> str:
+    """生成首帧即返回的脱敏精简占位标题。"""
+    redacted = PiiRedactor().redact_text(raw_content)
+    return truncate_text(redacted, limit=_PLACEHOLDER_TITLE_LIMIT) or "新对话"
 
 
 class CopilotSessionService:
@@ -200,23 +211,20 @@ class CopilotSessionService:
             turn_result=turn_result,
         )
 
-    async def prepare_message_stream(
+    def _build_copilot_stream_iterator(
         self,
         *,
         thread_id: str,
-        payload: CopilotMessageRequest,
+        cleaned_content: str,
+        history: list[dict[str, str]],
         staff: StaffPrincipal,
+        deps: WorkflowDependencies,
+        initial_event: dict[str, Any] | None = None,
     ) -> AsyncIterator[str]:
-        """校验历史记录并返回产出 progress、delta 与 done 帧的 SSE 流。"""
-        cleaned_content, history = await self._load_validated_copilot_history(
-            thread_id=thread_id,
-            raw_content=payload.content,
-            staff=staff,
-        )
-        deps = self._get_workflow_deps()
-
         async def _event_stream() -> AsyncIterator[str]:
             queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+            if initial_event is not None:
+                await queue.put(initial_event)
 
             async def _on_progress(text: str) -> None:
                 await queue.put({"type": "progress", "text": text})
@@ -275,3 +283,55 @@ class CopilotSessionService:
                         await task
 
         return _event_stream()
+
+    async def prepare_message_stream(
+        self,
+        *,
+        thread_id: str,
+        payload: CopilotMessageRequest,
+        staff: StaffPrincipal,
+    ) -> AsyncIterator[str]:
+        """校验历史记录并返回产出 progress、delta 与 done 帧的 SSE 流。"""
+        cleaned_content, history = await self._load_validated_copilot_history(
+            thread_id=thread_id,
+            raw_content=payload.content,
+            staff=staff,
+        )
+        deps = self._get_workflow_deps()
+        return self._build_copilot_stream_iterator(
+            thread_id=thread_id,
+            cleaned_content=cleaned_content,
+            history=history,
+            staff=staff,
+            deps=deps,
+        )
+
+    async def prepare_lazy_message_stream(
+        self,
+        *,
+        payload: SendThreadMessageRequest | CopilotMessageRequest,
+        staff: StaffPrincipal,
+    ) -> AsyncIterator[str]:
+        """基于首条消息原子创建 Copilot 工作会话，首帧发出 thread_created 后进入流式生成。"""
+        cleaned_content = payload.content.strip()
+        if not cleaned_content:
+            raise DomainValidationError("消息内容不能为空")
+
+        placeholder_title = _build_placeholder_title(cleaned_content)
+        created = await WorkspaceService(
+            session_factory=self._session_factory,
+            work_item_registry=self._work_item_registry,
+        ).create_copilot_thread(staff=staff, title=placeholder_title)
+        deps = self._get_workflow_deps()
+        return self._build_copilot_stream_iterator(
+            thread_id=created.id,
+            cleaned_content=cleaned_content,
+            history=[],
+            staff=staff,
+            deps=deps,
+            initial_event={
+                "type": "thread_created",
+                "thread_id": created.id,
+                "title": created.title,
+            },
+        )

@@ -15,6 +15,7 @@ export type WorkspaceDiffItem = components["schemas"]["WorkspaceDiffItem"];
 export type UpdateThreadViewStateRequest = components["schemas"]["UpdateThreadViewStateRequest"];
 export type ThreadViewStateResponse = components["schemas"]["ThreadViewStateResponse"];
 export type ThreadListView = "active" | "archived";
+type CopilotDraftPayload = components["schemas"]["CopilotDraftPayload"];
 
 export const COPILOT_STARTERS: readonly string[] = [
   "查一下张伟近 7 天在深圳南山仓的考勤和扣款明细",
@@ -214,6 +215,57 @@ export async function streamThreadMessage(
       } else if (evt.type === "done" && evt.thread && typeof evt.thread === "object") {
         receivedDone = true;
         handlers.onDone?.(evt.thread as WorkThreadDetail);
+      } else if (evt.type === "error" && typeof evt.message === "string") {
+        handlers.onError?.(evt.message);
+      }
+    },
+  });
+  return receivedDone;
+}
+
+export interface NewThreadStreamHandlers {
+  onThreadCreated?: (info: { threadId: string; title: string }) => void;
+  onProgress?: (text: string, meta?: ProgressMeta) => void;
+  onDelta?: (chunk: string) => void;
+  onDone?: (thread: WorkThreadDetail, copilotDraft: CopilotDraftPayload | null) => void;
+  onError?: (message: string) => void;
+  onUnauthorized?: () => void;
+  signal?: AbortSignal;
+}
+
+export async function streamNewThreadMessage(
+  content: string,
+  handlers: NewThreadStreamHandlers,
+): Promise<boolean> {
+  let receivedDone = false;
+  await consumeSseStream({
+    url: "/api/v1/workspace/threads/messages/stream",
+    method: "POST",
+    body: { content },
+    signal: handlers.signal,
+    onUnauthorized: handlers.onUnauthorized,
+    onError: handlers.onError,
+    onEvent: (evt) => {
+      if (
+        evt.type === "thread_created" &&
+        typeof evt.thread_id === "string" &&
+        typeof evt.title === "string"
+      ) {
+        handlers.onThreadCreated?.({
+          threadId: evt.thread_id,
+          title: evt.title,
+        });
+      } else if (evt.type === "progress" && typeof evt.text === "string") {
+        handlers.onProgress?.(evt.text, extractProgressMeta(evt));
+      } else if (evt.type === "delta" && typeof evt.text === "string") {
+        handlers.onDelta?.(evt.text);
+      } else if (evt.type === "done" && evt.thread && typeof evt.thread === "object") {
+        receivedDone = true;
+        const draft =
+          evt.copilot_draft && typeof evt.copilot_draft === "object"
+            ? (evt.copilot_draft as CopilotDraftPayload)
+            : null;
+        handlers.onDone?.(evt.thread as WorkThreadDetail, draft);
       } else if (evt.type === "error" && typeof evt.message === "string") {
         handlers.onError?.(evt.message);
       }

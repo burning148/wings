@@ -349,7 +349,97 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
     await expect(page.getByTestId("copilot-draft-textarea")).toHaveValue(rewrittenText);
   });
 
-  test("5. Unified ThreadViewState: Rename, Pin, Archive Confirm, Soft Delete Undo, and Account Isolation", async ({
+  test("5. Lazy New Chat, /threads/<id> URL Deep-Link, Reload, History Navigation, and Invalid Fallback", async ({
+    page,
+  }) => {
+    const emptyCreateRequests: string[] = [];
+    page.on("request", (req) => {
+      if (
+        req.method() === "POST" &&
+        new URL(req.url()).pathname === "/api/v1/workspace/threads"
+      ) {
+        emptyCreateRequests.push(req.url());
+      }
+    });
+
+    await loginAsStaff(page, CASE_SPECIALIST_ACCOUNT, CASE_SPECIALIST_PASSWORD);
+
+    const wtRows = page.locator('[data-testid^="thread-row-WT-"]');
+    await expect(page.getByTestId(`thread-row-tkt-${seeded.triageTicketId}`)).toBeVisible();
+    const initialWtCount = await wtRows.count();
+
+    // 重复点击「新对话」不落库空会话，始终停留在 / 空白画布
+    await page.getByTestId("new-chat-btn").click();
+    await page.getByTestId("new-chat-btn").click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("copilot-empty-state")).toBeVisible();
+    await expect(page.getByTestId("copilot-starter-0")).toBeVisible();
+    await expect(page.getByTestId("workspace-composer-input")).toBeEnabled();
+    expect(emptyCreateRequests).toHaveLength(0);
+    await expect(wtRows).toHaveCount(initialWtCount);
+
+    // 发出首条消息 -> 原子建会话并同步 /threads/WT-... URL
+    await page
+      .getByTestId("workspace-composer-input")
+      .fill("帮我核查这段文案：限35岁以下男性，入职押2天工资");
+    await page.getByTestId("workspace-composer-send").click();
+
+    await expect(page).toHaveURL(/\/threads\/WT-[a-zA-Z0-9-]+$/);
+    const createdThreadUrl = page.url();
+    const createdThreadId = new URL(createdThreadUrl).pathname.replace(/^\/threads\//, "");
+
+    await expect(page.getByTestId("copilot-draft-card")).toBeVisible();
+    await expect(page.getByTestId(`thread-row-${createdThreadId}`)).toBeVisible();
+    await expect(wtRows).toHaveCount(initialWtCount + 1);
+    expect(emptyCreateRequests).toHaveLength(0);
+
+    // 刷新页面 -> 保持在当前会话详情
+    await page.reload();
+    await expect(page).toHaveURL(createdThreadUrl);
+    await expect(page.getByTestId("copilot-draft-card")).toBeVisible();
+    await expect(page.getByTestId("thread-detail-title")).toBeVisible();
+
+    // 切换已有会话并验证浏览器前进/后退
+    await page.getByTestId(`thread-row-tkt-${seeded.triageTicketId}`).click();
+    await expect(page).toHaveURL(new RegExp(`/threads/tkt-${seeded.triageTicketId}$`));
+    await expect(page.getByTestId("thread-detail-title")).toBeVisible();
+
+    await page.goBack();
+    await expect(page).toHaveURL(createdThreadUrl);
+    await expect(page.getByTestId("copilot-draft-card")).toBeVisible();
+
+    await page.goForward();
+    await expect(page).toHaveURL(new RegExp(`/threads/tkt-${seeded.triageTicketId}$`));
+
+    // 点击「新对话」回到 /，再后退回工单会话
+    await page.getByTestId("new-chat-btn").click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("copilot-empty-state")).toBeVisible();
+
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`/threads/tkt-${seeded.triageTicketId}$`));
+
+    // 直接打开不存在的深链 -> 友好提示并平滑回落到 /
+    await page.goto("/threads/WT-does-not-exist-9999");
+    await expect(page.getByTestId("workspace-toast")).toContainText(/不存在|已返回工作空间/);
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("copilot-empty-state")).toBeVisible();
+
+    // 切换为其他员工账号访问私有 Copilot 深链 -> 无权提示并平滑回落到 /
+    await page.getByTestId("logout-btn").click();
+    await expect(page.getByTestId("staff-login-page")).toBeVisible();
+    await page.getByTestId("staff-account-input").fill(COMPLIANCE_REVIEWER_ACCOUNT);
+    await page.getByTestId("staff-password-input").fill(COMPLIANCE_REVIEWER_PASSWORD);
+    await page.getByTestId("staff-login-submit").click();
+    await expect(page.getByTestId("workspace-sidebar")).toBeVisible();
+
+    await page.goto(createdThreadUrl);
+    await expect(page.getByTestId("workspace-toast")).toContainText("无权访问");
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("copilot-empty-state")).toBeVisible();
+  });
+
+  test("6. Unified ThreadViewState: Rename, Pin, Archive Confirm, Soft Delete Undo, and Account Isolation", async ({
     page,
   }) => {
     await loginAsStaff(page, COMPLIANCE_REVIEWER_ACCOUNT, COMPLIANCE_REVIEWER_PASSWORD);
