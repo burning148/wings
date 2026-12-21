@@ -542,9 +542,9 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
     await expect(sidebar).toHaveAttribute("data-collapsed", "true");
     await expect(page.getByTestId("new-chat-btn")).toBeVisible();
     await expect(page.getByTestId("sidebar-search-modal-btn")).toBeVisible();
-    const collapsedBox = await sidebar.boundingBox();
-    expect(collapsedBox).not.toBeNull();
-    expect(collapsedBox!.width).toBeLessThan(expandedBox!.width);
+    await expect
+      .poll(async () => (await sidebar.boundingBox())?.width ?? Infinity)
+      .toBeLessThan(expandedBox!.width);
 
     await page.getByTestId("sidebar-toggle-btn").click();
     await expect(sidebar).toHaveAttribute("data-collapsed", "false");
@@ -720,6 +720,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
       ({ targetId }) => {
         const win = globalThis as unknown as {
           fetch: typeof fetch;
+          location: { origin: string };
           sessionStorage: { getItem: (key: string) => string | null };
         };
         const origFetch = win.fetch.bind(win);
@@ -729,10 +730,13 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
 
         win.fetch = async (input, init) => {
           const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-          const method = (init?.method ?? "GET").toUpperCase();
+          const method = (
+            init?.method ?? (typeof Request !== "undefined" && input instanceof Request ? input.method : "GET")
+          ).toUpperCase();
+          const pathname = new URL(url, win.location.origin).pathname;
 
           // 会话 A 初始流式发送：先发步骤和前半段 delta，然后保持悬挂等待切走
-          if (method === "POST" && url.includes(`/api/v1/workspace/copilot/${targetId}/messages/stream`)) {
+          if (method === "POST" && pathname === `/api/v1/workspace/copilot/${targetId}/messages/stream`) {
             const stream = new ReadableStream({
               async start(ctrl) {
                 ctrl.enqueue(
@@ -769,7 +773,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
           }
 
           // 会话 A 切回重连：先回放步骤与前半段，再续推后半段与 done
-          if (method === "GET" && url.includes(`/api/v1/workspace/threads/${targetId}/run/stream`)) {
+          if (method === "GET" && pathname === `/api/v1/workspace/threads/${targetId}/run/stream`) {
             const nowIso = new Date().toISOString();
             const stream = new ReadableStream({
               async start(ctrl) {
@@ -865,7 +869,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
           }
 
           const rawStopped = win.sessionStorage.getItem(storeKey);
-          if (rawStopped && method === "GET" && url.includes(`/api/v1/workspace/threads/${targetId}`)) {
+          if (rawStopped && method === "GET" && pathname === `/api/v1/workspace/threads/${targetId}`) {
             const parsed = JSON.parse(rawStopped) as { is_running?: boolean };
             return new Response(JSON.stringify(parsed), {
               status: 200,
@@ -883,7 +887,9 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
     await page.reload();
     await expect(page.getByTestId(`thread-row-${threadA.id}`)).toBeVisible();
     await page.getByTestId(`thread-row-${threadA.id}`).click();
-    await expect(page.getByTestId("thread-detail-title")).toHaveText("后台并行测试会话");
+    await expect(page).toHaveURL(new RegExp(`/threads/${threadA.id}$`));
+    await expect(page.getByTestId(`thread-row-${threadA.id}`)).toHaveClass(/is-active/);
+    await expect(page.getByTestId("workspace-composer-input")).toBeVisible();
 
     // 发起流式提问，等待运行态与停止按钮出现
     await page.getByTestId("workspace-composer-input").fill("查一下后台并行核查任务");
@@ -893,7 +899,8 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
 
     // 切走到其他工单会话 -> 不调用 stop，侧栏原会话保持运行态脉冲微动效
     await page.getByTestId(`thread-row-tkt-${seeded.triageTicketId}`).click();
-    await expect(page.getByTestId("workspace-draft-card")).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/threads/tkt-${seeded.triageTicketId}$`));
+    await expect(page.getByTestId("thread-detail-title")).toBeVisible();
     expect(stopCallsForA).toHaveLength(0);
     await expect(page.getByTestId(`thread-running-indicator-${threadA.id}`)).toBeVisible();
 
