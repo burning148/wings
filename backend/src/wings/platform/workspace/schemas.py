@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from wings.shared import ActorRole, RiskLevel
 
 ThreadCategory = Literal["Ticket", "ComplianceReview", "Copilot"]
+ThreadListView = Literal["active", "archived"]
 ThreadStatus = Literal[
     "pending",
     "resolved",
@@ -259,6 +260,12 @@ class WorkThreadSummary(BaseModel):
     risk_label: str
     updated_at: datetime
     updated_at_label: str
+    custom_title: str | None = None
+    title_locked: bool = False
+    is_pinned: bool = False
+    pinned_at: datetime | None = None
+    is_archived: bool = False
+    archived_at: datetime | None = None
 
 
 class WorkThreadListResponse(BaseModel):
@@ -297,6 +304,12 @@ class WorkThreadDetail(BaseModel):
     sent_messages: list[str] = Field(default_factory=_empty_sent_messages)
     sent_summary: str | None = None
     read_only_reason: str | None = None
+    custom_title: str | None = None
+    title_locked: bool = False
+    is_pinned: bool = False
+    pinned_at: datetime | None = None
+    is_archived: bool = False
+    archived_at: datetime | None = None
 
 
 class CreateWorkThreadRequest(BaseModel):
@@ -347,3 +360,31 @@ class CopilotMessageResponse(BaseModel):
 
     thread: WorkThreadDetail
     copilot_draft: CopilotDraftPayload | None = None
+
+
+class UpdateThreadViewStateRequest(BaseModel):
+    """按员工账号更新工作会话（WorkThread）个人视图状态（ThreadViewState）的请求载荷。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    custom_title: str | None = Field(default=None, max_length=256)
+    pinned: bool | None = None
+    archived: bool | None = None
+    deleted: bool | None = None
+
+
+class ThreadViewStateResponse(BaseModel):
+    """更新后的账号级会话视图状态（ThreadViewState）响应。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    thread_id: str
+    title: str
+    custom_title: str | None = None
+    title_locked: bool = False
+    is_pinned: bool = False
+    pinned_at: datetime | None = None
+    is_archived: bool = False
+    archived_at: datetime | None = None
+    is_deleted: bool = False
+    deleted_at: datetime | None = None

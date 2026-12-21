@@ -14,7 +14,7 @@ import httpx
 import psycopg
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -35,7 +35,13 @@ from wings.domain_ledger import (
 )
 from wings.model_gateway import FakeLLMProviderAdapter, ProviderName
 from wings.platform.hitl import ApprovalRequest, DispositionPlan
-from wings.platform.workspace import WorkThread, WorkThreadMessage
+from wings.platform.workspace import (
+    StaffAccount,
+    StaffThreadState,
+    WorkThread,
+    WorkThreadMessage,
+    hash_password,
+)
 from wings.shared import (
     ActorRole,
     ApprovalStatus,
@@ -87,6 +93,7 @@ async def workspace_db() -> AsyncIterator[tuple[str, async_sessionmaker[AsyncSes
     factory = async_sessionmaker(engine, expire_on_commit=False)
     try:
         async with factory() as session, session.begin():
+            await session.execute(delete(StaffThreadState))
             await session.execute(delete(WorkThreadMessage))
             await session.execute(delete(WorkThread))
             await session.execute(delete(AgentRunTraceRecord))
@@ -171,6 +178,63 @@ async def test_migration_0009_creates_work_threads_tables() -> None:
             "action_confirm_json",
             "created_at",
         }.issubset(cols_by_table["work_thread_messages"])
+
+
+async def test_migration_0010_creates_staff_thread_states_table() -> None:
+    db_url = _resolve_test_db_url()
+    _require_postgres(db_url)
+    run_serialized_migrations(db_url, sync_rules=False, seed_staff=True)
+
+    with psycopg.connect(to_sync_psycopg_dsn(db_url)) as conn:
+        rev_row = conn.execute("SELECT version_num FROM public.alembic_version").fetchone()
+        assert rev_row is not None
+        assert rev_row[0] >= "20260401_0010"
+
+        col_rows = conn.execute(
+            """
+            SELECT column_name
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'staff_thread_states'
+            """
+        ).fetchall()
+        cols = {row[0] for row in col_rows}
+        assert {
+            "id",
+            "staff_id",
+            "thread_id",
+            "custom_title",
+            "title_locked",
+            "pinned_at",
+            "archived_at",
+            "deleted_at",
+            "created_at",
+            "updated_at",
+        } <= cols
+
+        idx_rows = conn.execute(
+            """
+            SELECT indexname
+            FROM pg_indexes
+            WHERE schemaname = 'public'
+              AND tablename = 'staff_thread_states'
+            """
+        ).fetchall()
+        idx_names = {row[0] for row in idx_rows}
+        assert "ix_staff_thread_states_staff_archived_deleted" in idx_names
+        assert "ix_staff_thread_states_staff_pinned" in idx_names
+        assert "ix_staff_thread_states_thread_id" in idx_names
+
+        uq_rows = conn.execute(
+            """
+            SELECT constraint_name
+            FROM information_schema.table_constraints
+            WHERE table_schema = 'public'
+              AND table_name = 'staff_thread_states'
+              AND constraint_type = 'UNIQUE'
+            """
+        ).fetchall()
+        assert "uq_staff_thread_states_staff_thread" in {row[0] for row in uq_rows}
 
 
 async def test_workspace_requires_staff_auth_and_ignores_spoofed_role_header(
@@ -686,3 +750,463 @@ async def test_copilot_thread_creation_and_owner_isolation(
 
         forbidden_detail = await client.get(f"/api/v1/workspace/threads/{thread_id}")
         assert forbidden_detail.status_code in (403, 404)
+
+        # 越权修改他人 Copilot 会话视图状态应被拒绝
+        forbidden_patch = await client.patch(
+            f"/api/v1/workspace/threads/{thread_id}/view-state",
+            json={"custom_title": "越权改名", "pinned": True},
+        )
+        assert forbidden_patch.status_code == 403
+
+
+async def _snapshot_business_tables(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> dict[str, Any]:
+    """快照底层业务单据、审批单、外发、审计与追踪表，用于断言视图状态操作零副作用。"""
+    async with session_factory() as session:
+        t_rows = (
+            await session.execute(
+                select(Ticket.id, Ticket.status, Ticket.risk_level, Ticket.updated_at).order_by(
+                    Ticket.id
+                )
+            )
+        ).all()
+        cr_rows = (
+            await session.execute(
+                select(
+                    ComplianceReview.id,
+                    ComplianceReview.status,
+                    ComplianceReview.risk_level,
+                    ComplianceReview.updated_at,
+                ).order_by(ComplianceReview.id)
+            )
+        ).all()
+        a_rows = (
+            await session.execute(
+                select(
+                    ApprovalRequest.id,
+                    ApprovalRequest.status,
+                    ApprovalRequest.assigned_role,
+                    ApprovalRequest.updated_at,
+                ).order_by(ApprovalRequest.id)
+            )
+        ).all()
+        out_cnt = (
+            await session.execute(select(func.count()).select_from(OutboundMessageRecord))
+        ).scalar_one()
+        audit_cnt = (
+            await session.execute(select(func.count()).select_from(AuditEventRecord))
+        ).scalar_one()
+        trace_cnt = (
+            await session.execute(select(func.count()).select_from(AgentRunTraceRecord))
+        ).scalar_one()
+    return {
+        "tickets": [tuple(r) for r in t_rows],
+        "reviews": [tuple(r) for r in cr_rows],
+        "approvals": [tuple(r) for r in a_rows],
+        "outbound_count": out_cnt,
+        "audit_count": audit_cnt,
+        "trace_count": trace_cnt,
+    }
+
+
+async def test_thread_view_state_lifecycle_and_two_same_role_accounts_isolation(
+    workspace_db: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    db_url, session_factory = workspace_db
+    app = _make_app(db_url)
+    now = datetime.now(tz=UTC)
+
+    # 准备同岗位第二名处置专员账号 + 两条共享 Ticket（未落盘 work_threads 的动态投影）
+    async with session_factory() as session, session.begin():
+        peer_exists = (
+            await session.execute(
+                select(StaffAccount).where(StaffAccount.id == "STAFF-CS-002")
+            )
+        ).scalar_one_or_none()
+        if peer_exists is None:
+            session.add(
+                StaffAccount(
+                    id="STAFF-CS-002",
+                    email="zhou.ning@wings-hr.cn",
+                    phone="13900002003",
+                    display_name="周宁",
+                    role="CaseSpecialist",
+                    password_hash=hash_password("wings-staff-456"),
+                    is_active=True,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+        for idx, (tid, risk, updated) in enumerate(
+            [
+                ("TKT-VS-001", RiskLevel.MEDIUM, now - timedelta(minutes=20)),
+                ("TKT-VS-002", RiskLevel.LOW, now - timedelta(minutes=5)),
+            ],
+            start=1,
+        ):
+            session.add(
+                Ticket(
+                    id=tid,
+                    worker_id="WK-SH-001",
+                    client_id="CL-SH-001",
+                    site_id="SITE-SH-001",
+                    status=TicketStatus.PENDING_APPROVAL.value,
+                    risk_level=risk.value,
+                    prescreen_risk_level=risk.value,
+                    turn_no=1,
+                    city_code="SH",
+                    thread_id=f"ticket:{tid}:turn:1",
+                    created_at=updated,
+                    updated_at=updated,
+                )
+            )
+            session.add(
+                DispositionPlan(
+                    id=f"DSP-VS-00{idx}",
+                    entity_type="Ticket",
+                    entity_id=tid,
+                    turn_no=1,
+                    summary=f"核查摘要 {tid}",
+                    risk_level=risk.value,
+                    intent="attendance_inquiry",
+                    proposed_reply=f"拟议答复 {tid}",
+                    evidence_citations=[],
+                    guardrail_reasons=[],
+                    auto_closable=False,
+                    idempotency_key=f"dsp:vs:{tid}",
+                    created_at=updated,
+                )
+            )
+            session.add(
+                ApprovalRequest(
+                    id=f"APR-VS-00{idx}",
+                    entity_type="Ticket",
+                    entity_id=tid,
+                    turn_no=1,
+                    disposition_plan_id=f"DSP-VS-00{idx}",
+                    status=ApprovalStatus.PENDING.value,
+                    risk_level=risk.value,
+                    assigned_role=ActorRole.CASE_SPECIALIST.value,
+                    due_at=now + timedelta(hours=2),
+                    idempotency_key=f"apr:vs:{tid}",
+                    created_at=updated,
+                    updated_at=updated,
+                )
+            )
+
+    before_snap = await _snapshot_business_tables(session_factory)
+    thread_1 = "tkt-TKT-VS-001"
+    thread_2 = "tkt-TKT-VS-002"
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        # 员工 A（林晓）登录
+        await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
+
+        # 拒绝空标题 / 纯空白标题
+        blank_resp = await client.patch(
+            f"/api/v1/workspace/threads/{thread_2}/view-state",
+            json={"custom_title": "   "},
+        )
+        assert blank_resp.status_code in (400, 422)
+
+        # 对尚未落盘 work_threads 的动态投影执行重命名 + 置顶
+        patch_resp = await client.patch(
+            f"/api/v1/workspace/threads/{thread_2}/view-state",
+            json={"custom_title": "我置顶的夜班补卡核查", "pinned": True},
+        )
+        assert patch_resp.status_code == 200
+        patched = patch_resp.json()
+        assert patched["thread_id"] == thread_2
+        assert patched["title"] == "我置顶的夜班补卡核查"
+        assert patched["custom_title"] == "我置顶的夜班补卡核查"
+        assert patched["title_locked"] is True
+        assert patched["is_pinned"] is True
+        assert patched["pinned_at"] is not None
+
+        # 置顶后排在列表首位，且详情接口同步合并视图状态
+        list_a = (await client.get("/api/v1/workspace/threads")).json()
+        assert list_a["pending"][0]["id"] == thread_2
+        assert list_a["pending"][0]["title"] == "我置顶的夜班补卡核查"
+        assert list_a["pending"][0]["is_pinned"] is True
+        assert list_a["pending"][0]["title_locked"] is True
+
+        detail_a = (await client.get(f"/api/v1/workspace/threads/{thread_2}")).json()
+        assert detail_a["title"] == "我置顶的夜班补卡核查"
+        assert detail_a["is_pinned"] is True
+        assert detail_a["title_locked"] is True
+
+        # 搜索能命中自定义标题
+        search_a = (
+            await client.get("/api/v1/workspace/threads", params={"q": "夜班补卡核查"})
+        ).json()
+        assert [item["id"] for item in search_a["pending"]] == [thread_2]
+
+        # 归档：从 active 消失，进入 archived
+        arch_resp = await client.patch(
+            f"/api/v1/workspace/threads/{thread_2}/view-state",
+            json={"archived": True},
+        )
+        assert arch_resp.status_code == 200
+        assert arch_resp.json()["is_archived"] is True
+
+        active_after_arch = (await client.get("/api/v1/workspace/threads")).json()
+        assert all(item["id"] != thread_2 for item in active_after_arch["pending"])
+        archived_list = (
+            await client.get("/api/v1/workspace/threads", params={"view": "archived"})
+        ).json()
+        assert [item["id"] for item in archived_list["pending"]] == [thread_2]
+
+        # 取消归档 -> 回到 active，保留置顶与标题
+        unarch_resp = await client.patch(
+            f"/api/v1/workspace/threads/{thread_2}/view-state",
+            json={"archived": False},
+        )
+        assert unarch_resp.status_code == 200
+        assert unarch_resp.json()["is_archived"] is False
+        assert unarch_resp.json()["is_pinned"] is True
+        assert unarch_resp.json()["title"] == "我置顶的夜班补卡核查"
+
+        # 软删除 -> active 和 archived 均不可见，但详情仍可读取以便撤销/刷新
+        del_resp = await client.patch(
+            f"/api/v1/workspace/threads/{thread_2}/view-state",
+            json={"deleted": True},
+        )
+        assert del_resp.status_code == 200
+        assert del_resp.json()["is_deleted"] is True
+
+        active_after_del = (await client.get("/api/v1/workspace/threads")).json()
+        assert all(item["id"] != thread_2 for item in active_after_del["pending"])
+        archived_after_del = (
+            await client.get("/api/v1/workspace/threads", params={"view": "archived"})
+        ).json()
+        assert all(item["id"] != thread_2 for item in archived_after_del["pending"])
+        detail_after_del = await client.get(f"/api/v1/workspace/threads/{thread_2}")
+        assert detail_after_del.status_code == 200
+
+        # 切换到同岗位第二员工账号 B（周宁）：完全隔离！
+        await client.post("/api/v1/auth/logout")
+        await _login(client, account="zhou.ning@wings-hr.cn", password="wings-staff-456")
+
+        list_b = (await client.get("/api/v1/workspace/threads")).json()
+        ids_b = [item["id"] for item in list_b["pending"]]
+        assert thread_1 in ids_b
+        assert thread_2 in ids_b
+        assert list_b["pending"][0]["id"] == thread_1  # 中风险优先，未受 A 置顶影响
+        row_b2 = next(item for item in list_b["pending"] if item["id"] == thread_2)
+        assert row_b2["title"] != "我置顶的夜班补卡核查"
+        assert row_b2["is_pinned"] is False
+        assert row_b2["is_archived"] is False
+        assert row_b2["title_locked"] is False
+
+        # B 独立重命名 thread_2
+        patch_b = await client.patch(
+            f"/api/v1/workspace/threads/{thread_2}/view-state",
+            json={"custom_title": "周宁自己的备注标题"},
+        )
+        assert patch_b.status_code == 200
+        assert patch_b.json()["title"] == "周宁自己的备注标题"
+
+        # 切回员工 A 并撤销软删除：A 仍看到自己的标题与置顶状态
+        await client.post("/api/v1/auth/logout")
+        await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
+        undo_resp = await client.patch(
+            f"/api/v1/workspace/threads/{thread_2}/view-state",
+            json={"deleted": False, "pinned": False},
+        )
+        assert undo_resp.status_code == 200
+        assert undo_resp.json()["is_deleted"] is False
+        assert undo_resp.json()["is_pinned"] is False
+        assert undo_resp.json()["title"] == "我置顶的夜班补卡核查"
+
+    # 校验底层业务/审批/外发/审计/追踪表完全零变更
+    after_snap = await _snapshot_business_tables(session_factory)
+    assert after_snap == before_snap
+
+    # 校验共享 work_threads.title 未被员工个人改名覆盖
+    async with session_factory() as session:
+        wt_row = (
+            await session.execute(select(WorkThread).where(WorkThread.id == thread_2))
+        ).scalar_one()
+        assert wt_row.title != "我置顶的夜班补卡核查"
+        assert wt_row.title != "周宁自己的备注标题"
+
+
+async def test_external_wakeup_hooks_restore_archived_and_deleted_threads(
+    workspace_db: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    db_url, session_factory = workspace_db
+    app = _make_app(db_url)
+    now = datetime.now(tz=UTC)
+    suffix = uuid.uuid4().hex[:8]
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        # 1. 创建一个进入 pending_approval 的真实服务工单（触发 tickets/workflow.py 钩子）
+        create_resp = await client.post(
+            "/api/v1/events/ticket-messages",
+            json={
+                "event_id": f"evt-wake-1-{suffix}",
+                "worker_code": "WK-SZ-001",
+                "site_code": "SZ-BAOAN-01",
+                "content": "4月12日宝安分拣夜班干满8小时但系统显示缺卡，请核查工时。",
+                "occurred_at": "2026-04-15T10:00:00Z",
+                "execution": "sync",
+            },
+        )
+        assert create_resp.status_code == 200
+        ticket_id = create_resp.json()["ticket_id"]
+        thread_id = f"tkt-{ticket_id}"
+
+        # 林晓重命名 + 置顶 + 归档 + 软删除
+        await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
+        p1 = await client.patch(
+            f"/api/v1/workspace/threads/{thread_id}/view-state",
+            json={
+                "custom_title": "宝安缺卡重点跟进",
+                "pinned": True,
+                "archived": True,
+                "deleted": True,
+            },
+        )
+        assert p1.status_code == 200
+        assert p1.json()["is_archived"] is True
+        assert p1.json()["is_deleted"] is True
+
+        # 确认当前在 active 与 archived 中都不可见
+        assert all(
+            i["id"] != thread_id
+            for i in (await client.get("/api/v1/workspace/threads")).json()["pending"]
+        )
+        assert all(
+            i["id"] != thread_id
+            for i in (
+                await client.get("/api/v1/workspace/threads", params={"view": "archived"})
+            ).json()["pending"]
+        )
+
+        # 钩子 1（tickets/intake.py）：PENDING_APPROVAL 收到跟进消息自动唤醒并保留标题与置顶
+        followup_resp = await client.post(
+            "/api/v1/events/ticket-messages",
+            json={
+                "event_id": f"evt-wake-followup-{suffix}",
+                "worker_code": "WK-SZ-001",
+                "site_code": "SZ-BAOAN-01",
+                "ticket_id": ticket_id,
+                "content": "补充一下，当晚班长也在现场确认我完成了分拣任务。",
+                "occurred_at": "2026-04-15T10:15:00Z",
+                "execution": "sync",
+            },
+        )
+        assert followup_resp.status_code == 200
+
+        woken_list = (await client.get("/api/v1/workspace/threads")).json()
+        woken_item = next(
+            (i for i in woken_list["pending"] if i["id"] == thread_id), None
+        )
+        assert woken_item is not None
+        assert woken_item["title"] == "宝安缺卡重点跟进"
+        assert woken_item["title_locked"] is True
+        assert woken_item["is_pinned"] is True
+        assert woken_item["is_archived"] is False
+
+        # 钩子 2（hitl/service.py）：陈默此前已归档隐藏该工单，升级转交时自动唤醒陈默视野
+        await client.post("/api/v1/auth/logout")
+        await _login(client, account="chen.mo@wings-hr.cn", password="wings-risk-123")
+        cr_hide = await client.patch(
+            f"/api/v1/workspace/threads/{thread_id}/view-state",
+            json={
+                "custom_title": "风控侧留存标题",
+                "pinned": True,
+                "archived": True,
+                "deleted": True,
+            },
+        )
+        assert cr_hide.status_code == 200
+
+        await client.post("/api/v1/auth/logout")
+        await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
+        async with session_factory() as session:
+            appr = (
+                await session.execute(
+                    select(ApprovalRequest)
+                    .where(
+                        ApprovalRequest.entity_type == "Ticket",
+                        ApprovalRequest.entity_id == ticket_id,
+                    )
+                    .order_by(ApprovalRequest.turn_no.desc())
+                    .limit(1)
+                )
+            ).scalar_one()
+        esc_resp = await client.post(
+            f"/api/v1/approvals/{appr.id}/actions",
+            json={"action": "escalate", "risk_level": "medium", "decision_note": "升级复核"},
+        )
+        assert esc_resp.status_code == 200
+
+        await client.post("/api/v1/auth/logout")
+        await _login(client, account="chen.mo@wings-hr.cn", password="wings-risk-123")
+        cr_list = (await client.get("/api/v1/workspace/threads")).json()
+        cr_woken = next((i for i in cr_list["pending"] if i["id"] == thread_id), None)
+        assert cr_woken is not None
+        assert cr_woken["title"] == "风控侧留存标题"
+        assert cr_woken["is_pinned"] is True
+        assert cr_woken["is_archived"] is False
+
+        # 钩子 3 & 4：直接验证 wake_thread_for_pending 对 ComplianceReview 的唤醒语义
+        from wings.platform.workspace.view_state import wake_thread_for_pending
+
+        async with session_factory() as session, session.begin():
+            cr_id = f"CR-WAKE-{suffix}"
+            cr_thread_id = f"cr-{cr_id}"
+            session.add(
+                WorkThread(
+                    id=cr_thread_id,
+                    category="ComplianceReview",
+                    entity_type="ComplianceReview",
+                    entity_id=cr_id,
+                    owner_staff_id=None,
+                    assigned_role=ActorRole.COMPLIANCE_REVIEWER.value,
+                    title="预审唤醒测试",
+                    subtitle="测试",
+                    status="pending",
+                    risk_level="high",
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            await session.flush()
+            session.add(
+                StaffThreadState(
+                    id=f"STS-WAKE-{suffix}",
+                    staff_id="STAFF-CR-001",
+                    thread_id=cr_thread_id,
+                    custom_title="保留自定义预审标题",
+                    title_locked=True,
+                    pinned_at=now,
+                    archived_at=now,
+                    deleted_at=now,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            await session.flush()
+            woken_count = await wake_thread_for_pending(
+                session, entity_type="ComplianceReview", entity_id=cr_id
+            )
+            assert woken_count == 1
+            refreshed_state = (
+                await session.execute(
+                    select(StaffThreadState).where(
+                        StaffThreadState.id == f"STS-WAKE-{suffix}"
+                    )
+                )
+            ).scalar_one()
+            assert refreshed_state.archived_at is None
+            assert refreshed_state.deleted_at is None
+            assert refreshed_state.custom_title == "保留自定义预审标题"
+            assert refreshed_state.title_locked is True
+            assert refreshed_state.pinned_at is not None

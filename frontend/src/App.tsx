@@ -15,6 +15,8 @@ import {
   fetchWorkspaceThreadDetail,
   fetchWorkspaceThreads,
   streamThreadMessage,
+  updateThreadViewState,
+  type ThreadListView,
   type WorkThreadDetail,
   type WorkThreadSummary,
   type WorkspaceActionConfirm,
@@ -29,14 +31,25 @@ interface ToastMessage {
   id: number;
   text: string;
   tone: "ok" | "warn" | "danger";
+  actionLabel?: string;
+  onAction?: () => void;
+}
+
+interface PendingThreadConfirmAction {
+  thread: WorkThreadSummary;
+  kind: "archive" | "delete";
 }
 
 export function App() {
   const [staffChecking, setStaffChecking] = useState(true);
   const [currentStaff, setCurrentStaff] = useState<StaffAccountProfile | null>(null);
 
+  const [sidebarView, setSidebarView] = useState<ThreadListView>("active");
   const [pendingThreads, setPendingThreads] = useState<WorkThreadSummary[]>([]);
   const [recentThreads, setRecentThreads] = useState<WorkThreadSummary[]>([]);
+  const [archivedThreads, setArchivedThreads] = useState<WorkThreadSummary[]>([]);
+  const [pendingConfirmAction, setPendingConfirmAction] =
+    useState<PendingThreadConfirmAction | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [activeThread, setActiveThread] = useState<WorkThreadDetail | null>(null);
@@ -75,16 +88,29 @@ export function App() {
   activeThreadIdRef.current = activeThreadId;
   activeThreadRef.current = activeThread;
 
-  const showToast = useCallback((text: string, tone: ToastMessage["tone"] = "ok") => {
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-    }
-    setToast({ id: Date.now(), text, tone });
-    toastTimerRef.current = window.setTimeout(() => {
-      setToast(null);
-      toastTimerRef.current = null;
-    }, 4500);
-  }, []);
+  const showToast = useCallback(
+    (
+      text: string,
+      tone: ToastMessage["tone"] = "ok",
+      options?: { actionLabel?: string; onAction?: () => void; durationMs?: number },
+    ) => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      setToast({
+        id: Date.now(),
+        text,
+        tone,
+        actionLabel: options?.actionLabel,
+        onAction: options?.onAction,
+      });
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast(null);
+        toastTimerRef.current = null;
+      }, options?.durationMs ?? 4500);
+    },
+    [],
+  );
 
   const clearTraceAndTypewriter = useCallback(() => {
     typewriter.reset();
@@ -141,9 +167,13 @@ export function App() {
     });
   }, []);
 
+  const sidebarViewRef = useRef<ThreadListView>(sidebarView);
+  sidebarViewRef.current = sidebarView;
+
   const refreshThreadLists = useCallback(
-    async (query: string) => {
-      const res = await fetchWorkspaceThreads(query);
+    async (query: string, targetView?: ThreadListView) => {
+      const view = targetView ?? sidebarViewRef.current;
+      const res = await fetchWorkspaceThreads(query, view);
       if (res.status === 401) {
         setCurrentStaff(null);
         return null;
@@ -152,8 +182,12 @@ export function App() {
         showToast(res.errorDetail ?? "工作会话列表加载失败", "warn");
         return null;
       }
-      setPendingThreads(res.data.pending);
-      setRecentThreads(res.data.recent);
+      if (view === "archived") {
+        setArchivedThreads([...res.data.pending, ...res.data.recent]);
+      } else {
+        setPendingThreads(res.data.pending);
+        setRecentThreads(res.data.recent);
+      }
       return res.data;
     },
     [showToast],
@@ -288,13 +322,17 @@ export function App() {
   useEffect(() => {
     if (!currentStaff) return;
     const handle = window.setTimeout(() => {
-      void loadThreads(searchQuery);
+      if (sidebarView === "archived") {
+        void refreshThreadLists(searchQuery, "archived");
+      } else {
+        void loadThreads(searchQuery);
+      }
     }, 120);
     return () => {
       window.clearTimeout(handle);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentStaff?.id, searchQuery]);
+  }, [currentStaff?.id, searchQuery, sidebarView]);
 
   const handleSelectThread = useCallback(
     (id: string) => {
@@ -304,6 +342,166 @@ export function App() {
       void loadThreadDetail(id);
     },
     [loadThreadDetail],
+  );
+
+  const handleRenameThread = useCallback(
+    async (item: WorkThreadSummary, newTitle: string) => {
+      const res = await updateThreadViewState(item.id, { custom_title: newTitle });
+      if (res.status === 401) {
+        setCurrentStaff(null);
+        return;
+      }
+      if (!res.ok || !res.data) {
+        showToast(res.errorDetail ?? "重命名失败，请重试", "danger");
+        return;
+      }
+      const updated = res.data;
+      const patchItem = (row: WorkThreadSummary) =>
+        row.id === item.id
+          ? {
+              ...row,
+              title: updated.title,
+              custom_title: updated.custom_title,
+              title_locked: updated.title_locked,
+            }
+          : row;
+      setPendingThreads((prev) => prev.map(patchItem));
+      setRecentThreads((prev) => prev.map(patchItem));
+      setArchivedThreads((prev) => prev.map(patchItem));
+      setActiveThread((prev) =>
+        prev && prev.id === item.id
+          ? {
+              ...prev,
+              title: updated.title,
+              custom_title: updated.custom_title,
+              title_locked: updated.title_locked,
+            }
+          : prev,
+      );
+      showToast("已更新会话标题", "ok");
+    },
+    [showToast],
+  );
+
+  const handleTogglePin = useCallback(
+    async (item: WorkThreadSummary) => {
+      const nextPinned = !item.is_pinned;
+      const res = await updateThreadViewState(item.id, { pinned: nextPinned });
+      if (res.status === 401) {
+        setCurrentStaff(null);
+        return;
+      }
+      if (!res.ok || !res.data) {
+        showToast(res.errorDetail ?? "置顶操作失败，请重试", "danger");
+        return;
+      }
+      const updated = res.data;
+      setActiveThread((prev) =>
+        prev && prev.id === item.id
+          ? {
+              ...prev,
+              is_pinned: updated.is_pinned,
+              pinned_at: updated.pinned_at,
+            }
+          : prev,
+      );
+      await refreshThreadLists(searchQuery, sidebarViewRef.current);
+      showToast(nextPinned ? "已置顶该会话" : "已取消置顶", "ok");
+    },
+    [refreshThreadLists, searchQuery, showToast],
+  );
+
+  const executeArchive = useCallback(
+    async (item: WorkThreadSummary) => {
+      const nextArchived = !item.is_archived;
+      const res = await updateThreadViewState(item.id, { archived: nextArchived });
+      if (res.status === 401) {
+        setCurrentStaff(null);
+        return;
+      }
+      if (!res.ok || !res.data) {
+        showToast(res.errorDetail ?? "归档操作失败，请重试", "danger");
+        return;
+      }
+      const updated = res.data;
+      setActiveThread((prev) =>
+        prev && prev.id === item.id
+          ? {
+              ...prev,
+              is_archived: updated.is_archived,
+              archived_at: updated.archived_at,
+            }
+          : prev,
+      );
+      await refreshThreadLists(searchQuery, sidebarViewRef.current);
+      showToast(nextArchived ? "已归档该会话" : "已取消归档并恢复至活跃列表", "ok");
+    },
+    [refreshThreadLists, searchQuery, showToast],
+  );
+
+  const executeDelete = useCallback(
+    async (item: WorkThreadSummary) => {
+      const res = await updateThreadViewState(item.id, { deleted: true });
+      if (res.status === 401) {
+        setCurrentStaff(null);
+        return;
+      }
+      if (!res.ok || !res.data) {
+        showToast(res.errorDetail ?? "删除失败，请重试", "danger");
+        return;
+      }
+      setPendingThreads((prev) => prev.filter((row) => row.id !== item.id));
+      setRecentThreads((prev) => prev.filter((row) => row.id !== item.id));
+      setArchivedThreads((prev) => prev.filter((row) => row.id !== item.id));
+      if (activeThreadIdRef.current === item.id) {
+        activeThreadIdRef.current = null;
+        activeThreadRef.current = null;
+        setActiveThreadId(null);
+        setActiveThread(null);
+      }
+      showToast("已删除该会话", "warn", {
+        actionLabel: "撤销",
+        durationMs: 5000,
+        onAction: () => {
+          void (async () => {
+            const undoRes = await updateThreadViewState(item.id, { deleted: false });
+            if (undoRes.status === 401) {
+              setCurrentStaff(null);
+              return;
+            }
+            if (!undoRes.ok) {
+              showToast(undoRes.errorDetail ?? "撤销删除失败", "danger");
+              return;
+            }
+            await refreshThreadLists(searchQuery, sidebarViewRef.current);
+            showToast("已恢复该会话", "ok");
+          })();
+        },
+      });
+    },
+    [refreshThreadLists, searchQuery, showToast],
+  );
+
+  const handleRequestArchive = useCallback(
+    (item: WorkThreadSummary) => {
+      if (item.status === "pending" && !item.is_archived) {
+        setPendingConfirmAction({ thread: item, kind: "archive" });
+        return;
+      }
+      void executeArchive(item);
+    },
+    [executeArchive],
+  );
+
+  const handleRequestDelete = useCallback(
+    (item: WorkThreadSummary) => {
+      if (item.status === "pending") {
+        setPendingConfirmAction({ thread: item, kind: "delete" });
+        return;
+      }
+      void executeDelete(item);
+    },
+    [executeDelete],
   );
 
   const handleStartNewChat = useCallback(async () => {
@@ -723,8 +921,11 @@ export function App() {
     clearTraceAndTypewriter();
     await logoutStaff();
     setCurrentStaff(null);
+    setSidebarView("active");
     setPendingThreads([]);
     setRecentThreads([]);
+    setArchivedThreads([]);
+    setPendingConfirmAction(null);
     activeThreadIdRef.current = null;
     activeThreadRef.current = null;
     setActiveThreadId(null);
@@ -772,14 +973,24 @@ export function App() {
       <div className="ws-shell">
         <WorkspaceSidebar
           staff={currentStaff}
+          sidebarView={sidebarView}
           pendingThreads={pendingThreads}
           recentThreads={recentThreads}
+          archivedThreads={archivedThreads}
           activeThreadId={activeThreadId}
           searchQuery={searchQuery}
           sidebarOpenMobile={sidebarOpenMobile}
           creatingChat={creatingChat}
           onSearchChange={setSearchQuery}
+          onChangeView={(nextView) => {
+            setSidebarView(nextView);
+            void refreshThreadLists(searchQuery, nextView);
+          }}
           onSelectThread={handleSelectThread}
+          onRenameThread={(item, title) => void handleRenameThread(item, title)}
+          onTogglePin={(item) => void handleTogglePin(item)}
+          onRequestArchive={handleRequestArchive}
+          onRequestDelete={handleRequestDelete}
           onStartNewChat={() => void handleStartNewChat()}
           onCloseMobile={() => setSidebarOpenMobile(false)}
           onLogout={() => void handleLogout()}
@@ -816,6 +1027,61 @@ export function App() {
         />
       </div>
 
+      {pendingConfirmAction && (
+        <div
+          className="ws-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          data-testid="thread-action-confirm-modal"
+          onClick={() => setPendingConfirmAction(null)}
+        >
+          <div
+            className="ws-confirm-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2>
+              {pendingConfirmAction.kind === "archive"
+                ? "确认归档待处理会话？"
+                : "确认删除待处理会话？"}
+            </h2>
+            <p>
+              「{pendingConfirmAction.thread.title}」当前仍处于待你确认状态。
+              {pendingConfirmAction.kind === "archive"
+                ? "归档仅影响你的个人侧栏视图，不会影响同事或底层业务与合规记录；若收到新的外部跟进事件，系统将自动唤醒回待你确认区。"
+                : "删除仅在你的个人侧栏隐藏该会话（5 秒内可撤销），不会影响同事或底层业务与合规记录；若收到新的外部跟进事件，系统将自动唤醒回待你确认区。"}
+            </p>
+            <div className="ws-confirm-modal-actions">
+              <button
+                type="button"
+                className="ws-btn-secondary"
+                data-testid="thread-action-confirm-cancel"
+                onClick={() => setPendingConfirmAction(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className={`ws-btn-primary ${
+                  pendingConfirmAction.kind === "delete" ? "is-danger" : ""
+                }`}
+                data-testid="thread-action-confirm-submit"
+                onClick={() => {
+                  const action = pendingConfirmAction;
+                  setPendingConfirmAction(null);
+                  if (action.kind === "archive") {
+                    void executeArchive(action.thread);
+                  } else {
+                    void executeDelete(action.thread);
+                  }
+                }}
+              >
+                {pendingConfirmAction.kind === "archive" ? "确认归档" : "确认删除"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {toast && (
         <div
           key={toast.id}
@@ -831,6 +1097,24 @@ export function App() {
             <CheckCircle2 size={17} style={{ color: "#34d399", flexShrink: 0 }} />
           )}
           <span>{toast.text}</span>
+          {toast.actionLabel && toast.onAction && (
+            <button
+              type="button"
+              className="toast-action-btn"
+              data-testid="workspace-toast-undo-btn"
+              onClick={() => {
+                const cb = toast.onAction;
+                if (toastTimerRef.current !== null) {
+                  window.clearTimeout(toastTimerRef.current);
+                  toastTimerRef.current = null;
+                }
+                setToast(null);
+                cb?.();
+              }}
+            >
+              {toast.actionLabel}
+            </button>
+          )}
         </div>
       )}
     </div>

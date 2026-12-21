@@ -362,6 +362,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspace/threads/{thread_id}/view-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update staff-scoped view state (rename, pin, archive, soft-delete/undo) */
+        patch: operations["updateWorkspaceThreadViewState"];
+        trace?: never;
+    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -1095,6 +1112,44 @@ export interface components {
             turn_no: number;
         };
         /**
+         * ThreadViewStateResponse
+         * @description 更新后的账号级会话视图状态（ThreadViewState）响应。
+         */
+        ThreadViewStateResponse: {
+            /** Archived At */
+            archived_at?: string | null;
+            /** Custom Title */
+            custom_title?: string | null;
+            /** Deleted At */
+            deleted_at?: string | null;
+            /**
+             * Is Archived
+             * @default false
+             */
+            is_archived: boolean;
+            /**
+             * Is Deleted
+             * @default false
+             */
+            is_deleted: boolean;
+            /**
+             * Is Pinned
+             * @default false
+             */
+            is_pinned: boolean;
+            /** Pinned At */
+            pinned_at?: string | null;
+            /** Thread Id */
+            thread_id: string;
+            /** Title */
+            title: string;
+            /**
+             * Title Locked
+             * @default false
+             */
+            title_locked: boolean;
+        };
+        /**
          * TicketMessageEventRequest
          * @description 接入零工服务工单消息的标准事件载荷。
          */
@@ -1184,6 +1239,20 @@ export interface components {
          * @enum {string}
          */
         TicketStatus: "processing" | "pending_approval" | "resolved" | "human_takeover";
+        /**
+         * UpdateThreadViewStateRequest
+         * @description 按员工账号更新工作会话（WorkThread）个人视图状态（ThreadViewState）的请求载荷。
+         */
+        UpdateThreadViewStateRequest: {
+            /** Archived */
+            archived?: boolean | null;
+            /** Custom Title */
+            custom_title?: string | null;
+            /** Deleted */
+            deleted?: boolean | null;
+            /** Pinned */
+            pinned?: boolean | null;
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -1202,6 +1271,8 @@ export interface components {
          * @description Variant A 工作空间画布使用的统一会话详情视图。
          */
         WorkThreadDetail: {
+            /** Archived At */
+            archived_at?: string | null;
             assigned_role?: components["schemas"]["ActorRole"] | null;
             /**
              * Category
@@ -1214,6 +1285,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Custom Title */
+            custom_title?: string | null;
             draft?: components["schemas"]["WorkspaceDraftView"] | null;
             /** Entity Id */
             entity_id?: string | null;
@@ -1228,10 +1301,22 @@ export interface components {
             evidence_summary: string;
             /** Id */
             id: string;
+            /**
+             * Is Archived
+             * @default false
+             */
+            is_archived: boolean;
+            /**
+             * Is Pinned
+             * @default false
+             */
+            is_pinned: boolean;
             /** Messages */
             messages?: components["schemas"]["WorkThreadMessageView"][];
             /** Owner Staff Id */
             owner_staff_id?: string | null;
+            /** Pinned At */
+            pinned_at?: string | null;
             /** Read Only Reason */
             read_only_reason?: string | null;
             /** Risk Label */
@@ -1254,6 +1339,11 @@ export interface components {
             subtitle: string;
             /** Title */
             title: string;
+            /**
+             * Title Locked
+             * @default false
+             */
+            title_locked: boolean;
             /**
              * Updated At
              * Format: date-time
@@ -1303,18 +1393,34 @@ export interface components {
          * @description 侧边栏「待你确认」或「近期记录」分组下的工作会话条目。
          */
         WorkThreadSummary: {
+            /** Archived At */
+            archived_at?: string | null;
             assigned_role?: components["schemas"]["ActorRole"] | null;
             /**
              * Category
              * @enum {string}
              */
             category: "Ticket" | "ComplianceReview" | "Copilot";
+            /** Custom Title */
+            custom_title?: string | null;
             /** Entity Id */
             entity_id?: string | null;
             /** Entity Type */
             entity_type?: ("Ticket" | "ComplianceReview") | null;
             /** Id */
             id: string;
+            /**
+             * Is Archived
+             * @default false
+             */
+            is_archived: boolean;
+            /**
+             * Is Pinned
+             * @default false
+             */
+            is_pinned: boolean;
+            /** Pinned At */
+            pinned_at?: string | null;
             /** Risk Label */
             risk_label: string;
             /**
@@ -1331,6 +1437,11 @@ export interface components {
             subtitle: string;
             /** Title */
             title: string;
+            /**
+             * Title Locked
+             * @default false
+             */
+            title_locked: boolean;
             /**
              * Updated At
              * Format: date-time
@@ -1916,6 +2027,8 @@ export interface operations {
             query?: {
                 /** @description Case-insensitive substring filter on title and subtitle */
                 q?: string | null;
+                /** @description List view filter: active (default) or archived */
+                view?: "active" | "archived";
             };
             header?: never;
             path?: never;
@@ -2164,6 +2277,41 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                     "text/event-stream": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateWorkspaceThreadViewState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateThreadViewStateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadViewStateResponse"];
                 };
             };
             /** @description Validation Error */

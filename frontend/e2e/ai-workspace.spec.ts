@@ -348,4 +348,84 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
     await expect(page.getByTestId("copilot-draft-card").locator(".ws-diff-item").first()).toBeVisible();
     await expect(page.getByTestId("copilot-draft-textarea")).toHaveValue(rewrittenText);
   });
+
+  test("5. Unified ThreadViewState: Rename, Pin, Archive Confirm, Soft Delete Undo, and Account Isolation", async ({
+    page,
+  }) => {
+    await loginAsStaff(page, COMPLIANCE_REVIEWER_ACCOUNT, COMPLIANCE_REVIEWER_PASSWORD);
+
+    const targetThreadId = `tkt-${seeded.escalateTicketId}`;
+    const row = page.getByTestId(`thread-row-${targetThreadId}`);
+    await expect(row).toBeVisible();
+    await row.click();
+    await expect(page.getByTestId("thread-detail-title")).toBeVisible();
+    const originalTitle = ((await page.getByTestId("thread-detail-title").textContent()) ?? "").trim();
+
+    // 1. 悬停打开 ... 菜单 -> 重命名，侧栏与画布标题实时同步
+    await row.hover();
+    await page.getByTestId(`thread-menu-trigger-${targetThreadId}`).click();
+    await expect(page.getByTestId(`thread-menu-${targetThreadId}`)).toBeVisible();
+    await page.getByTestId(`thread-action-rename-${targetThreadId}`).click();
+    const renameInput = page.getByTestId(`thread-rename-input-${targetThreadId}`);
+    await expect(renameInput).toBeVisible();
+    await renameInput.fill("风控重点复核工单");
+    await renameInput.press("Enter");
+
+    await expect(page.getByTestId(`thread-row-${targetThreadId}`)).toContainText("风控重点复核工单");
+    await expect(page.getByTestId("thread-detail-title")).toHaveText("风控重点复核工单");
+
+    // 2. 置顶 -> 进入「已置顶」区
+    await page.getByTestId(`thread-row-${targetThreadId}`).hover();
+    await page.getByTestId(`thread-menu-trigger-${targetThreadId}`).click();
+    await page.getByTestId(`thread-action-pin-${targetThreadId}`).click();
+    const pinnedGroup = page.locator(".ws-side-group", {
+      has: page.getByTestId("pinned-section-heading"),
+    });
+    await expect(pinnedGroup.getByTestId(`thread-row-${targetThreadId}`)).toBeVisible();
+
+    // 3. 对 pending 会话点击归档 -> 弹出二次确认框 -> 确认后进入「已归档」视图并可恢复
+    await pinnedGroup.getByTestId(`thread-row-${targetThreadId}`).hover();
+    await page.getByTestId(`thread-menu-trigger-${targetThreadId}`).click();
+    await page.getByTestId(`thread-action-archive-${targetThreadId}`).click();
+    await expect(page.getByTestId("thread-action-confirm-modal")).toBeVisible();
+    await page.getByTestId("thread-action-confirm-submit").click();
+    await expect(page.getByTestId(`thread-row-${targetThreadId}`)).toHaveCount(0);
+
+    await page.getByTestId("sidebar-view-archived-btn").click();
+    await expect(page.getByTestId("archived-section-heading")).toBeVisible();
+    await expect(page.getByTestId(`thread-row-${targetThreadId}`)).toBeVisible();
+
+    await page.getByTestId(`thread-row-${targetThreadId}`).hover();
+    await page.getByTestId(`thread-menu-trigger-${targetThreadId}`).click();
+    await page.getByTestId(`thread-action-archive-${targetThreadId}`).click();
+    await page.getByTestId("sidebar-view-active-btn").click();
+    await expect(pinnedGroup.getByTestId(`thread-row-${targetThreadId}`)).toBeVisible();
+
+    // 4. 对 pending 会话点击删除 -> 弹出二次确认框 -> 确认后立即隐藏并弹出 5 秒撤销 Toast -> 点击撤销立即恢复
+    await pinnedGroup.getByTestId(`thread-row-${targetThreadId}`).hover();
+    await page.getByTestId(`thread-menu-trigger-${targetThreadId}`).click();
+    await page.getByTestId(`thread-action-delete-${targetThreadId}`).click();
+    await expect(page.getByTestId("thread-action-confirm-modal")).toBeVisible();
+    await page.getByTestId("thread-action-confirm-submit").click();
+    await expect(page.getByTestId(`thread-row-${targetThreadId}`)).toHaveCount(0);
+
+    const undoBtn = page.getByTestId("workspace-toast-undo-btn");
+    await expect(undoBtn).toBeVisible();
+    await expect(undoBtn).toContainText("撤销");
+    await undoBtn.click();
+    await expect(pinnedGroup.getByTestId(`thread-row-${targetThreadId}`)).toBeVisible();
+
+    // 5. 账号隔离校验：林晓仍看到原始标题，不受陈默重命名与置顶影响
+    await page.getByTestId("logout-btn").click();
+    await expect(page.getByTestId("staff-login-page")).toBeVisible();
+    await page.getByTestId("staff-account-input").fill(CASE_SPECIALIST_ACCOUNT);
+    await page.getByTestId("staff-password-input").fill(CASE_SPECIALIST_PASSWORD);
+    await page.getByTestId("staff-login-submit").click();
+
+    await expect(page.getByTestId("pinned-section-heading")).toHaveCount(0);
+    const specialistRow = page.getByTestId(`thread-row-${targetThreadId}`);
+    await expect(specialistRow).toBeVisible();
+    await expect(specialistRow).toContainText(originalTitle);
+    await expect(specialistRow).not.toContainText("风控重点复核工单");
+  });
 });

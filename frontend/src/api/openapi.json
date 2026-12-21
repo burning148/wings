@@ -1798,6 +1798,93 @@
         "title": "TakeoverReplyResponse",
         "type": "object"
       },
+      "ThreadViewStateResponse": {
+        "additionalProperties": false,
+        "description": "更新后的账号级会话视图状态（ThreadViewState）响应。",
+        "properties": {
+          "archived_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
+          "custom_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Title"
+          },
+          "deleted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted At"
+          },
+          "is_archived": {
+            "default": false,
+            "title": "Is Archived",
+            "type": "boolean"
+          },
+          "is_deleted": {
+            "default": false,
+            "title": "Is Deleted",
+            "type": "boolean"
+          },
+          "is_pinned": {
+            "default": false,
+            "title": "Is Pinned",
+            "type": "boolean"
+          },
+          "pinned_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned At"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "title_locked": {
+            "default": false,
+            "title": "Title Locked",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "thread_id",
+          "title"
+        ],
+        "title": "ThreadViewStateResponse",
+        "type": "object"
+      },
       "TicketMessageEventRequest": {
         "additionalProperties": false,
         "description": "接入零工服务工单消息的标准事件载荷。",
@@ -2069,6 +2156,59 @@
         "title": "TicketStatus",
         "type": "string"
       },
+      "UpdateThreadViewStateRequest": {
+        "additionalProperties": false,
+        "description": "按员工账号更新工作会话（WorkThread）个人视图状态（ThreadViewState）的请求载荷。",
+        "properties": {
+          "archived": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived"
+          },
+          "custom_title": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Title"
+          },
+          "deleted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted"
+          },
+          "pinned": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned"
+          }
+        },
+        "title": "UpdateThreadViewStateRequest",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -2113,6 +2253,18 @@
         "additionalProperties": false,
         "description": "Variant A 工作空间画布使用的统一会话详情视图。",
         "properties": {
+          "archived_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
           "assigned_role": {
             "anyOf": [
               {
@@ -2146,6 +2298,17 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "custom_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Title"
           },
           "draft": {
             "anyOf": [
@@ -2199,6 +2362,16 @@
             "title": "Id",
             "type": "string"
           },
+          "is_archived": {
+            "default": false,
+            "title": "Is Archived",
+            "type": "boolean"
+          },
+          "is_pinned": {
+            "default": false,
+            "title": "Is Pinned",
+            "type": "boolean"
+          },
           "messages": {
             "items": {
               "$ref": "#/components/schemas/WorkThreadMessageView"
@@ -2216,6 +2389,18 @@
               }
             ],
             "title": "Owner Staff Id"
+          },
+          "pinned_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned At"
           },
           "read_only_reason": {
             "anyOf": [
@@ -2279,6 +2464,11 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "title_locked": {
+            "default": false,
+            "title": "Title Locked",
+            "type": "boolean"
           },
           "updated_at": {
             "format": "date-time",
@@ -2402,6 +2592,18 @@
         "additionalProperties": false,
         "description": "侧边栏「待你确认」或「近期记录」分组下的工作会话条目。",
         "properties": {
+          "archived_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
           "assigned_role": {
             "anyOf": [
               {
@@ -2420,6 +2622,17 @@
             ],
             "title": "Category",
             "type": "string"
+          },
+          "custom_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Title"
           },
           "entity_id": {
             "anyOf": [
@@ -2450,6 +2663,28 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "is_archived": {
+            "default": false,
+            "title": "Is Archived",
+            "type": "boolean"
+          },
+          "is_pinned": {
+            "default": false,
+            "title": "Is Pinned",
+            "type": "boolean"
+          },
+          "pinned_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned At"
           },
           "risk_label": {
             "title": "Risk Label",
@@ -2484,6 +2719,11 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "title_locked": {
+            "default": false,
+            "title": "Title Locked",
+            "type": "boolean"
           },
           "updated_at": {
             "format": "date-time",
@@ -3409,6 +3649,22 @@
               "description": "Case-insensitive substring filter on title and subtitle",
               "title": "Q"
             }
+          },
+          {
+            "description": "List view filter: active (default) or archived",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "active",
+              "description": "List view filter: active (default) or archived",
+              "enum": [
+                "active",
+                "archived"
+              ],
+              "title": "View",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3776,6 +4032,58 @@
           }
         },
         "summary": "Stream human-readable progress events and final WorkThreadDetail via SSE",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/api/v1/workspace/threads/{thread_id}/view-state": {
+      "patch": {
+        "operationId": "updateWorkspaceThreadViewState",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateThreadViewStateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadViewStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update staff-scoped view state (rename, pin, archive, soft-delete/undo)",
         "tags": [
           "workspace"
         ]

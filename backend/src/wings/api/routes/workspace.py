@@ -12,6 +12,9 @@ from wings.platform.workspace import (
     CreateWorkThreadRequest,
     SendThreadMessageRequest,
     StaffPrincipal,
+    ThreadListView,
+    ThreadViewStateResponse,
+    UpdateThreadViewStateRequest,
     WorkspaceActionService,
     WorkspaceService,
     WorkspaceThreadMutationResponse,
@@ -40,9 +43,13 @@ def build_workspace_router(
             default=None,
             description="Case-insensitive substring filter on title and subtitle",
         ),
+        view: ThreadListView = Query(
+            default="active",
+            description="List view filter: active (default) or archived",
+        ),
         staff: StaffPrincipal = Depends(require_staff),
     ) -> WorkThreadListResponse:
-        return await get_workspace_service().list_threads(staff=staff, query=q)
+        return await get_workspace_service().list_threads(staff=staff, query=q, view=view)
 
     @router.post(
         "/threads",
@@ -71,6 +78,23 @@ def build_workspace_router(
         staff: StaffPrincipal = Depends(require_staff),
     ) -> WorkThreadDetail:
         return await get_workspace_service().get_thread_detail(staff=staff, thread_id=thread_id)
+
+    @router.patch(
+        "/threads/{thread_id}/view-state",
+        response_model=ThreadViewStateResponse,
+        operation_id="updateWorkspaceThreadViewState",
+        summary="Update staff-scoped view state (rename, pin, archive, soft-delete/undo)",
+    )
+    async def update_workspace_thread_view_state(
+        thread_id: str,
+        payload: UpdateThreadViewStateRequest,
+        staff: StaffPrincipal = Depends(require_staff),
+    ) -> ThreadViewStateResponse:
+        return await get_workspace_service().update_thread_view_state(
+            staff=staff,
+            thread_id=thread_id,
+            payload=payload,
+        )
 
     @router.get(
         "/threads/{thread_id}/stream",
