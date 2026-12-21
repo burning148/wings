@@ -7,7 +7,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal, cast
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wings.delivery_and_audit import AuditEventRecord, OutboundMessageRecord
@@ -34,6 +34,8 @@ from wings.platform.workspace import (
     build_batch_metrics,
     build_fact_summary_card,
     build_guardrail_note,
+    build_match_snippet,
+    escape_ilike_pattern,
     extract_diffs,
     format_hhmm,
     humanize_evidence,
@@ -841,3 +843,42 @@ class ComplianceReviewWorkItemPlugin:
             if edited
             else "已确认发出合规建议并完成存证留痕"
         )
+
+    async def search_workspace_matches(
+        self,
+        session: AsyncSession,
+        *,
+        query: str,
+    ) -> dict[str, str]:
+        """基于合规预审单原文与结算批次号执行 pg_trgm 检索并返回命中片段。"""
+        q_clean = query.strip()
+        if not q_clean:
+            return {}
+        pattern = f"%{escape_ilike_pattern(q_clean)}%"
+        rows = (
+            await session.execute(
+                select(
+                    ComplianceReview.id,
+                    ComplianceReview.target_text_redacted,
+                    ComplianceReview.settlement_batch_code,
+                )
+                .where(
+                    or_(
+                        ComplianceReview.target_text_redacted.ilike(pattern, escape="\\"),
+                        ComplianceReview.settlement_batch_code.ilike(pattern, escape="\\"),
+                    )
+                )
+                .order_by(ComplianceReview.updated_at.desc(), ComplianceReview.id.desc())
+            )
+        ).all()
+        matches: dict[str, str] = {}
+        for cr_id, target_text, batch_code in rows:
+            cr_id_str = str(cr_id)
+            if cr_id_str in matches:
+                continue
+            snippet = build_match_snippet(target_text, q_clean) or build_match_snippet(
+                batch_code, q_clean
+            )
+            if snippet is not None:
+                matches[cr_id_str] = snippet
+        return matches

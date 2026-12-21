@@ -1371,11 +1371,20 @@ export interface components {
         };
         /**
          * WorkThreadListResponse
-         * @description 按角色作用域筛选的工作会话列表，分为待办与近期两组。
+         * @description 按角色作用域筛选的工作会话列表，支持置顶、待办、常规游标分页与检索片段。
          */
         WorkThreadListResponse: {
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
             /** Pending */
             pending: components["schemas"]["WorkThreadSummary"][];
+            /** Pinned */
+            pinned?: components["schemas"]["WorkThreadSummary"][];
             /** Recent */
             recent: components["schemas"]["WorkThreadSummary"][];
         };
@@ -1436,6 +1445,8 @@ export interface components {
              * @default false
              */
             is_pinned: boolean;
+            /** Match Snippet */
+            match_snippet?: string | null;
             /** Pinned At */
             pinned_at?: string | null;
             /** Risk Label */
@@ -2042,10 +2053,14 @@ export interface operations {
     listWorkspaceThreads: {
         parameters: {
             query?: {
-                /** @description Case-insensitive substring filter on title and subtitle */
+                /** @description Case-insensitive pg_trgm search across titles, custom title, subtitle, and message content */
                 q?: string | null;
                 /** @description List view filter: active (default) or archived */
                 view?: "active" | "archived";
+                /** @description Base64url JSON pagination cursor ({updated_at, id}) from previous page */
+                cursor?: string | null;
+                /** @description Maximum number of regular threads returned per page (1-100) */
+                limit?: number;
             };
             header?: never;
             path?: never;

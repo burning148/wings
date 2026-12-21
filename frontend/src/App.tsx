@@ -23,6 +23,7 @@ import {
   type WorkspaceActionConfirm,
 } from "./api/workspace";
 import { StaffLoginPage } from "./components/StaffLoginPage";
+import { ThreadSearchModal } from "./components/ThreadSearchModal";
 import { WorkspaceCanvas } from "./components/WorkspaceCanvas";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar";
 import { useTypewriterStream } from "./hooks/useTypewriterStream";
@@ -52,11 +53,19 @@ export function App() {
 
   const [sidebarView, setSidebarView] = useState<ThreadListView>("active");
   const [pendingThreads, setPendingThreads] = useState<WorkThreadSummary[]>([]);
+  const [pinnedThreads, setPinnedThreads] = useState<WorkThreadSummary[]>([]);
   const [recentThreads, setRecentThreads] = useState<WorkThreadSummary[]>([]);
   const [archivedThreads, setArchivedThreads] = useState<WorkThreadSummary[]>([]);
+  const [activeNextCursor, setActiveNextCursor] = useState<string | null>(null);
+  const [activeHasMore, setActiveHasMore] = useState(false);
+  const [archivedNextCursor, setArchivedNextCursor] = useState<string | null>(null);
+  const [archivedHasMore, setArchivedHasMore] = useState(false);
+  const [loadingMoreThreads, setLoadingMoreThreads] = useState(false);
   const [pendingConfirmAction, setPendingConfirmAction] =
     useState<PendingThreadConfirmAction | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchModalOpen, setSearchModalOpen] = useState(false);
+  const [sidebarCollapsedDesktop, setSidebarCollapsedDesktop] = useState(false);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [activeThread, setActiveThread] = useState<WorkThreadDetail | null>(null);
   const [loadingThread, setLoadingThread] = useState(false);
@@ -256,11 +265,30 @@ export function App() {
 
   const sidebarViewRef = useRef<ThreadListView>(sidebarView);
   sidebarViewRef.current = sidebarView;
+  const listReqSeqRef = useRef(0);
+  const loadingMoreRef = useRef(false);
+
+  const mergeUniqueById = useCallback(
+    (prev: WorkThreadSummary[], incoming: WorkThreadSummary[]): WorkThreadSummary[] => {
+      const seen = new Set(prev.map((item) => item.id));
+      const appended = incoming.filter((item) => {
+        if (seen.has(item.id)) return false;
+        seen.add(item.id);
+        return true;
+      });
+      return appended.length > 0 ? [...prev, ...appended] : prev;
+    },
+    [],
+  );
 
   const refreshThreadLists = useCallback(
     async (query: string, targetView?: ThreadListView) => {
       const view = targetView ?? sidebarViewRef.current;
-      const res = await fetchWorkspaceThreads(query, view);
+      const seq = ++listReqSeqRef.current;
+      const res = await fetchWorkspaceThreads(query, view, { limit: 30 });
+      if (seq !== listReqSeqRef.current) {
+        return null;
+      }
       if (res.status === 401) {
         setCurrentStaff(null);
         return null;
@@ -271,14 +299,68 @@ export function App() {
       }
       if (view === "archived") {
         setArchivedThreads([...res.data.pending, ...res.data.recent]);
+        setArchivedNextCursor(res.data.next_cursor ?? null);
+        setArchivedHasMore(Boolean(res.data.has_more));
       } else {
         setPendingThreads(res.data.pending);
+        setPinnedThreads(res.data.pinned ?? []);
         setRecentThreads(res.data.recent);
+        setActiveNextCursor(res.data.next_cursor ?? null);
+        setActiveHasMore(Boolean(res.data.has_more));
       }
       return res.data;
     },
     [showToast],
   );
+
+  const handleLoadMoreThreads = useCallback(async () => {
+    if (loadingMoreRef.current) return;
+    const view = sidebarViewRef.current;
+    const cursor = view === "archived" ? archivedNextCursor : activeNextCursor;
+    const hasMore = view === "archived" ? archivedHasMore : activeHasMore;
+    if (!hasMore || !cursor) return;
+
+    const seq = listReqSeqRef.current;
+    loadingMoreRef.current = true;
+    setLoadingMoreThreads(true);
+    try {
+      const res = await fetchWorkspaceThreads(searchQueryRef.current, view, {
+        cursor,
+        limit: 30,
+      });
+      if (seq !== listReqSeqRef.current) {
+        return;
+      }
+      if (res.status === 401) {
+        setCurrentStaff(null);
+        return;
+      }
+      if (!res.ok || !res.data) {
+        showToast(res.errorDetail ?? "加载更多会话失败", "warn");
+        return;
+      }
+      if (view === "archived") {
+        const nextItems = [...res.data.pending, ...res.data.recent];
+        setArchivedThreads((prev) => mergeUniqueById(prev, nextItems));
+        setArchivedNextCursor(res.data.next_cursor ?? null);
+        setArchivedHasMore(Boolean(res.data.has_more));
+      } else {
+        setRecentThreads((prev) => mergeUniqueById(prev, res.data!.recent));
+        setActiveNextCursor(res.data.next_cursor ?? null);
+        setActiveHasMore(Boolean(res.data.has_more));
+      }
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMoreThreads(false);
+    }
+  }, [
+    activeHasMore,
+    activeNextCursor,
+    archivedHasMore,
+    archivedNextCursor,
+    mergeUniqueById,
+    showToast,
+  ]);
 
   const loadThreadDetail = useCallback(
     async (threadId: string) => {
@@ -449,6 +531,20 @@ export function App() {
     };
   }, [clearTraceAndTypewriter, currentStaff, loadThreadDetail]);
 
+  useEffect(() => {
+    if (!currentStaff) return;
+    const handleGlobalKeyDown = (evt: KeyboardEvent) => {
+      if ((evt.metaKey || evt.ctrlKey) && evt.key.toLowerCase() === "k") {
+        evt.preventDefault();
+        setSearchModalOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", handleGlobalKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleGlobalKeyDown);
+    };
+  }, [currentStaff]);
+
   const handleSelectThread = useCallback(
     (id: string) => {
       pushThreadUrl(id);
@@ -483,6 +579,7 @@ export function App() {
             }
           : row;
       setPendingThreads((prev) => prev.map(patchItem));
+      setPinnedThreads((prev) => prev.map(patchItem));
       setRecentThreads((prev) => prev.map(patchItem));
       setArchivedThreads((prev) => prev.map(patchItem));
       setActiveThread((prev) =>
@@ -568,6 +665,7 @@ export function App() {
         return;
       }
       setPendingThreads((prev) => prev.filter((row) => row.id !== item.id));
+      setPinnedThreads((prev) => prev.filter((row) => row.id !== item.id));
       setRecentThreads((prev) => prev.filter((row) => row.id !== item.id));
       setArchivedThreads((prev) => prev.filter((row) => row.id !== item.id));
       if (activeThreadIdRef.current === item.id) {
@@ -990,6 +1088,7 @@ export function App() {
                 pinned_at: null,
                 is_archived: false,
                 archived_at: null,
+                match_snippet: null,
               };
               setRecentThreads((prev) =>
                 prev.some((item) => item.id === newId) ? prev : [stubSummary, ...prev],
@@ -1128,8 +1227,16 @@ export function App() {
     setCurrentStaff(null);
     setSidebarView("active");
     setPendingThreads([]);
+    setPinnedThreads([]);
     setRecentThreads([]);
     setArchivedThreads([]);
+    setActiveNextCursor(null);
+    setActiveHasMore(false);
+    setArchivedNextCursor(null);
+    setArchivedHasMore(false);
+    setLoadingMoreThreads(false);
+    setSearchModalOpen(false);
+    setSidebarCollapsedDesktop(false);
     setPendingConfirmAction(null);
     activeThreadIdRef.current = null;
     activeThreadRef.current = null;
@@ -1181,17 +1288,24 @@ export function App() {
           staff={currentStaff}
           sidebarView={sidebarView}
           pendingThreads={pendingThreads}
+          pinnedThreads={pinnedThreads}
           recentThreads={recentThreads}
           archivedThreads={archivedThreads}
+          hasMore={sidebarView === "archived" ? archivedHasMore : activeHasMore}
+          loadingMore={loadingMoreThreads}
           activeThreadId={activeThreadId}
           searchQuery={searchQuery}
           sidebarOpenMobile={sidebarOpenMobile}
+          sidebarCollapsedDesktop={sidebarCollapsedDesktop}
           creatingChat={false}
           onSearchChange={setSearchQuery}
+          onOpenSearchModal={() => setSearchModalOpen(true)}
           onChangeView={(nextView) => {
             setSidebarView(nextView);
             void refreshThreadLists(searchQuery, nextView);
           }}
+          onLoadMore={() => void handleLoadMoreThreads()}
+          onToggleCollapseDesktop={() => setSidebarCollapsedDesktop((prev) => !prev)}
           onSelectThread={handleSelectThread}
           onRenameThread={(item, title) => void handleRenameThread(item, title)}
           onTogglePin={(item) => void handleTogglePin(item)}
@@ -1232,6 +1346,15 @@ export function App() {
           onSendMessage={(threadId, text) => void handleSendMessage(threadId, text)}
         />
       </div>
+
+      <ThreadSearchModal
+        open={searchModalOpen}
+        initialQuery={searchQuery}
+        fallbackThreads={[...pinnedThreads, ...pendingThreads, ...recentThreads]}
+        onClose={() => setSearchModalOpen(false)}
+        onSelectThread={handleSelectThread}
+        onUnauthorized={() => setCurrentStaff(null)}
+      />
 
       {pendingConfirmAction && (
         <div

@@ -519,6 +519,99 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
     await expect(specialistRow).not.toContainText("风控重点复核工单");
   });
 
+  test("7. Time Grouping, Empty Pending Auto-Hide, Desktop Collapse, and Ctrl+K Full-Text Search Modal", async ({
+    page,
+  }) => {
+    await loginAsStaff(page, CASE_SPECIALIST_ACCOUNT, CASE_SPECIALIST_PASSWORD);
+
+    // 1. 近期记录区块内部包含时间子分组（且保持外层 .ws-side-group 兼容既有选择器）
+    const recentGroup = page.locator(".ws-side-group", {
+      has: page.getByTestId("recent-section-heading"),
+    });
+    await expect(recentGroup).toBeVisible();
+    await expect(recentGroup.locator(".ws-side-subgroup").first()).toBeVisible();
+    await expect(
+      recentGroup.locator(".ws-side-subgroup .ws-side-subheading").first(),
+    ).toContainText(/^(今天|昨天|近 7 天|更早)$/);
+
+    // 2. 桌面端侧栏折叠/展开，释放画布空间并保留入口
+    const sidebar = page.getByTestId("workspace-sidebar");
+    const expandedBox = await sidebar.boundingBox();
+    expect(expandedBox).not.toBeNull();
+    await page.getByTestId("sidebar-toggle-btn").click();
+    await expect(sidebar).toHaveAttribute("data-collapsed", "true");
+    await expect(page.getByTestId("new-chat-btn")).toBeVisible();
+    await expect(page.getByTestId("sidebar-search-modal-btn")).toBeVisible();
+    const collapsedBox = await sidebar.boundingBox();
+    expect(collapsedBox).not.toBeNull();
+    expect(collapsedBox!.width).toBeLessThan(expandedBox!.width);
+
+    await page.getByTestId("sidebar-toggle-btn").click();
+    await expect(sidebar).toHaveAttribute("data-collapsed", "false");
+
+    // 3. 在空待办场景下自动隐藏「待你确认」整组（不展示空占位）
+    const pendingListResp = await page.request.get("/api/v1/workspace/threads");
+    expect(pendingListResp.ok()).toBeTruthy();
+    const pendingListJson = (await pendingListResp.json()) as {
+      pending: Array<{ id: string }>;
+    };
+    const archivedForTest: string[] = [];
+    for (const item of pendingListJson.pending) {
+      const archResp = await page.request.patch(
+        `/api/v1/workspace/threads/${encodeURIComponent(item.id)}/view-state`,
+        { data: { archived: true } },
+      );
+      expect(archResp.ok()).toBeTruthy();
+      archivedForTest.push(item.id);
+    }
+
+    try {
+      await page.reload();
+      await expect(page.getByTestId("recent-section-heading")).toBeVisible();
+      await expect(page.getByTestId("pending-section-heading")).toHaveCount(0);
+      await expect(page.getByTestId("workspace-sidebar")).not.toContainText("当前没有待拍板的事项");
+    } finally {
+      for (const tid of archivedForTest) {
+        await page.request.patch(
+          `/api/v1/workspace/threads/${encodeURIComponent(tid)}/view-state`,
+          { data: { archived: false } },
+        );
+      }
+    }
+
+    // 4. Ctrl+K 快捷搜索弹窗：检索历史消息正文，展示命中片段，键盘回车直达目标会话
+    await page.reload();
+    await expect(page.getByTestId("workspace-sidebar")).toBeVisible();
+    await page.keyboard.press("Control+k");
+    const searchModal = page.getByTestId("thread-search-modal");
+    await expect(searchModal).toBeVisible();
+    const modalInput = page.getByTestId("thread-search-modal-input");
+    await expect(modalInput).toBeFocused();
+
+    // 关键词来自 Test 2 工单原始消息正文（非标题）
+    const keyword = "下班缺卡";
+    await modalInput.fill(keyword);
+    const targetResult = page.getByTestId(`search-result-tkt-${seeded.triageTicketId}`);
+    await expect(targetResult).toBeVisible();
+    await expect(
+      page.getByTestId(`search-result-snippet-tkt-${seeded.triageTicketId}`),
+    ).toContainText(keyword);
+
+    // 键盘方向键选择并回车直达
+    await modalInput.press("ArrowDown");
+    await modalInput.press("ArrowUp");
+    await modalInput.press("Enter");
+    await expect(searchModal).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`/threads/tkt-${seeded.triageTicketId}$`));
+    await expect(page.getByTestId("thread-detail-title")).toBeVisible();
+
+    // ESC 关闭弹窗
+    await page.keyboard.press("Control+k");
+    await expect(searchModal).toBeVisible();
+    await modalInput.press("Escape");
+    await expect(searchModal).toHaveCount(0);
+  });
+
   // 工单 #41：新对话首轮发送后，后台 FAST 档异步提炼标题并无需刷新平滑更新侧栏与画布标题
   test("8. First-Turn Auto Title Refinement Smoothly Updates Sidebar and Header Without Reload", async ({
     page,

@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import cast
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -16,6 +16,10 @@ from wings.platform.workspace.plugin import WorkItemWorkspacePlugin
 from wings.platform.workspace.principal import StaffPrincipal
 from wings.platform.workspace.projection import (
     RISK_SORT_ORDER,
+    build_match_snippet,
+    decode_thread_cursor,
+    encode_thread_cursor,
+    escape_ilike_pattern,
     format_hhmm,
     make_entity_thread_id,
     message_from_row,
@@ -65,9 +69,18 @@ class WorkspaceService:
         staff: StaffPrincipal,
         query: str | None = None,
         view: ThreadListView = "active",
+        cursor: str | None = None,
+        limit: int = 30,
     ) -> WorkThreadListResponse:
-        """返回按 `staff` 权限与视图状态（ThreadViewState）过滤的会话摘要。"""
-        q_norm = query.strip().lower() if query and query.strip() else None
+        """返回按 `staff` 权限、视图状态与游标分页切片的会话摘要。"""
+        q_clean = query.strip() if query and query.strip() else None
+        cursor_key = decode_thread_cursor(cursor) if cursor is not None else None
+        page_limit = max(1, min(limit, 100))
+
+        wt_meta_snippets: dict[str, str] = {}
+        custom_title_snippets: dict[str, str] = {}
+        msg_snippets: dict[str, str] = {}
+        plugin_entity_snippets: dict[tuple[str, str], str] = {}
 
         async with self._session_factory() as session:
             explicit_rows = (
@@ -122,6 +135,73 @@ class WorkspaceService:
                     )
                 )
 
+            if q_clean is not None:
+                like_pattern = f"%{escape_ilike_pattern(q_clean)}%"
+                visible_wt_cond = or_(
+                    WorkThread.category != "Copilot",
+                    WorkThread.owner_staff_id == staff.id,
+                )
+
+                # 1. work_threads 默认标题/副标题（命中 GIN trigram 索引）
+                wt_hit_rows = (
+                    await session.execute(
+                        select(WorkThread.id, WorkThread.title, WorkThread.subtitle).where(
+                            visible_wt_cond,
+                            or_(
+                                WorkThread.title.ilike(like_pattern, escape="\\"),
+                                WorkThread.subtitle.ilike(like_pattern, escape="\\"),
+                            ),
+                        )
+                    )
+                ).all()
+                for wt_id, wt_title, wt_subtitle in wt_hit_rows:
+                    snippet = build_match_snippet(wt_title, q_clean) or build_match_snippet(
+                        wt_subtitle, q_clean
+                    )
+                    if snippet is not None:
+                        wt_meta_snippets[str(wt_id)] = snippet
+
+                # 2. 当前员工自定义标题（排除软删除）
+                custom_hit_rows = (
+                    await session.execute(
+                        select(
+                            StaffThreadState.thread_id,
+                            StaffThreadState.custom_title,
+                        ).where(
+                            StaffThreadState.staff_id == staff.id,
+                            StaffThreadState.deleted_at.is_(None),
+                            StaffThreadState.custom_title.ilike(like_pattern, escape="\\"),
+                        )
+                    )
+                ).all()
+                for th_id, custom_title in custom_hit_rows:
+                    snippet = build_match_snippet(custom_title, q_clean)
+                    if snippet is not None:
+                        custom_title_snippets[str(th_id)] = snippet
+
+                # 3. work_thread_messages 消息正文（按最新命中优先，严格隔离私有 Copilot）
+                msg_hit_rows = (
+                    await session.execute(
+                        select(WorkThreadMessage.thread_id, WorkThreadMessage.content)
+                        .join(WorkThread, WorkThreadMessage.thread_id == WorkThread.id)
+                        .where(
+                            visible_wt_cond,
+                            WorkThreadMessage.content.ilike(like_pattern, escape="\\"),
+                        )
+                        .order_by(
+                            WorkThreadMessage.created_at.desc(),
+                            WorkThreadMessage.id.desc(),
+                        )
+                    )
+                ).all()
+                for th_id, content in msg_hit_rows:
+                    th_id_str = str(th_id)
+                    if th_id_str in msg_snippets:
+                        continue
+                    snippet = build_match_snippet(content, q_clean)
+                    if snippet is not None:
+                        msg_snippets[th_id_str] = snippet
+
             for base_plugin in self._work_item_registry.list_plugins():
                 if not isinstance(base_plugin, WorkItemWorkspacePlugin):
                     continue
@@ -137,9 +217,15 @@ class WorkspaceService:
                     explicit_by_id=explicit_for_type,
                 )
                 all_candidates.extend(summaries)
+                if q_clean is not None:
+                    vertical_hits = await base_plugin.search_workspace_matches(
+                        session,
+                        query=q_clean,
+                    )
+                    for entity_id, snippet in vertical_hits.items():
+                        plugin_entity_snippets[(canonical_type, entity_id)] = snippet
 
-        pending_items: list[WorkThreadSummary] = []
-        recent_items: list[WorkThreadSummary] = []
+        visible_items: list[WorkThreadSummary] = []
         for summary_item in all_candidates:
             vs = view_states.get(summary_item.id)
             if vs is not None and vs.deleted_at is not None:
@@ -164,23 +250,66 @@ class WorkspaceService:
                 if vs is not None
                 else summary_item
             )
-            if merged.status == "pending":
-                pending_items.append(merged)
-            else:
-                recent_items.append(merged)
+            if q_clean is not None:
+                entity_snippet = (
+                    plugin_entity_snippets.get((merged.entity_type, merged.entity_id))
+                    if merged.entity_type and merged.entity_id
+                    else None
+                )
+                # 片段优先级：会话消息 > 业务消息 > 自定义标题 > 投影标题/副标题 > 落盘元信息
+                resolved_snippet = (
+                    msg_snippets.get(merged.id)
+                    or entity_snippet
+                    or custom_title_snippets.get(merged.id)
+                    or build_match_snippet(merged.title, q_clean)
+                    or build_match_snippet(merged.subtitle, q_clean)
+                    or wt_meta_snippets.get(merged.id)
+                )
+                if resolved_snippet is None:
+                    continue
+                merged = merged.model_copy(update={"match_snippet": resolved_snippet})
+            visible_items.append(merged)
 
-        if q_norm is not None:
-            pending_items = [
-                item
-                for item in pending_items
-                if q_norm in item.title.lower() or q_norm in item.subtitle.lower()
-            ]
-            recent_items = [
-                item
-                for item in recent_items
-                if q_norm in item.title.lower() or q_norm in item.subtitle.lower()
-            ]
+        if view == "archived":
+            visible_items.sort(
+                key=lambda item: (to_utc(item.updated_at), item.id),
+                reverse=True,
+            )
+            if cursor_key is not None:
+                visible_items = [
+                    item
+                    for item in visible_items
+                    if (to_utc(item.updated_at), item.id) < cursor_key
+                ]
+            has_more = len(visible_items) > page_limit
+            page_items = visible_items[:page_limit]
+            next_cursor = (
+                encode_thread_cursor(page_items[-1].updated_at, page_items[-1].id)
+                if has_more and page_items
+                else None
+            )
+            return WorkThreadListResponse(
+                pending=[item for item in page_items if item.status == "pending"],
+                pinned=[],
+                recent=[item for item in page_items if item.status != "pending"],
+                next_cursor=next_cursor,
+                has_more=has_more,
+            )
 
+        pinned_items = [item for item in visible_items if item.is_pinned]
+        pending_items = [item for item in visible_items if item.status == "pending"]
+        regular_items = [
+            item for item in visible_items if not item.is_pinned and item.status != "pending"
+        ]
+
+        pinned_items.sort(
+            key=lambda item: (
+                to_utc(item.pinned_at) if item.pinned_at is not None else to_utc(item.updated_at),
+                to_utc(item.updated_at),
+                item.id,
+            ),
+            reverse=True,
+        )
         pending_items.sort(
             key=lambda item: (
                 0 if item.is_pinned else 1,
@@ -190,15 +319,39 @@ class WorkspaceService:
                 item.id,
             )
         )
-        recent_items.sort(
-            key=lambda item: (
-                0 if item.is_pinned else 1,
-                -to_utc(item.pinned_at).timestamp() if item.pinned_at is not None else 0.0,
-                -to_utc(item.updated_at).timestamp(),
-                item.id,
-            )
+        regular_items.sort(
+            key=lambda item: (to_utc(item.updated_at), item.id),
+            reverse=True,
         )
-        return WorkThreadListResponse(pending=pending_items, recent=recent_items)
+        if cursor_key is not None:
+            regular_items = [
+                item
+                for item in regular_items
+                if (to_utc(item.updated_at), item.id) < cursor_key
+            ]
+
+        has_more = len(regular_items) > page_limit
+        page_recent = regular_items[:page_limit]
+        next_cursor = (
+            encode_thread_cursor(page_recent[-1].updated_at, page_recent[-1].id)
+            if has_more and page_recent
+            else None
+        )
+        if cursor_key is not None:
+            return WorkThreadListResponse(
+                pending=[],
+                pinned=[],
+                recent=page_recent,
+                next_cursor=next_cursor,
+                has_more=has_more,
+            )
+        return WorkThreadListResponse(
+            pending=pending_items,
+            pinned=pinned_items,
+            recent=page_recent,
+            next_cursor=next_cursor,
+            has_more=has_more,
+        )
 
     async def create_copilot_thread(
         self,

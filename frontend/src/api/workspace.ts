@@ -23,17 +23,34 @@ export const COPILOT_STARTERS: readonly string[] = [
   "今天还有哪些高危争议或拦截事项需要优先拍板？",
 ];
 
+export interface FetchWorkspaceThreadsOptions {
+  cursor?: string | null;
+  limit?: number;
+}
+
 export async function fetchWorkspaceThreads(
   query?: string,
   view: ThreadListView = "active",
+  options?: FetchWorkspaceThreadsOptions,
 ): Promise<ApiResult<WorkThreadListResponse>> {
   const trimmed = query?.trim();
-  const queryParams: { q?: string; view?: ThreadListView } = {};
+  const queryParams: {
+    q?: string;
+    view?: ThreadListView;
+    cursor?: string;
+    limit?: number;
+  } = {};
   if (trimmed) {
     queryParams.q = trimmed;
   }
   if (view !== "active") {
     queryParams.view = view;
+  }
+  if (options?.cursor) {
+    queryParams.cursor = options.cursor;
+  }
+  if (typeof options?.limit === "number") {
+    queryParams.limit = options.limit;
   }
   const { data, error, response } = await apiClient.GET("/api/v1/workspace/threads", {
     credentials: "include",

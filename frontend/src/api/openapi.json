@@ -2497,13 +2497,36 @@
       },
       "WorkThreadListResponse": {
         "additionalProperties": false,
-        "description": "按角色作用域筛选的工作会话列表，分为待办与近期两组。",
+        "description": "按角色作用域筛选的工作会话列表，支持置顶、待办、常规游标分页与检索片段。",
         "properties": {
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
           "pending": {
             "items": {
               "$ref": "#/components/schemas/WorkThreadSummary"
             },
             "title": "Pending",
+            "type": "array"
+          },
+          "pinned": {
+            "items": {
+              "$ref": "#/components/schemas/WorkThreadSummary"
+            },
+            "title": "Pinned",
             "type": "array"
           },
           "recent": {
@@ -2673,6 +2696,17 @@
             "default": false,
             "title": "Is Pinned",
             "type": "boolean"
+          },
+          "match_snippet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match Snippet"
           },
           "pinned_at": {
             "anyOf": [
@@ -3633,7 +3667,7 @@
         "operationId": "listWorkspaceThreads",
         "parameters": [
           {
-            "description": "Case-insensitive substring filter on title and subtitle",
+            "description": "Case-insensitive pg_trgm search across titles, custom title, subtitle, and message content",
             "in": "query",
             "name": "q",
             "required": false,
@@ -3646,7 +3680,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Case-insensitive substring filter on title and subtitle",
+              "description": "Case-insensitive pg_trgm search across titles, custom title, subtitle, and message content",
               "title": "Q"
             }
           },
@@ -3664,6 +3698,38 @@
               ],
               "title": "View",
               "type": "string"
+            }
+          },
+          {
+            "description": "Base64url JSON pagination cursor ({updated_at, id}) from previous page",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Base64url JSON pagination cursor ({updated_at, id}) from previous page",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Maximum number of regular threads returned per page (1-100)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "description": "Maximum number of regular threads returned per page (1-100)",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
             }
           }
         ],
