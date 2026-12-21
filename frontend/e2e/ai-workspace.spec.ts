@@ -518,4 +518,29 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
     await expect(specialistRow).toContainText(originalTitle);
     await expect(specialistRow).not.toContainText("风控重点复核工单");
   });
+
+  // 工单 #41：新对话首轮发送后，后台 FAST 档异步提炼标题并无需刷新平滑更新侧栏与画布标题
+  test("8. First-Turn Auto Title Refinement Smoothly Updates Sidebar and Header Without Reload", async ({
+    page,
+  }) => {
+    await loginAsStaff(page, CASE_SPECIALIST_ACCOUNT, CASE_SPECIALIST_PASSWORD);
+
+    await page.getByTestId("new-chat-btn").click();
+    await expect(page.getByTestId("copilot-empty-state")).toBeVisible();
+
+    await page
+      .getByTestId("workspace-composer-input")
+      .fill("帮我审一下这段招聘启事：限35岁以下男性，入职押3天工资，日薪220元");
+    await page.getByTestId("workspace-composer-send").click();
+
+    await expect(page).toHaveURL(/\/threads\/WT-[a-zA-Z0-9-]+$/);
+    const createdThreadId = new URL(page.url()).pathname.replace(/^\/threads\//, "");
+
+    // 不手动刷新页面，等待后台提炼标题平滑同步至画布标题栏与侧栏条目
+    await expect(page.getByTestId("copilot-draft-card")).toBeVisible();
+    await expect(page.getByTestId("thread-detail-title")).toHaveText("招聘启事合规风险预审");
+    await expect(page.getByTestId(`thread-row-${createdThreadId}`)).toContainText(
+      "招聘启事合规风险预审",
+    );
+  });
 });

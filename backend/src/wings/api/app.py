@@ -63,6 +63,7 @@ from wings.platform.workspace import (
     AgUiRunService,
     CopilotSessionService,
     StaffAuthService,
+    ThreadTitleService,
     WorkspaceActionService,
     WorkspaceService,
 )
@@ -209,11 +210,16 @@ def create_app(
 
     lifespan_state: dict[
         str,
-        AsyncEngine | async_sessionmaker[AsyncSession] | WorkflowDependencies | None,
+        AsyncEngine
+        | async_sessionmaker[AsyncSession]
+        | WorkflowDependencies
+        | ThreadTitleService
+        | None,
     ] = {
         "engine": None,
         "session_factory": None,
         "workflow_deps": None,
+        "title_service": None,
     }
 
     def get_session_factory() -> async_sessionmaker[AsyncSession]:
@@ -274,12 +280,24 @@ def create_app(
             keepalive_seconds=ag_ui_keepalive_seconds,
         )
 
+    def get_title_service() -> ThreadTitleService:
+        existing = lifespan_state["title_service"]
+        if isinstance(existing, ThreadTitleService):
+            return existing
+        service = ThreadTitleService(
+            session_factory=get_session_factory(),
+            get_workflow_deps=get_workflow_deps,
+        )
+        lifespan_state["title_service"] = service
+        return service
+
     def get_copilot_service() -> CopilotSessionService:
         return CopilotSessionService(
             session_factory=get_session_factory(),
             work_item_registry=work_item_registry,
             get_workflow_deps=get_workflow_deps,
             copilot_runner=run_internal_copilot_turn,
+            title_service=get_title_service(),
             keepalive_seconds=ag_ui_keepalive_seconds,
         )
 
@@ -313,15 +331,24 @@ def create_app(
         finally:
             await engine.dispose()
 
+    def _pop_title_service() -> ThreadTitleService | None:
+        existing = lifespan_state["title_service"]
+        lifespan_state["title_service"] = None
+        return existing if isinstance(existing, ThreadTitleService) else None
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         engine = create_async_engine(effective_settings.database_url, pool_pre_ping=True)
         lifespan_state["engine"] = engine
         lifespan_state["session_factory"] = async_sessionmaker(engine, expire_on_commit=False)
         lifespan_state["workflow_deps"] = None
+        lifespan_state["title_service"] = None
         try:
             yield
         finally:
+            active_title_service = _pop_title_service()
+            if active_title_service is not None:
+                await active_title_service.drain_or_cancel()
             lifespan_state["workflow_deps"] = None
             lifespan_state["session_factory"] = None
             lifespan_state["engine"] = None
