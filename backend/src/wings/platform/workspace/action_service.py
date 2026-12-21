@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import uuid
 from collections.abc import AsyncIterator, Callable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast
 
@@ -34,6 +36,7 @@ from wings.platform.hitl.work_item import WorkItemRegistry
 from wings.platform.workspace.models import WorkThread, WorkThreadMessage
 from wings.platform.workspace.plugin import (
     ThreadCommandRunner,
+    WorkItemCommandContext,
     WorkItemWorkspacePlugin,
 )
 from wings.platform.workspace.principal import StaffPrincipal
@@ -42,9 +45,11 @@ from wings.platform.workspace.projection import (
     parse_entity_thread_id,
     truncate_text,
 )
+from wings.platform.workspace.run_manager import ActiveThreadRun, ActiveThreadRunManager
 from wings.platform.workspace.schemas import (
     ConfirmWorkThreadRequest,
     SendThreadMessageRequest,
+    ThreadCommandResult,
     WorkspaceThreadMutationResponse,
     WorkThreadDetail,
 )
@@ -124,6 +129,27 @@ def translate_ag_ui_event_to_progress(
     return None
 
 
+_STOPPED_EMPTY_PLACEHOLDER = "（已停止生成）"
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedThreadCommand:
+    """线程对话指令执行前已完成权限校验与上下文加载的快照。"""
+
+    current_detail: WorkThreadDetail
+    entity_type: Literal["Ticket", "ComplianceReview"]
+    entity_id: str
+    canonical_thread_id: str
+    cmd_ctx: WorkItemCommandContext
+    has_pending_approval: bool
+    is_closed: bool
+    current_draft: str | None
+    existing_citations: list[EvidenceCitation]
+    history: list[dict[str, str]]
+    sent_summary: str | None
+
+
 class WorkspaceActionService:
     """工作会话确认（HITL 委托执行）与人类可读 SSE 进度流服务。"""
 
@@ -134,12 +160,14 @@ class WorkspaceActionService:
         work_item_registry: WorkItemRegistry,
         get_workflow_deps: Callable[[], WorkflowDependencies] | None = None,
         thread_command_runner: ThreadCommandRunner | None = None,
+        run_manager: ActiveThreadRunManager | None = None,
         keepalive_seconds: float = DEFAULT_KEEPALIVE_SECONDS,
     ) -> None:
         self._session_factory = session_factory
         self._work_item_registry = work_item_registry
         self._get_workflow_deps = get_workflow_deps
         self._thread_command_runner = thread_command_runner
+        self._run_manager = run_manager or ActiveThreadRunManager()
         self._keepalive_seconds = keepalive_seconds
 
     def _require_workspace_plugin(self, entity_type: str) -> WorkItemWorkspacePlugin:
@@ -329,18 +357,14 @@ class WorkspaceActionService:
             thread_id=canonical_thread_id,
         )
 
-    async def send_thread_message(
+    async def _prepare_thread_command(
         self,
         *,
         staff: StaffPrincipal,
         thread_id: str,
-        payload: SendThreadMessageRequest,
-        on_progress: ProgressCallback | None = None,
-        on_delta: DeltaCallback | None = None,
-        on_step: StepEventCallback | None = None,
-    ) -> WorkspaceThreadMutationResponse:
-        """编排服务工单或合规预审单上的自然语言「对话即操作」指令。"""
-        cleaned_content = payload.content.strip()
+        raw_content: str,
+    ) -> tuple[str, _PreparedThreadCommand]:
+        cleaned_content = raw_content.strip()
         if not cleaned_content:
             raise DomainValidationError("消息内容不能为空")
         if self._get_workflow_deps is None or self._thread_command_runner is None:
@@ -428,83 +452,134 @@ class WorkspaceActionService:
             for m in current_detail.messages
             if m.sender in ("user", "ai", "incoming")
         ]
-
-        deps = self._get_workflow_deps()
-        trace_collector = TraceStepCollector()
-
-        async def _capture_step(event: dict[str, Any]) -> None:
-            trace_collector.record(event)
-            if on_step is not None:
-                await on_step(event)
-
-        cmd_result = await self._thread_command_runner(
-            deps=deps,
-            staff_role=staff.role,
+        prepared = _PreparedThreadCommand(
+            current_detail=current_detail,
             entity_type=entity_type,
             entity_id=entity_id,
-            thread_status=current_detail.status,
-            risk_level=RiskLevel(
-                current_detail.risk_level
-                if current_detail.risk_level in ("low", "medium", "high")
-                else "medium"
-            ),
-            is_read_only=bool(current_detail.read_only_reason),
-            read_only_reason=current_detail.read_only_reason,
+            canonical_thread_id=canonical_thread_id,
+            cmd_ctx=cmd_ctx,
             has_pending_approval=has_pending_approval,
             is_closed=is_closed,
             current_draft=current_draft,
             existing_citations=existing_citations,
-            known_names=cmd_ctx.known_names,
-            user_message=cleaned_content,
             history=history,
-            worker_id=cmd_ctx.worker_id,
-            client_id=cmd_ctx.client_id,
-            city_code=cmd_ctx.city_code,
-            settlement_batch_code=cmd_ctx.settlement_batch_code,
             sent_summary=(
                 latest_outbound.content if latest_outbound else current_detail.sent_summary
             ),
-            thread_id=canonical_thread_id,
-            on_progress=on_progress,
-            on_delta=on_delta,
-            on_step=_capture_step,
         )
-        trace_json = sanitize_trace_for_persistence(
-            trace_collector.steps,
-            duration_seconds=trace_collector.elapsed_seconds(),
-            finish_reason="completed",
-            redactor=PiiRedactor(),
-            known_names=cmd_ctx.known_names,
-        )
+        return cleaned_content, prepared
 
+    async def _ensure_wt_and_persist_command_user_msg(
+        self,
+        *,
+        staff: StaffPrincipal,
+        prepared: _PreparedThreadCommand,
+        raw_content: str,
+    ) -> str:
+        """确保业务会话 `WorkThread` 行存在并先行原子落盘脱敏用户指令。"""
         now = datetime.now(tz=UTC)
-        ai_created_at = now + timedelta(milliseconds=1)
+        user_msg_id = f"WTM-{uuid.uuid4().hex[:12]}"
+        redacted_content = PiiRedactor().redact_text(
+            raw_content, known_names=prepared.cmd_ctx.known_names
+        )
+        current_detail = prepared.current_detail
 
         async with self._session_factory() as session, session.begin():
             wt = (
                 await session.execute(
                     select(WorkThread)
                     .where(
-                        WorkThread.entity_type == entity_type,
-                        WorkThread.entity_id == entity_id,
+                        WorkThread.entity_type == prepared.entity_type,
+                        WorkThread.entity_id == prepared.entity_id,
                     )
                     .with_for_update()
                 )
             ).scalar_one_or_none()
             if wt is None:
                 wt = WorkThread(
-                    id=canonical_thread_id,
-                    category=entity_type,
-                    entity_type=entity_type,
-                    entity_id=entity_id,
+                    id=prepared.canonical_thread_id,
+                    category=prepared.entity_type,
+                    entity_type=prepared.entity_type,
+                    entity_id=prepared.entity_id,
                     owner_staff_id=None,
                     assigned_role=(
                         current_detail.assigned_role.value
                         if current_detail.assigned_role is not None
                         else staff.role.value
                     ),
-                    title=current_detail.title or cmd_ctx.title_hint,
-                    subtitle=truncate_text(current_detail.subtitle or cmd_ctx.subtitle_hint),
+                    title=current_detail.title or prepared.cmd_ctx.title_hint,
+                    subtitle=truncate_text(
+                        current_detail.subtitle or prepared.cmd_ctx.subtitle_hint
+                    ),
+                    status=current_detail.status,
+                    risk_level=(
+                        current_detail.risk_level
+                        if current_detail.risk_level in ("low", "medium", "high", "neutral")
+                        else "medium"
+                    ),
+                    created_at=now,
+                    updated_at=now,
+                )
+                session.add(wt)
+                await session.flush()
+            else:
+                wt.updated_at = now
+
+            session.add(
+                WorkThreadMessage(
+                    id=user_msg_id,
+                    thread_id=wt.id,
+                    sender_type="user",
+                    sender_name=staff.display_name,
+                    content=redacted_content,
+                    fact_card_json=None,
+                    evidence_json=None,
+                    action_confirm_json=None,
+                    created_at=now,
+                )
+            )
+        return user_msg_id
+
+    async def _persist_thread_command_turn(
+        self,
+        *,
+        staff: StaffPrincipal,
+        prepared: _PreparedThreadCommand,
+        cmd_result: ThreadCommandResult,
+        trace_json: dict[str, Any] | None,
+        existing_user_message_id: str | None = None,
+    ) -> WorkspaceThreadMutationResponse:
+        now = datetime.now(tz=UTC)
+        ai_created_at = now + timedelta(milliseconds=1)
+        current_detail = prepared.current_detail
+
+        async with self._session_factory() as session, session.begin():
+            wt = (
+                await session.execute(
+                    select(WorkThread)
+                    .where(
+                        WorkThread.entity_type == prepared.entity_type,
+                        WorkThread.entity_id == prepared.entity_id,
+                    )
+                    .with_for_update()
+                )
+            ).scalar_one_or_none()
+            if wt is None:
+                wt = WorkThread(
+                    id=prepared.canonical_thread_id,
+                    category=prepared.entity_type,
+                    entity_type=prepared.entity_type,
+                    entity_id=prepared.entity_id,
+                    owner_staff_id=None,
+                    assigned_role=(
+                        current_detail.assigned_role.value
+                        if current_detail.assigned_role is not None
+                        else staff.role.value
+                    ),
+                    title=current_detail.title or prepared.cmd_ctx.title_hint,
+                    subtitle=truncate_text(
+                        current_detail.subtitle or prepared.cmd_ctx.subtitle_hint
+                    ),
                     status=current_detail.status,
                     risk_level=(
                         current_detail.risk_level
@@ -525,8 +600,8 @@ class WorkspaceActionService:
                         await session.execute(
                             select(ApprovalRequest)
                             .where(
-                                ApprovalRequest.entity_type == entity_type,
-                                ApprovalRequest.entity_id == entity_id,
+                                ApprovalRequest.entity_type == prepared.entity_type,
+                                ApprovalRequest.entity_id == prepared.entity_id,
                             )
                             .order_by(
                                 ApprovalRequest.turn_no.desc(),
@@ -572,19 +647,30 @@ class WorkspaceActionService:
                     "_meta": dict(cmd_result.action_confirm.meta),
                 }
 
-            session.add(
-                WorkThreadMessage(
-                    id=f"WTM-{uuid.uuid4().hex[:12]}",
-                    thread_id=wt.id,
-                    sender_type="user",
-                    sender_name=staff.display_name,
-                    content=cmd_result.redacted_user_message,
-                    fact_card_json=None,
-                    evidence_json=None,
-                    action_confirm_json=None,
-                    created_at=now,
+            if existing_user_message_id is not None:
+                locked_user_msg = (
+                    await session.execute(
+                        select(WorkThreadMessage).where(
+                            WorkThreadMessage.id == existing_user_message_id
+                        )
+                    )
+                ).scalar_one_or_none()
+                if locked_user_msg is not None:
+                    locked_user_msg.content = cmd_result.redacted_user_message
+            else:
+                session.add(
+                    WorkThreadMessage(
+                        id=f"WTM-{uuid.uuid4().hex[:12]}",
+                        thread_id=wt.id,
+                        sender_type="user",
+                        sender_name=staff.display_name,
+                        content=cmd_result.redacted_user_message,
+                        fact_card_json=None,
+                        evidence_json=None,
+                        action_confirm_json=None,
+                        created_at=now,
+                    )
                 )
-            )
             session.add(
                 WorkThreadMessage(
                     id=f"WTM-{uuid.uuid4().hex[:12]}",
@@ -608,10 +694,131 @@ class WorkspaceActionService:
                 )
             )
 
-        refreshed = await workspace_service.get_thread_detail(
-            staff=staff, thread_id=canonical_thread_id
+        refreshed = await self._workspace_service().get_thread_detail(
+            staff=staff, thread_id=prepared.canonical_thread_id
         )
         return WorkspaceThreadMutationResponse(thread=refreshed)
+
+    async def _persist_thread_command_stopped_turn(
+        self,
+        *,
+        staff: StaffPrincipal,
+        prepared: _PreparedThreadCommand,
+        run: ActiveThreadRun,
+    ) -> dict[str, Any]:
+        """显式停止业务事项指令时，以独立短事务落盘半截回复与 `stopped` 终态轨迹。"""
+        now = datetime.now(tz=UTC)
+        partial_text = run.redacted_partial_text() or _STOPPED_EMPTY_PLACEHOLDER
+        trace_json = run.build_trace_json(finish_reason="stopped")
+
+        async with self._session_factory() as session, session.begin():
+            wt = (
+                await session.execute(
+                    select(WorkThread)
+                    .where(
+                        WorkThread.entity_type == prepared.entity_type,
+                        WorkThread.entity_id == prepared.entity_id,
+                    )
+                    .with_for_update()
+                )
+            ).scalar_one_or_none()
+            if wt is not None:
+                wt.updated_at = now
+                session.add(
+                    WorkThreadMessage(
+                        id=f"WTM-{uuid.uuid4().hex[:12]}",
+                        thread_id=wt.id,
+                        sender_type="ai",
+                        sender_name="Wings 助手",
+                        content=partial_text,
+                        fact_card_json=None,
+                        evidence_json=None,
+                        action_confirm_json=None,
+                        trace_json=trace_json,
+                        created_at=now,
+                    )
+                )
+
+        refreshed = await self._workspace_service().get_thread_detail(
+            staff=staff, thread_id=prepared.canonical_thread_id
+        )
+        return {
+            "type": "done",
+            "stopped": True,
+            "finish_reason": "stopped",
+            "thread": refreshed.model_dump(mode="json"),
+        }
+
+    async def send_thread_message(
+        self,
+        *,
+        staff: StaffPrincipal,
+        thread_id: str,
+        payload: SendThreadMessageRequest,
+        on_progress: ProgressCallback | None = None,
+        on_delta: DeltaCallback | None = None,
+        on_step: StepEventCallback | None = None,
+    ) -> WorkspaceThreadMutationResponse:
+        """编排服务工单或合规预审单上的自然语言「对话即操作」指令。"""
+        cleaned_content, prepared = await self._prepare_thread_command(
+            staff=staff,
+            thread_id=thread_id,
+            raw_content=payload.content,
+        )
+        assert self._get_workflow_deps is not None
+        assert self._thread_command_runner is not None
+        deps = self._get_workflow_deps()
+        trace_collector = TraceStepCollector()
+
+        async def _capture_step(event: dict[str, Any]) -> None:
+            trace_collector.record(event)
+            if on_step is not None:
+                await on_step(event)
+
+        current_detail = prepared.current_detail
+        cmd_result = await self._thread_command_runner(
+            deps=deps,
+            staff_role=staff.role,
+            entity_type=prepared.entity_type,
+            entity_id=prepared.entity_id,
+            thread_status=current_detail.status,
+            risk_level=RiskLevel(
+                current_detail.risk_level
+                if current_detail.risk_level in ("low", "medium", "high")
+                else "medium"
+            ),
+            is_read_only=bool(current_detail.read_only_reason),
+            read_only_reason=current_detail.read_only_reason,
+            has_pending_approval=prepared.has_pending_approval,
+            is_closed=prepared.is_closed,
+            current_draft=prepared.current_draft,
+            existing_citations=prepared.existing_citations,
+            known_names=prepared.cmd_ctx.known_names,
+            user_message=cleaned_content,
+            history=prepared.history,
+            worker_id=prepared.cmd_ctx.worker_id,
+            client_id=prepared.cmd_ctx.client_id,
+            city_code=prepared.cmd_ctx.city_code,
+            settlement_batch_code=prepared.cmd_ctx.settlement_batch_code,
+            sent_summary=prepared.sent_summary,
+            thread_id=prepared.canonical_thread_id,
+            on_progress=on_progress,
+            on_delta=on_delta,
+            on_step=_capture_step,
+        )
+        trace_json = sanitize_trace_for_persistence(
+            trace_collector.steps,
+            duration_seconds=trace_collector.elapsed_seconds(),
+            finish_reason="completed",
+            redactor=PiiRedactor(),
+            known_names=prepared.cmd_ctx.known_names,
+        )
+        return await self._persist_thread_command_turn(
+            staff=staff,
+            prepared=prepared,
+            cmd_result=cmd_result,
+            trace_json=trace_json,
+        )
 
     async def prepare_thread_message_stream(
         self,
@@ -620,68 +827,126 @@ class WorkspaceActionService:
         thread_id: str,
         payload: SendThreadMessageRequest,
     ) -> AsyncIterator[str]:
-        """前置校验工作会话指令并返回产出 progress、delta 与 done 帧的 SSE 流。"""
-        cleaned_content = payload.content.strip()
-        if not cleaned_content:
-            raise DomainValidationError("消息内容不能为空")
-        if self._get_workflow_deps is None or self._thread_command_runner is None:
-            raise ServiceUnavailableError("Workflow dependencies unavailable")
+        """前置校验工作会话指令与并发上限、先行落盘提问，并返回解耦的 SSE 订阅流。"""
+        cleaned_content, prepared = await self._prepare_thread_command(
+            staff=staff,
+            thread_id=thread_id,
+            raw_content=payload.content,
+        )
+        canonical_thread_id = prepared.canonical_thread_id
+        self._run_manager.check_can_start(thread_id=canonical_thread_id, staff_id=staff.id)
+        user_message_id = await self._ensure_wt_and_persist_command_user_msg(
+            staff=staff,
+            prepared=prepared,
+            raw_content=cleaned_content,
+        )
+        assert self._get_workflow_deps is not None
+        assert self._thread_command_runner is not None
+        deps = self._get_workflow_deps()
+        command_runner = self._thread_command_runner
+        current_detail = prepared.current_detail
 
-        workspace_service = self._workspace_service()
-        current_detail = await workspace_service.get_thread_detail(staff=staff, thread_id=thread_id)
-        if (
-            current_detail.category == "Copilot"
-            or current_detail.entity_type not in ("Ticket", "ComplianceReview")
-            or not current_detail.entity_id
-        ):
-            raise InvalidOperationError("仅服务工单或合规预审会话支持对话操作指令")
-
-        async def _event_stream() -> AsyncIterator[str]:
-            queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
-
+        async def _runner(run: ActiveThreadRun) -> None:
             async def _on_progress(text: str) -> None:
-                await queue.put({"type": "progress", "text": text})
+                run.emit_progress(text)
 
             async def _on_step(event: dict[str, Any]) -> None:
-                await queue.put(event)
+                run.emit_step(event)
 
             async def _on_delta(text: str) -> None:
-                await queue.put({"type": "delta", "text": text})
+                run.emit_delta(text)
 
-            async def _runner() -> None:
-                try:
-                    resp = await self.send_thread_message(
-                        staff=staff,
-                        thread_id=thread_id,
-                        payload=payload,
-                        on_progress=_on_progress,
-                        on_delta=_on_delta,
-                        on_step=_on_step,
-                    )
-                    await queue.put(
-                        {
-                            "type": "done",
-                            "thread": resp.thread.model_dump(mode="json"),
-                        }
-                    )
-                except WingsError as exc:
-                    await queue.put({"type": "error", "message": exc.message})
-                except Exception:
-                    await queue.put({"type": "error", "message": "处理指令中断，请稍后重试"})
-                finally:
-                    await queue.put(None)
+            try:
+                cmd_result = await command_runner(
+                    deps=deps,
+                    staff_role=staff.role,
+                    entity_type=prepared.entity_type,
+                    entity_id=prepared.entity_id,
+                    thread_status=current_detail.status,
+                    risk_level=RiskLevel(
+                        current_detail.risk_level
+                        if current_detail.risk_level in ("low", "medium", "high")
+                        else "medium"
+                    ),
+                    is_read_only=bool(current_detail.read_only_reason),
+                    read_only_reason=current_detail.read_only_reason,
+                    has_pending_approval=prepared.has_pending_approval,
+                    is_closed=prepared.is_closed,
+                    current_draft=prepared.current_draft,
+                    existing_citations=prepared.existing_citations,
+                    known_names=prepared.cmd_ctx.known_names,
+                    user_message=cleaned_content,
+                    history=prepared.history,
+                    worker_id=prepared.cmd_ctx.worker_id,
+                    client_id=prepared.cmd_ctx.client_id,
+                    city_code=prepared.cmd_ctx.city_code,
+                    settlement_batch_code=prepared.cmd_ctx.settlement_batch_code,
+                    sent_summary=prepared.sent_summary,
+                    thread_id=canonical_thread_id,
+                    on_progress=_on_progress,
+                    on_delta=_on_delta,
+                    on_step=_on_step,
+                )
+                trace_json = run.build_trace_json(finish_reason="completed")
+                resp = await self._persist_thread_command_turn(
+                    staff=staff,
+                    prepared=prepared,
+                    cmd_result=cmd_result,
+                    trace_json=trace_json,
+                    existing_user_message_id=user_message_id,
+                )
+                run.broadcast(
+                    {
+                        "type": "done",
+                        "thread": resp.thread.model_dump(mode="json"),
+                    }
+                )
+            except asyncio.CancelledError:
+                if run.stop_requested:
+                    try:
+                        stopped_evt = await asyncio.shield(
+                            self._persist_thread_command_stopped_turn(
+                                staff=staff,
+                                prepared=prepared,
+                                run=run,
+                            )
+                        )
+                        run.broadcast(stopped_evt)
+                    except Exception:
+                        logger.exception(
+                            "Failed to persist stopped command turn for thread %s",
+                            canonical_thread_id,
+                        )
+                        run.broadcast(
+                            {"type": "error", "message": "停止生成后保存进度失败，请刷新确认"}
+                        )
+                raise
+            except WingsError as exc:
+                run.broadcast({"type": "error", "message": exc.message})
+            except Exception:
+                logger.exception(
+                    "ThreadCommand background run failed for thread %s",
+                    canonical_thread_id,
+                )
+                run.broadcast({"type": "error", "message": "处理指令中断，请稍后重试"})
 
-            task = asyncio.create_task(_runner())
+        _run, initial_queue = self._run_manager.start_run(
+            thread_id=canonical_thread_id,
+            staff_id=staff.id,
+            user_message_id=user_message_id,
+            coro_factory=_runner,
+            known_names=tuple(prepared.cmd_ctx.known_names),
+        )
+
+        async def _event_stream() -> AsyncIterator[str]:
             try:
                 async for chunk in stream_ag_ui_sse(
-                    queue, keepalive_seconds=self._keepalive_seconds
+                    initial_queue, keepalive_seconds=self._keepalive_seconds
                 ):
                     yield chunk
             finally:
-                if not task.done():
-                    task.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await task
+                # 断开 SSE 连接仅解除订阅，不取消后台运行任务
+                self._run_manager.unsubscribe(canonical_thread_id, initial_queue)
 
         return _event_stream()
 

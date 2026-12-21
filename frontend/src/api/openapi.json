@@ -2372,6 +2372,11 @@
             "title": "Is Pinned",
             "type": "boolean"
           },
+          "is_running": {
+            "default": false,
+            "title": "Is Running",
+            "type": "boolean"
+          },
           "messages": {
             "items": {
               "$ref": "#/components/schemas/WorkThreadMessageView"
@@ -2705,6 +2710,11 @@
           "is_pinned": {
             "default": false,
             "title": "Is Pinned",
+            "type": "boolean"
+          },
+          "is_running": {
+            "default": false,
+            "title": "Is Running",
             "type": "boolean"
           },
           "match_snippet": {
@@ -4189,6 +4199,92 @@
           }
         },
         "summary": "Stream progress, reply deltas, and final WorkThreadDetail for thread commands",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/api/v1/workspace/threads/{thread_id}/run/stop": {
+      "post": {
+        "operationId": "stopWorkspaceThreadRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkThreadDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Explicitly stop an active background run and persist partial reply with stopped trace",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/api/v1/workspace/threads/{thread_id}/run/stream": {
+      "get": {
+        "operationId": "reconnectWorkspaceThreadRunStream",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {}
+            },
+            "description": "Replayed progress steps and partial text followed by live delta and done frames."
+          },
+          "404": {
+            "description": "No active background run for the given WorkThread."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reconnect to an active background run, replay steps/partial text, and continue SSE",
         "tags": [
           "workspace"
         ]

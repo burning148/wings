@@ -32,6 +32,7 @@ from wings.shared.errors import (
     IdempotencyConflictError,
     InvalidOperationError,
     ServiceUnavailableError,
+    TooManyRequestsError,
     WingsError,
 )
 from wings.shared.idempotency import IdempotencyKey
@@ -76,5 +77,6 @@ __all__ = [
     "RiskLevel",
     "ServiceUnavailableError",
     "TicketStatus",
+    "TooManyRequestsError",
     "WingsError",
 ]

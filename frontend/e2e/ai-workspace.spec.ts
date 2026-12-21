@@ -682,4 +682,348 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
       expect(canvasText).not.toContain(forbidden.toLowerCase());
     }
   });
+
+  // 工单 #40：多会话后台运行态微动效、切走不中止且切回自动重连续看、显式点击停止保留半截回复
+  test("10. Background Run Indicator, Switch-Away Without Stop, Reconnect Replay, and Explicit Stop Persistence", async ({
+    page,
+  }) => {
+    await loginAsStaff(page, CASE_SPECIALIST_ACCOUNT, CASE_SPECIALIST_PASSWORD);
+
+    // 创建一个真实 Copilot 会话用于验证切走后台运行与重连续看
+    const createAResp = await page.request.post("/api/v1/workspace/threads", {
+      data: { title: "后台并行测试会话" },
+    });
+    expect(createAResp.status()).toBe(201);
+    const threadA = (await createAResp.json()) as {
+      id: string;
+      category: string;
+      status: string;
+      risk_level: string;
+      risk_label: string;
+      created_at: string;
+      updated_at: string;
+      updated_at_label: string;
+      title: string;
+      subtitle: string;
+    };
+
+    const stopCallsForA: string[] = [];
+    let streamAReconnected = false;
+
+    await page.route(`**/api/v1/workspace/threads/${threadA.id}/run/stop`, async (route) => {
+      stopCallsForA.push(route.request().url());
+      await route.continue();
+    });
+
+    // 通过轻量 fetch 模拟保持打开的 SSE，避免 Playwright fulfill 提前 buffered 结束
+    await page.addInitScript(
+      ({ targetId }) => {
+        const win = globalThis as unknown as {
+          fetch: typeof fetch;
+          sessionStorage: { getItem: (key: string) => string | null };
+        };
+        const origFetch = win.fetch.bind(win);
+        const enc = new TextEncoder();
+        const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+        const storeKey = "__wings_e2e_stopped_thread__";
+
+        win.fetch = async (input, init) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          const method = (init?.method ?? "GET").toUpperCase();
+
+          // 会话 A 初始流式发送：先发步骤和前半段 delta，然后保持悬挂等待切走
+          if (method === "POST" && url.includes(`/api/v1/workspace/copilot/${targetId}/messages/stream`)) {
+            const stream = new ReadableStream({
+              async start(ctrl) {
+                ctrl.enqueue(
+                  enc.encode(
+                    `data: ${JSON.stringify({
+                      type: "progress",
+                      text: "正在核对零工考勤明细…",
+                      step_id: "bg-1",
+                      status: "running",
+                      kind: "tool",
+                    })}\n\n`,
+                  ),
+                );
+                ctrl.enqueue(
+                  enc.encode(
+                    `data: ${JSON.stringify({
+                      type: "delta",
+                      text: "前半段核查内容已生成，",
+                    })}\n\n`,
+                  ),
+                );
+                await sleep(15000);
+                try {
+                  ctrl.close();
+                } catch {
+                  // 已被切换中止
+                }
+              },
+            });
+            return new Response(stream, {
+              status: 200,
+              headers: { "Content-Type": "text/event-stream" },
+            });
+          }
+
+          // 会话 A 切回重连：先回放步骤与前半段，再续推后半段与 done
+          if (method === "GET" && url.includes(`/api/v1/workspace/threads/${targetId}/run/stream`)) {
+            const nowIso = new Date().toISOString();
+            const stream = new ReadableStream({
+              async start(ctrl) {
+                ctrl.enqueue(
+                  enc.encode(
+                    `data: ${JSON.stringify({
+                      type: "progress",
+                      text: "正在核对零工考勤明细…",
+                      step_id: "bg-1",
+                      status: "done",
+                      kind: "tool",
+                    })}\n\n`,
+                  ),
+                );
+                ctrl.enqueue(
+                  enc.encode(
+                    `data: ${JSON.stringify({
+                      type: "delta",
+                      text: "前半段核查内容已生成，",
+                    })}\n\n`,
+                  ),
+                );
+                await sleep(150);
+                ctrl.enqueue(
+                  enc.encode(
+                    `data: ${JSON.stringify({
+                      type: "delta",
+                      text: "后半段核查结论已补充完成。",
+                    })}\n\n`,
+                  ),
+                );
+                ctrl.enqueue(
+                  enc.encode(
+                    `data: ${JSON.stringify({
+                      type: "done",
+                      thread: {
+                        id: targetId,
+                        category: "Copilot",
+                        entity_type: null,
+                        entity_id: null,
+                        owner_staff_id: "STAFF-CS-001",
+                        assigned_role: "CaseSpecialist",
+                        title: "后台并行测试会话",
+                        subtitle: "已完成核查",
+                        status: "chatting",
+                        risk_level: "neutral",
+                        risk_label: "自由对话",
+                        created_at: nowIso,
+                        updated_at: nowIso,
+                        updated_at_label: "刚刚",
+                        is_running: false,
+                        messages: [
+                          {
+                            id: "e2e-u-1",
+                            sender: "user",
+                            sender_name: "林晓",
+                            timestamp: "刚刚",
+                            text: "查一下后台并行核查任务",
+                            created_at: nowIso,
+                          },
+                          {
+                            id: "e2e-a-1",
+                            sender: "ai",
+                            sender_name: "Wings 助手",
+                            timestamp: "刚刚",
+                            text: "前半段核查内容已生成，后半段核查结论已补充完成。",
+                            trace: {
+                              steps: [
+                                {
+                                  id: "bg-1",
+                                  label: "已核对零工考勤明细",
+                                  status: "done",
+                                  kind: "tool",
+                                },
+                              ],
+                              duration_seconds: 1.2,
+                              finish_reason: "completed",
+                            },
+                            created_at: nowIso,
+                          },
+                        ],
+                      },
+                    })}\n\n`,
+                  ),
+                );
+                ctrl.close();
+              },
+            });
+            return new Response(stream, {
+              status: 200,
+              headers: { "Content-Type": "text/event-stream" },
+            });
+          }
+
+          const rawStopped = win.sessionStorage.getItem(storeKey);
+          if (rawStopped && method === "GET" && url.includes(`/api/v1/workspace/threads/${targetId}`)) {
+            const parsed = JSON.parse(rawStopped) as { is_running?: boolean };
+            return new Response(JSON.stringify(parsed), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+
+          return origFetch(input, init);
+        };
+      },
+      { targetId: threadA.id },
+    );
+
+    // 刷新以激活上面的 fetch 拦截
+    await page.reload();
+    await expect(page.getByTestId(`thread-row-${threadA.id}`)).toBeVisible();
+    await page.getByTestId(`thread-row-${threadA.id}`).click();
+    await expect(page.getByTestId("thread-detail-title")).toHaveText("后台并行测试会话");
+
+    // 发起流式提问，等待运行态与停止按钮出现
+    await page.getByTestId("workspace-composer-input").fill("查一下后台并行核查任务");
+    await page.getByTestId("workspace-composer-send").click();
+    await expect(page.getByTestId("workspace-composer-stop")).toBeVisible();
+    await expect(page.getByTestId("streaming-ai-message")).toContainText("前半段核查内容已生成");
+
+    // 切走到其他工单会话 -> 不调用 stop，侧栏原会话保持运行态脉冲微动效
+    await page.getByTestId(`thread-row-tkt-${seeded.triageTicketId}`).click();
+    await expect(page.getByTestId("workspace-draft-card")).toBeVisible();
+    expect(stopCallsForA).toHaveLength(0);
+    await expect(page.getByTestId(`thread-running-indicator-${threadA.id}`)).toBeVisible();
+
+    // 切回运行中会话（模拟服务端返回 is_running: true）-> 自动重连续看并完成
+    await page.route(`**/api/v1/workspace/threads/${threadA.id}`, async (route) => {
+      if (route.request().method() === "GET") {
+        streamAReconnected = true;
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ...threadA,
+            owner_staff_id: "STAFF-CS-001",
+            assigned_role: "CaseSpecialist",
+            is_running: true,
+            messages: [
+              {
+                id: "e2e-u-1",
+                sender: "user",
+                sender_name: "林晓",
+                timestamp: "刚刚",
+                text: "查一下后台并行核查任务",
+                created_at: threadA.created_at,
+              },
+            ],
+            evidence_summary: "",
+            evidence_items: [],
+            draft: null,
+            copilot_draft: null,
+            sent_messages: [],
+            sent_summary: null,
+            read_only_reason: null,
+          }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+    await page.getByTestId(`thread-row-${threadA.id}`).click();
+    await expect.poll(() => streamAReconnected).toBe(true);
+    await expect(page.getByTestId("workspace-canvas")).toContainText("后半段核查结论已补充完成");
+    await expect(page.getByTestId(`thread-running-indicator-${threadA.id}`)).toHaveCount(0);
+    await page.unroute(`**/api/v1/workspace/threads/${threadA.id}`);
+
+    // 显式点击「停止生成」：调用 POST /run/stop 并持久化半截回复与「已停止生成」标注（刷新保留）
+    const stoppedDetail = {
+      ...threadA,
+      owner_staff_id: "STAFF-CS-001",
+      assigned_role: "CaseSpecialist",
+      is_running: false,
+      messages: [
+        {
+          id: "e2e-u-stop",
+          sender: "user",
+          sender_name: "林晓",
+          timestamp: "刚刚",
+          text: "查一下后台并行核查任务",
+          created_at: threadA.created_at,
+        },
+        {
+          id: "e2e-a-stop",
+          sender: "ai",
+          sender_name: "Wings 助手",
+          timestamp: "刚刚",
+          text: "前半段核查内容已生成，",
+          trace: {
+            steps: [
+              {
+                id: "bg-1",
+                label: "正在核对零工考勤明细…",
+                status: "running",
+                kind: "tool",
+              },
+            ],
+            duration_seconds: 0.8,
+            finish_reason: "stopped",
+          },
+          created_at: threadA.updated_at,
+        },
+      ],
+      evidence_summary: "",
+      evidence_items: [],
+      draft: null,
+      copilot_draft: null,
+      sent_messages: [],
+      sent_summary: null,
+      read_only_reason: null,
+    };
+
+    await page.unroute(`**/api/v1/workspace/threads/${threadA.id}/run/stop`);
+    await page.route(`**/api/v1/workspace/threads/${threadA.id}/run/stop`, async (route) => {
+      stopCallsForA.push(route.request().url());
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(stoppedDetail),
+      });
+    });
+
+    await page.getByTestId("workspace-composer-input").fill("再次发起测试显式停止");
+    await page.getByTestId("workspace-composer-send").click();
+    await expect(page.getByTestId("workspace-composer-stop")).toBeVisible();
+    await expect(page.getByTestId("streaming-ai-message")).toContainText("前半段核查内容已生成");
+
+    await page.evaluate(
+      ({ detail }) => {
+        const win = globalThis as unknown as {
+          sessionStorage: { setItem: (key: string, value: string) => void };
+        };
+        win.sessionStorage.setItem("__wings_e2e_stopped_thread__", JSON.stringify(detail));
+      },
+      { detail: stoppedDetail },
+    );
+
+    await page.getByTestId("workspace-composer-stop").click();
+    await expect.poll(() => stopCallsForA.length).toBe(1);
+    await expect(page.getByTestId("workspace-toast")).toContainText("已停止生成");
+
+    const stoppedTrace = page.locator('[data-testid="agent-process-trace"][data-finish-reason="stopped"]').first();
+    await expect(stoppedTrace).toBeVisible();
+    await expect(stoppedTrace).toContainText("已停止生成");
+    await expect(page.getByTestId("workspace-canvas")).toContainText("前半段核查内容已生成");
+
+    // 刷新页面后仍保留半截回复与「已停止生成」标注
+    await page.reload();
+    await expect(page.getByTestId("workspace-canvas")).toContainText("前半段核查内容已生成");
+    const reloadedStoppedTrace = page.locator(
+      '[data-testid="agent-process-trace"][data-finish-reason="stopped"]',
+    ).first();
+    await expect(reloadedStoppedTrace).toBeVisible();
+    await expect(reloadedStoppedTrace).toContainText("已停止生成");
+  });
 });

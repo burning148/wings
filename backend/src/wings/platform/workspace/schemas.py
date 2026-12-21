@@ -300,6 +300,7 @@ class WorkThreadSummary(BaseModel):
     pinned_at: datetime | None = None
     is_archived: bool = False
     archived_at: datetime | None = None
+    is_running: bool = False
     match_snippet: str | None = None
 
 
@@ -348,6 +349,7 @@ class WorkThreadDetail(BaseModel):
     pinned_at: datetime | None = None
     is_archived: bool = False
     archived_at: datetime | None = None
+    is_running: bool = False
 
 
 class CreateWorkThreadRequest(BaseModel):

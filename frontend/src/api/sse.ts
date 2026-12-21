@@ -48,7 +48,7 @@ export interface ConsumeSseOptions {
   signal?: AbortSignal;
   onUnauthorized?: () => void;
   onEvent: (event: SseEventEnvelope) => void;
-  onError?: (message: string) => void;
+  onError?: (message: string, status?: number) => void;
 }
 
 export async function consumeSseStream(options: ConsumeSseOptions): Promise<boolean> {
@@ -90,7 +90,7 @@ export async function consumeSseStream(options: ConsumeSseOptions): Promise<bool
     } catch {
       parsed = null;
     }
-    options.onError?.(extractErrorDetail(parsed, response.status));
+    options.onError?.(extractErrorDetail(parsed, response.status), response.status);
     return false;
   }
 

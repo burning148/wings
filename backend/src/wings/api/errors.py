@@ -15,6 +15,7 @@ from wings.shared import (
     IdempotencyConflictError,
     InvalidOperationError,
     ServiceUnavailableError,
+    TooManyRequestsError,
 )
 
 
@@ -78,5 +79,13 @@ def register_domain_error_handlers(app: FastAPI) -> None:
         del request
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"detail": exc.message},
+        )
+
+    @app.exception_handler(TooManyRequestsError)
+    async def handle_too_many_requests(request: Request, exc: TooManyRequestsError) -> JSONResponse:
+        del request
+        return JSONResponse(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             content={"detail": exc.message},
         )

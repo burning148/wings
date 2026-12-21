@@ -69,3 +69,9 @@ class ServiceUnavailableError(WingsError):
     """当所需的运行时服务依赖不可用时抛出。"""
 
     default_code = "service_unavailable"
+
+
+class TooManyRequestsError(WingsError):
+    """当触发单账号并发上限或频率保护时抛出。"""
+
+    default_code = "too_many_requests"
