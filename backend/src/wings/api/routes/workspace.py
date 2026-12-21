@@ -43,15 +43,34 @@ def build_workspace_router(
     async def list_workspace_threads(
         q: str | None = Query(
             default=None,
-            description="Case-insensitive substring filter on title and subtitle",
+            description=(
+                "Case-insensitive pg_trgm search across titles, custom title, "
+                "subtitle, and message content"
+            ),
         ),
         view: ThreadListView = Query(
             default="active",
             description="List view filter: active (default) or archived",
         ),
+        cursor: str | None = Query(
+            default=None,
+            description="Base64url JSON pagination cursor ({updated_at, id}) from previous page",
+        ),
+        limit: int = Query(
+            default=30,
+            ge=1,
+            le=100,
+            description="Maximum number of regular threads returned per page (1-100)",
+        ),
         staff: StaffPrincipal = Depends(require_staff),
     ) -> WorkThreadListResponse:
-        return await get_workspace_service().list_threads(staff=staff, query=q, view=view)
+        return await get_workspace_service().list_threads(
+            staff=staff,
+            query=q,
+            view=view,
+            cursor=cursor,
+            limit=limit,
+        )
 
     @router.post(
         "/threads",

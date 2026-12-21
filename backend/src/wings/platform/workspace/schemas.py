@@ -31,6 +31,10 @@ ThreadCommandIntent = Literal[
 ]
 
 
+def _empty_summaries() -> list[WorkThreadSummary]:
+    return []
+
+
 def _empty_messages() -> list[WorkThreadMessageView]:
     return []
 
@@ -266,15 +270,19 @@ class WorkThreadSummary(BaseModel):
     pinned_at: datetime | None = None
     is_archived: bool = False
     archived_at: datetime | None = None
+    match_snippet: str | None = None
 
 
 class WorkThreadListResponse(BaseModel):
-    """按角色作用域筛选的工作会话列表，分为待办与近期两组。"""
+    """按角色作用域筛选的工作会话列表，支持置顶、待办、常规游标分页与检索片段。"""
 
     model_config = ConfigDict(extra="forbid")
 
     pending: list[WorkThreadSummary]
+    pinned: list[WorkThreadSummary] = Field(default_factory=_empty_summaries)
     recent: list[WorkThreadSummary]
+    next_cursor: str | None = None
+    has_more: bool = False
 
 
 class WorkThreadDetail(BaseModel):

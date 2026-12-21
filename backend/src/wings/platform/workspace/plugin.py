@@ -115,6 +115,16 @@ class WorkItemWorkspacePlugin(WorkItemPlugin, Protocol):
 
     def confirm_success_message(self, *, edited: bool) -> str: ...
 
+    async def search_workspace_matches(
+        self,
+        session: AsyncSession,
+        *,
+        query: str,
+    ) -> dict[str, str]:
+        """在垂直领域表中按 pg_trgm 检索命中项，返回 `entity_id -> match_snippet`。"""
+        del session, query
+        return {}
+
 
 class ThreadCommandRunner(Protocol):
     """在处置事项（WorkItem）会话上执行对话式指令的可调用协议。"""
