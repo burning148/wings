@@ -11,11 +11,12 @@ import {
   confirmThreadAction,
   confirmWorkspaceThread,
   consumeThreadProgress,
-  createCopilotThread,
   fetchWorkspaceThreadDetail,
   fetchWorkspaceThreads,
+  streamNewThreadMessage,
   streamThreadMessage,
   type WorkThreadDetail,
+  type WorkThreadMessageView,
   type WorkThreadSummary,
   type WorkspaceActionConfirm,
 } from "./api/workspace";
@@ -23,6 +24,11 @@ import { StaffLoginPage } from "./components/StaffLoginPage";
 import { WorkspaceCanvas } from "./components/WorkspaceCanvas";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar";
 import { useTypewriterStream } from "./hooks/useTypewriterStream";
+import {
+  parseThreadIdFromPath,
+  pushThreadUrl,
+  replaceThreadUrl,
+} from "./utils/threadRoute";
 import "./App.css";
 
 interface ToastMessage {
@@ -43,7 +49,9 @@ export function App() {
   const [loadingThread, setLoadingThread] = useState(false);
   const [confirmingThreadId, setConfirmingThreadId] = useState<string | null>(null);
   const [resolvingConfirmId, setResolvingConfirmId] = useState<string | null>(null);
-  const [creatingChat, setCreatingChat] = useState(false);
+  const [pendingDraftMessage, setPendingDraftMessage] = useState<WorkThreadMessageView | null>(
+    null,
+  );
 
   const typewriter = useTypewriterStream();
   const [activeTraceSteps, setActiveTraceSteps] = useState<AgentTraceStep[]>([]);
@@ -71,9 +79,11 @@ export function App() {
   const streamAbortRef = useRef<AbortController | null>(null);
   const activeThreadIdRef = useRef<string | null>(activeThreadId);
   const activeThreadRef = useRef<WorkThreadDetail | null>(activeThread);
-  const loadThreadsSeqRef = useRef(0);
+  const detailSeqRef = useRef(0);
+  const searchQueryRef = useRef(searchQuery);
   activeThreadIdRef.current = activeThreadId;
   activeThreadRef.current = activeThread;
+  searchQueryRef.current = searchQuery;
 
   const showToast = useCallback((text: string, tone: ToastMessage["tone"] = "ok") => {
     if (toastTimerRef.current !== null) {
@@ -161,18 +171,26 @@ export function App() {
 
   const loadThreadDetail = useCallback(
     async (threadId: string) => {
+      const seq = ++detailSeqRef.current;
       streamAbortRef.current?.abort();
       streamAbortRef.current = null;
       clearTraceAndTypewriter();
+      setPendingDraftMessage(null);
       setLoadingThread(true);
       try {
         const res = await fetchWorkspaceThreadDetail(threadId);
+        if (seq !== detailSeqRef.current) {
+          return;
+        }
         if (res.status === 401) {
           setCurrentStaff(null);
           return;
         }
         if (res.ok && res.data) {
           const detail = res.data;
+          activeThreadIdRef.current = detail.id;
+          activeThreadRef.current = detail;
+          setActiveThreadId(detail.id);
           setActiveThread(detail);
           if (detail.category !== "Copilot" && detail.status === "chatting") {
             const controller = new AbortController();
@@ -195,7 +213,7 @@ export function App() {
                 }
                 clearTraceAndTypewriter();
                 setActiveThread(updated);
-                void refreshThreadLists(searchQuery);
+                void refreshThreadLists(searchQueryRef.current);
               },
               onError: (msg) => {
                 if (streamAbortRef.current === controller) {
@@ -208,50 +226,26 @@ export function App() {
           }
           return;
         }
-        showToast(res.errorDetail ?? "无法加载工作会话详情", "warn");
-      } finally {
-        setLoadingThread(false);
-      }
-    },
-    [clearTraceAndTypewriter, refreshThreadLists, searchQuery, showToast, upsertTraceStep],
-  );
-
-  const loadThreads = useCallback(
-    async (query: string, preferredId?: string | null) => {
-      const seq = ++loadThreadsSeqRef.current;
-      const data = await refreshThreadLists(query);
-      if (!data || seq !== loadThreadsSeqRef.current) {
-        return;
-      }
-
-      const nextPending = data.pending;
-      const nextRecent = data.recent;
-      const allItems = [...nextPending, ...nextRecent];
-      const currentId = activeThreadIdRef.current;
-      const targetId =
-        preferredId !== undefined
-          ? preferredId
-          : currentId && allItems.some((item) => item.id === currentId)
-            ? currentId
-            : (nextPending[0]?.id ?? nextRecent[0]?.id ?? null);
-
-      activeThreadIdRef.current = targetId;
-      setActiveThreadId(targetId);
-      if (targetId) {
-        if (
-          preferredId === undefined &&
-          targetId === currentId &&
-          activeThreadRef.current?.id === targetId
-        ) {
-          return;
-        }
-        await loadThreadDetail(targetId);
-      } else {
+        // 访问不存在或无权访问的会话深链时，提示并平滑回落至 / 空白工作空间
+        const friendlyMsg =
+          res.status === 403
+            ? "无权访问该工作会话，已返回工作空间"
+            : res.status === 404
+              ? "该工作会话不存在或已被移除，已返回工作空间"
+              : (res.errorDetail ?? "无法加载该工作会话，已返回工作空间");
+        showToast(friendlyMsg, "warn");
+        activeThreadIdRef.current = null;
         activeThreadRef.current = null;
+        setActiveThreadId(null);
         setActiveThread(null);
+        replaceThreadUrl(null);
+      } finally {
+        if (seq === detailSeqRef.current) {
+          setLoadingThread(false);
+        }
       }
     },
-    [loadThreadDetail, refreshThreadLists],
+    [clearTraceAndTypewriter, refreshThreadLists, showToast, upsertTraceStep],
   );
 
   useEffect(() => {
@@ -287,8 +281,24 @@ export function App() {
 
   useEffect(() => {
     if (!currentStaff) return;
+    const urlThreadId = parseThreadIdFromPath(window.location.pathname);
+    if (urlThreadId) {
+      activeThreadIdRef.current = urlThreadId;
+      setActiveThreadId(urlThreadId);
+      void loadThreadDetail(urlThreadId);
+    } else {
+      activeThreadIdRef.current = null;
+      activeThreadRef.current = null;
+      setActiveThreadId(null);
+      setActiveThread(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentStaff?.id]);
+
+  useEffect(() => {
+    if (!currentStaff) return;
     const handle = window.setTimeout(() => {
-      void loadThreads(searchQuery);
+      void refreshThreadLists(searchQuery);
     }, 120);
     return () => {
       window.clearTimeout(handle);
@@ -296,9 +306,36 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentStaff?.id, searchQuery]);
 
+  useEffect(() => {
+    if (!currentStaff) return;
+    const handlePopState = () => {
+      const nextId = parseThreadIdFromPath(window.location.pathname);
+      if (!nextId) {
+        detailSeqRef.current += 1;
+        streamAbortRef.current?.abort();
+        streamAbortRef.current = null;
+        clearTraceAndTypewriter();
+        setPendingDraftMessage(null);
+        setLoadingThread(false);
+        activeThreadIdRef.current = null;
+        activeThreadRef.current = null;
+        setActiveThreadId(null);
+        setActiveThread(null);
+        return;
+      }
+      activeThreadIdRef.current = nextId;
+      setActiveThreadId(nextId);
+      void loadThreadDetail(nextId);
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, [clearTraceAndTypewriter, currentStaff, loadThreadDetail]);
+
   const handleSelectThread = useCallback(
     (id: string) => {
-      loadThreadsSeqRef.current += 1;
+      pushThreadUrl(id);
       activeThreadIdRef.current = id;
       setActiveThreadId(id);
       void loadThreadDetail(id);
@@ -306,32 +343,20 @@ export function App() {
     [loadThreadDetail],
   );
 
-  const handleStartNewChat = useCallback(async () => {
-    setCreatingChat(true);
-    try {
-      const res = await createCopilotThread();
-      if (res.status === 401) {
-        setCurrentStaff(null);
-        return;
-      }
-      if (!res.ok || !res.data) {
-        showToast(res.errorDetail ?? "创建新对话失败", "danger");
-        return;
-      }
-      const created = res.data;
-      loadThreadsSeqRef.current += 1;
-      streamAbortRef.current?.abort();
-      streamAbortRef.current = null;
-      clearTraceAndTypewriter();
-      activeThreadIdRef.current = created.id;
-      activeThreadRef.current = created;
-      setActiveThreadId(created.id);
-      setActiveThread(created);
-      await refreshThreadLists(searchQuery);
-    } finally {
-      setCreatingChat(false);
-    }
-  }, [clearTraceAndTypewriter, refreshThreadLists, searchQuery, showToast]);
+  const handleStartNewChat = useCallback(() => {
+    // 懒创建：仅切换到 / 空白对话画布，不向后端创建空工作会话
+    detailSeqRef.current += 1;
+    streamAbortRef.current?.abort();
+    streamAbortRef.current = null;
+    clearTraceAndTypewriter();
+    setPendingDraftMessage(null);
+    setLoadingThread(false);
+    activeThreadIdRef.current = null;
+    activeThreadRef.current = null;
+    setActiveThreadId(null);
+    setActiveThread(null);
+    pushThreadUrl(null);
+  }, [clearTraceAndTypewriter]);
 
   const handleToggleEvidence = useCallback((threadId: string) => {
     setExpandedEvidenceIds((prev) => ({
@@ -476,28 +501,32 @@ export function App() {
           : prev,
       );
     }
+    setPendingDraftMessage(null);
     clearTraceAndTypewriter();
     setSendingMessage(false);
     showToast("已停止生成", "warn");
   }, [activeThreadId, clearTraceAndTypewriter, showToast, typewriter.displayedText]);
 
   const handleSendMessage = useCallback(
-    async (threadId: string, text: string) => {
-      if (!activeThread || activeThread.id !== threadId) {
-        return;
-      }
-
+    async (threadId: string | null, text: string) => {
       const trimmed = text.trim();
       if (!trimmed || sendingMessage) {
         return;
       }
-      if (activeThread.read_only_reason) {
-        showToast(activeThread.read_only_reason, "warn");
-        return;
+
+      const isLazyNewChat = threadId === null;
+      if (!isLazyNewChat) {
+        if (!activeThread || activeThread.id !== threadId) {
+          return;
+        }
+        if (activeThread.read_only_reason) {
+          showToast(activeThread.read_only_reason, "warn");
+          return;
+        }
       }
 
       const nowIso = new Date().toISOString();
-      const optimisticUserMsg = {
+      const optimisticUserMsg: WorkThreadMessageView = {
         id: `tmp-user-${Date.now()}`,
         sender: "user" as const,
         sender_name: currentStaff?.display_name ?? "我",
@@ -508,8 +537,8 @@ export function App() {
         created_at: nowIso,
       };
 
-      const isCopilot = activeThread.category === "Copilot";
-      const previousDraftContent = activeThread.draft?.content ?? null;
+      const isCopilot = isLazyNewChat || activeThread?.category === "Copilot";
+      const previousDraftContent = isLazyNewChat ? null : (activeThread?.draft?.content ?? null);
 
       streamAbortRef.current?.abort();
       const controller = new AbortController();
@@ -529,25 +558,31 @@ export function App() {
           kind: "thinking",
         },
       );
-      setActiveThread((prev) =>
-        prev && prev.id === threadId
-          ? {
-              ...prev,
-              messages: [...(prev.messages ?? []), optimisticUserMsg],
-            }
-          : prev,
-      );
+      if (isLazyNewChat) {
+        setPendingDraftMessage(optimisticUserMsg);
+      } else {
+        setActiveThread((prev) =>
+          prev && prev.id === threadId
+            ? {
+                ...prev,
+                messages: [...(prev.messages ?? []), optimisticUserMsg],
+              }
+            : prev,
+        );
+      }
 
       const streamOutcome: {
         unauthorized: boolean;
         error: string | null;
         thread: WorkThreadDetail | null;
         copilotDraft: CopilotDraftPayload | null;
+        createdThreadId: string | null;
       } = {
         unauthorized: false,
         error: null,
         thread: null,
         copilotDraft: null,
+        createdThreadId: null,
       };
 
       let deltaStartedInTurn = false;
@@ -566,6 +601,7 @@ export function App() {
             resolve();
             return;
           }
+          const resolvedId = finalThread.id;
           const aiMessages = (finalThread.messages ?? []).filter((m) => m.sender === "ai");
           const finalAiMsg = aiMessages[aiMessages.length - 1] ?? null;
           const finalAiText = finalAiMsg?.text ?? "";
@@ -599,17 +635,20 @@ export function App() {
               }));
             }
             clearTraceAndTypewriter();
-            setActiveThreadId(finalThread.id);
+            setPendingDraftMessage(null);
+            activeThreadIdRef.current = resolvedId;
+            activeThreadRef.current = finalThread;
+            setActiveThreadId(resolvedId);
             setActiveThread(finalThread);
             if (isCopilot) {
               setCopilotDrafts((prev) => ({
                 ...prev,
-                [threadId]: nextDraft,
+                [resolvedId]: nextDraft,
               }));
               if (nextDraft) {
                 setCopilotDraftTexts((prev) => ({
                   ...prev,
-                  [threadId]: nextDraft.rewritten_text,
+                  [resolvedId]: nextDraft.rewritten_text,
                 }));
               }
             } else if (
@@ -618,16 +657,80 @@ export function App() {
             ) {
               setDraftOverrides((prev) => {
                 const next = { ...prev };
-                delete next[threadId];
+                delete next[resolvedId];
                 return next;
               });
             }
-            void refreshThreadLists(searchQuery);
+            void refreshThreadLists(searchQueryRef.current);
             resolve();
           });
         });
 
       try {
+        if (isLazyNewChat) {
+          await streamNewThreadMessage(trimmed, {
+            signal: controller.signal,
+            onUnauthorized: () => {
+              streamOutcome.unauthorized = true;
+            },
+            onThreadCreated: ({ threadId: newId, title }) => {
+              if (controller.signal.aborted) {
+                return;
+              }
+              streamOutcome.createdThreadId = newId;
+              activeThreadIdRef.current = newId;
+              setActiveThreadId(newId);
+              replaceThreadUrl(newId);
+              const stubSummary: WorkThreadSummary = {
+                id: newId,
+                category: "Copilot",
+                entity_type: null,
+                entity_id: null,
+                assigned_role: currentStaff?.role ?? null,
+                title,
+                subtitle: "正在生成回复…",
+                status: "chatting",
+                risk_level: "neutral",
+                risk_label: "对话中",
+                updated_at: new Date().toISOString(),
+                updated_at_label: "刚刚",
+              };
+              setRecentThreads((prev) =>
+                prev.some((item) => item.id === newId) ? prev : [stubSummary, ...prev],
+              );
+            },
+            onProgress: (stepText, meta) => {
+              upsertTraceStep(stepText, meta);
+            },
+            onDelta: handleDelta,
+            onDone: (updatedThread, nextDraft) => {
+              streamOutcome.thread = updatedThread;
+              streamOutcome.copilotDraft = nextDraft;
+            },
+            onError: (msg) => {
+              streamOutcome.error = msg;
+            },
+          });
+
+          if (streamOutcome.unauthorized) {
+            setCurrentStaff(null);
+            return;
+          }
+          if (!streamOutcome.thread) {
+            if (!controller.signal.aborted) {
+              setPendingDraftMessage(null);
+              showToast(streamOutcome.error ?? "发送对话失败，请稍后重试", "danger");
+              if (streamOutcome.createdThreadId) {
+                await loadThreadDetail(streamOutcome.createdThreadId);
+              }
+            }
+            return;
+          }
+
+          await finishPlayback(streamOutcome.thread, streamOutcome.copilotDraft);
+          return;
+        }
+
         if (isCopilot) {
           await streamCopilotMessage(threadId, trimmed, {
             signal: controller.signal,
@@ -705,10 +808,10 @@ export function App() {
       activeThread,
       clearTraceAndTypewriter,
       currentStaff?.display_name,
+      currentStaff?.role,
       loadThreadDetail,
       markRunningStepsDone,
       refreshThreadLists,
-      searchQuery,
       sendingMessage,
       showToast,
       typewriter,
@@ -717,10 +820,11 @@ export function App() {
   );
 
   const handleLogout = useCallback(async () => {
-    loadThreadsSeqRef.current += 1;
+    detailSeqRef.current += 1;
     streamAbortRef.current?.abort();
     streamAbortRef.current = null;
     clearTraceAndTypewriter();
+    setPendingDraftMessage(null);
     await logoutStaff();
     setCurrentStaff(null);
     setPendingThreads([]);
@@ -734,6 +838,7 @@ export function App() {
     setCopilotDrafts({});
     setCopilotDraftTexts({});
     setCompletedTracesByMsgId({});
+    replaceThreadUrl(null);
   }, [clearTraceAndTypewriter]);
 
   if (staffChecking) {
@@ -777,10 +882,10 @@ export function App() {
           activeThreadId={activeThreadId}
           searchQuery={searchQuery}
           sidebarOpenMobile={sidebarOpenMobile}
-          creatingChat={creatingChat}
+          creatingChat={false}
           onSearchChange={setSearchQuery}
           onSelectThread={handleSelectThread}
-          onStartNewChat={() => void handleStartNewChat()}
+          onStartNewChat={handleStartNewChat}
           onCloseMobile={() => setSidebarOpenMobile(false)}
           onLogout={() => void handleLogout()}
         />
@@ -801,6 +906,7 @@ export function App() {
           hasDeltaStarted={hasDeltaStarted}
           completedTracesByMsgId={completedTracesByMsgId}
           sendingMessage={sendingMessage}
+          pendingDraftMessage={pendingDraftMessage}
           onStopStreaming={handleStopStreaming}
           onOpenMobileSidebar={() => setSidebarOpenMobile((v) => !v)}
           onToggleEvidence={handleToggleEvidence}
@@ -812,7 +918,6 @@ export function App() {
             void handleResolveConfirmCard(threadId, confirm)
           }
           onSendMessage={(threadId, text) => void handleSendMessage(threadId, text)}
-          onStartNewChat={() => void handleStartNewChat()}
         />
       </div>
 

@@ -13,6 +13,7 @@ import type { CopilotDraftPayload } from "../api/copilot";
 import type { AgentTraceStep } from "../api/sse";
 import {
   type WorkThreadDetail,
+  type WorkThreadMessageView,
   type WorkspaceActionConfirm,
 } from "../api/workspace";
 import { ActionConfirmCard } from "./ActionConfirmCard";
@@ -38,6 +39,7 @@ interface WorkspaceCanvasProps {
   hasDeltaStarted?: boolean;
   completedTracesByMsgId?: Record<string, { steps: AgentTraceStep[]; elapsedSeconds: number }>;
   sendingMessage?: boolean;
+  pendingDraftMessage?: WorkThreadMessageView | null;
   onStopStreaming?: () => void;
   onOpenMobileSidebar: () => void;
   onToggleEvidence: (threadId: string) => void;
@@ -49,8 +51,7 @@ interface WorkspaceCanvasProps {
     threadId: string,
     confirm: WorkspaceActionConfirm,
   ) => void;
-  onSendMessage: (threadId: string, text: string) => void;
-  onStartNewChat: () => void;
+  onSendMessage: (threadId: string | null, text: string) => void;
 }
 
 export function WorkspaceCanvas({
@@ -69,6 +70,7 @@ export function WorkspaceCanvas({
   hasDeltaStarted = false,
   completedTracesByMsgId = {},
   sendingMessage = false,
+  pendingDraftMessage = null,
   onStopStreaming,
   onOpenMobileSidebar,
   onToggleEvidence,
@@ -78,7 +80,6 @@ export function WorkspaceCanvas({
   onConfirmPrimary,
   onResolveConfirmCard,
   onSendMessage,
-  onStartNewChat,
 }: WorkspaceCanvasProps) {
   const [composer, setComposer] = useState("");
   const [copiedDraft, setCopiedDraft] = useState(false);
@@ -131,14 +132,21 @@ export function WorkspaceCanvas({
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (!activeThread || activeThread.read_only_reason || sendingMessage || !composer.trim()) {
+    if (activeThread?.read_only_reason || sendingMessage || !composer.trim()) {
       return;
     }
     isAtBottomRef.current = true;
     setShowScrollBottom(false);
-    onSendMessage(activeThread.id, composer.trim());
+    onSendMessage(activeThread ? activeThread.id : null, composer.trim());
     setComposer("");
   };
+
+  const isBlankCopilotView =
+    (!activeThread || (activeThread.category === "Copilot" && messages.length === 0)) &&
+    !pendingDraftMessage &&
+    activeTraceSteps.length === 0 &&
+    !streamingReplyText;
+  const isReadOnly = Boolean(activeThread?.read_only_reason);
 
   const handleCopyMessage = async (msgId: string, text: string) => {
     try {
@@ -179,27 +187,6 @@ export function WorkspaceCanvas({
             </div>
           </div>
         </div>
-      ) : !activeThread ? (
-        <div className="ws-stream scroll-y">
-          <div className="ws-column">
-            <div className="ws-empty-copilot" data-testid="workspace-empty-state">
-              <div className="ws-empty-mark">
-                <Sparkles size={20} />
-              </div>
-              <h1>今天想核查什么，或发来一段文案让我把关？</h1>
-              <p>
-                你可以从左侧选择待确认事项处理，或发起新对话查询任意零工班次、结算与合规规则。
-              </p>
-              <button
-                type="button"
-                className="ws-btn-primary"
-                onClick={onStartNewChat}
-              >
-                发起新对话
-              </button>
-            </div>
-          </div>
-        </div>
       ) : (
         <>
           <div
@@ -208,17 +195,47 @@ export function WorkspaceCanvas({
             onScroll={handleStreamScroll}
           >
             <div className="ws-column">
-              {activeThread.category === "Copilot" &&
-              messages.length === 0 &&
-              activeTraceSteps.length === 0 &&
-              !streamingReplyText ? (
+              {isBlankCopilotView ? (
                 <CopilotEmptyState
                   onSelectStarter={(starter) => {
                     isAtBottomRef.current = true;
-                    onSendMessage(activeThread.id, starter);
+                    onSendMessage(activeThread ? activeThread.id : null, starter);
                   }}
                   disabled={sendingMessage}
                 />
+              ) : !activeThread ? (
+                <div className="ws-msg-list">
+                  {pendingDraftMessage && (
+                    <div className="ws-msg is-user">
+                      <div className="ws-msg-author">
+                        <span>{pendingDraftMessage.sender_name}</span>
+                        <small>{pendingDraftMessage.timestamp}</small>
+                      </div>
+                      <div className="ws-msg-body">{pendingDraftMessage.text}</div>
+                    </div>
+                  )}
+
+                  {activeTraceSteps.length > 0 && (
+                    <AgentProcessTrace
+                      steps={activeTraceSteps}
+                      isRunning={sendingMessage && !hasDeltaStarted}
+                      elapsedSeconds={traceElapsedSeconds}
+                      defaultExpanded={!hasDeltaStarted}
+                    />
+                  )}
+
+                  {streamingReplyText && (
+                    <div className="ws-msg is-ai" data-testid="streaming-ai-message">
+                      <div className="ws-msg-author">
+                        <span>Wings 助手</span>
+                        <small>正在回复</small>
+                      </div>
+                      <div className="ws-msg-body">
+                        <MarkdownMessage content={streamingReplyText} streaming />
+                      </div>
+                    </div>
+                  )}
+                </div>
               ) : (
                 <>
                   <header className="ws-thread-head">
@@ -362,7 +379,11 @@ export function WorkspaceCanvas({
                     summary={evidenceSummary}
                     items={evidenceItems}
                     expanded={evidenceExpanded}
-                    onToggle={() => onToggleEvidence(activeThread.id)}
+                    onToggle={() => {
+                      if (activeThread) {
+                        onToggleEvidence(activeThread.id);
+                      }
+                    }}
                   />
 
                   {activeThread.draft && !activeThread.read_only_reason && (
@@ -490,7 +511,7 @@ export function WorkspaceCanvas({
                 data-testid="workspace-composer-input"
                 rows={1}
                 value={composer}
-                disabled={Boolean(activeThread.read_only_reason) || sendingMessage}
+                disabled={isReadOnly || sendingMessage}
                 onChange={(e) => setComposer(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
@@ -502,9 +523,9 @@ export function WorkspaceCanvas({
                   }
                 }}
                 placeholder={
-                  activeThread.read_only_reason
+                  isReadOnly
                     ? "当前工作会话为只读状态，不可发起操作指令"
-                    : activeThread.draft
+                    : activeThread?.draft
                       ? "告诉 AI 怎么改（如“语气柔和点，加上明晚补发”），或继续追问历史记录…"
                       : "直接输入问题、粘贴招聘文案，或让 AI 追加更正说明…"
                 }
@@ -524,9 +545,7 @@ export function WorkspaceCanvas({
                   type="submit"
                   className="ws-send-circle"
                   data-testid="workspace-composer-send"
-                  disabled={
-                    Boolean(activeThread.read_only_reason) || sendingMessage || !composer.trim()
-                  }
+                  disabled={isReadOnly || sendingMessage || !composer.trim()}
                   aria-label="发送指令"
                 >
                   <ArrowUp size={16} />

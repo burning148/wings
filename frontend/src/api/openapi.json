@@ -3485,6 +3485,46 @@
         ]
       }
     },
+    "/api/v1/workspace/threads/messages/stream": {
+      "post": {
+        "operationId": "streamNewWorkspaceThreadMessage",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendThreadMessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {}
+            },
+            "description": "SSE stream starting with thread_created followed by progress, delta, and done frames."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Atomically create a Copilot WorkThread from the first message and stream SSE",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
     "/api/v1/workspace/threads/{thread_id}": {
       "get": {
         "operationId": "getWorkspaceThreadDetail",
