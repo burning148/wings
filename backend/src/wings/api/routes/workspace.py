@@ -9,6 +9,7 @@ from fastapi.responses import StreamingResponse
 
 from wings.platform.workspace import (
     ConfirmWorkThreadRequest,
+    CopilotSessionService,
     CreateWorkThreadRequest,
     SendThreadMessageRequest,
     StaffPrincipal,
@@ -24,6 +25,7 @@ def build_workspace_router(
     *,
     get_workspace_service: Callable[[], WorkspaceService],
     get_action_service: Callable[[], WorkspaceActionService],
+    get_copilot_service: Callable[[], CopilotSessionService],
     require_staff: Callable[[Request], Awaitable[StaffPrincipal]],
 ) -> APIRouter:
     """创建受员工账号鉴权的工作会话（WorkThread）列表、创建、详情、流式与确认路由。"""
@@ -58,6 +60,39 @@ def build_workspace_router(
         return await get_workspace_service().create_copilot_thread(
             staff=staff,
             title=payload.title if payload is not None else None,
+        )
+
+    @router.post(
+        "/threads/messages/stream",
+        operation_id="streamNewWorkspaceThreadMessage",
+        summary="Atomically create a Copilot WorkThread from the first message and stream SSE",
+        responses={
+            200: {
+                "content": {"text/event-stream": {}},
+                "description": (
+                    "SSE stream starting with thread_created followed by "
+                    "progress, delta, and done frames."
+                ),
+            },
+        },
+    )
+    async def stream_new_workspace_thread_message(
+        payload: SendThreadMessageRequest,
+        staff: StaffPrincipal = Depends(require_staff),
+    ) -> StreamingResponse:
+        iterator = await get_copilot_service().prepare_lazy_message_stream(
+            payload=payload,
+            staff=staff,
+        )
+        return StreamingResponse(
+            iterator,
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "Content-Encoding": "identity",
+                "X-Accel-Buffering": "no",
+            },
         )
 
     @router.get(

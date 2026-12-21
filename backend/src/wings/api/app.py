@@ -400,6 +400,7 @@ def create_app(
         build_workspace_router(
             get_workspace_service=get_workspace_service,
             get_action_service=get_action_service,
+            get_copilot_service=get_copilot_service,
             require_staff=require_staff,
         )
     )
