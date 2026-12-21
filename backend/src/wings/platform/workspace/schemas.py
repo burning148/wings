@@ -21,6 +21,9 @@ ThreadStatus = Literal[
 ]
 ThreadRiskLevel = Literal["low", "medium", "high", "neutral"]
 ThreadMessageSender = Literal["user", "ai", "incoming", "system"]
+TraceStepStatus = Literal["running", "done"]
+TraceStepKind = Literal["thinking", "tool", "writing"]
+TraceFinishReason = Literal["completed", "stopped"]
 DraftKind = Literal["outbound_reply", "compliance_rewrite", "settlement_block"]
 ThreadCommandIntent = Literal[
     "rewrite_draft",
@@ -61,6 +64,32 @@ def _empty_copilot_diffs() -> list[CopilotDiffItem]:
 
 def _empty_copilot_evidence() -> list[CopilotEvidenceItem]:
     return []
+
+
+def _empty_trace_steps() -> list[WorkThreadTraceStep]:
+    return []
+
+
+class WorkThreadTraceStep(BaseModel):
+    """持久化至消息轨迹的脱敏、业务可读执行步骤。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    label: str
+    status: TraceStepStatus
+    kind: TraceStepKind
+    detail: str | None = None
+
+
+class WorkThreadTrace(BaseModel):
+    """随 AI 消息落盘并用于刷新回看的执行轨迹摘要。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    steps: list[WorkThreadTraceStep] = Field(default_factory=_empty_trace_steps)
+    duration_seconds: float = Field(ge=0.0)
+    finish_reason: TraceFinishReason = "completed"
 
 
 class CopilotFactPair(BaseModel):
@@ -244,6 +273,7 @@ class WorkThreadMessageView(BaseModel):
     text: str
     fact_summary_card: WorkspaceFactCard | None = None
     action_confirm: WorkspaceActionConfirm | None = None
+    trace: WorkThreadTrace | None = None
     created_at: datetime
 
 

@@ -1413,6 +1413,7 @@ export interface components {
             text: string;
             /** Timestamp */
             timestamp: string;
+            trace?: components["schemas"]["WorkThreadTrace"] | null;
         };
         /**
          * WorkThreadSummary
@@ -1477,6 +1478,44 @@ export interface components {
             updated_at: string;
             /** Updated At Label */
             updated_at_label: string;
+        };
+        /**
+         * WorkThreadTrace
+         * @description 随 AI 消息落盘并用于刷新回看的执行轨迹摘要。
+         */
+        WorkThreadTrace: {
+            /** Duration Seconds */
+            duration_seconds: number;
+            /**
+             * Finish Reason
+             * @default completed
+             * @enum {string}
+             */
+            finish_reason: "completed" | "stopped";
+            /** Steps */
+            steps?: components["schemas"]["WorkThreadTraceStep"][];
+        };
+        /**
+         * WorkThreadTraceStep
+         * @description 持久化至消息轨迹的脱敏、业务可读执行步骤。
+         */
+        WorkThreadTraceStep: {
+            /** Detail */
+            detail?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "thinking" | "tool" | "writing";
+            /** Label */
+            label: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "done";
         };
         /**
          * WorkspaceActionConfirm

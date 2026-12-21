@@ -80,6 +80,9 @@ from wings.platform.workspace.schemas import (
     ThreadRiskLevel,
     ThreadStatus,
     ThreadViewStateResponse,
+    TraceFinishReason,
+    TraceStepKind,
+    TraceStepStatus,
     UpdateThreadViewStateRequest,
     WorkspaceActionConfirm,
     WorkspaceDiffItem,
@@ -92,11 +95,19 @@ from wings.platform.workspace.schemas import (
     WorkThreadListResponse,
     WorkThreadMessageView,
     WorkThreadSummary,
+    WorkThreadTrace,
+    WorkThreadTraceStep,
 )
 from wings.platform.workspace.service import WorkspaceService
 from wings.platform.workspace.title_service import (
     ThreadTitleService,
     sanitize_generated_title,
+)
+from wings.platform.workspace.trace_codec import (
+    FORBIDDEN_TRACE_KEYWORDS,
+    TraceStepCollector,
+    parse_persisted_trace,
+    sanitize_trace_for_persistence,
 )
 
 __all__ = [
@@ -104,6 +115,7 @@ __all__ = [
     "DEFAULT_ACTION_SUCCESS_MESSAGES",
     "DEFAULT_STAFF_SEED",
     "FALLBACK_ACTION_SUCCESS_MESSAGE",
+    "FORBIDDEN_TRACE_KEYWORDS",
     "PAYOUT_STATUS_LABELS",
     "RISK_SORT_ORDER",
     "AgUiRunRequest",
@@ -140,6 +152,10 @@ __all__ = [
     "ThreadStatus",
     "ThreadTitleService",
     "ThreadViewStateResponse",
+    "TraceFinishReason",
+    "TraceStepCollector",
+    "TraceStepKind",
+    "TraceStepStatus",
     "UpdateThreadViewStateRequest",
     "WorkItemCommandContext",
     "WorkItemWorkspacePlugin",
@@ -149,6 +165,8 @@ __all__ = [
     "WorkThreadMessage",
     "WorkThreadMessageView",
     "WorkThreadSummary",
+    "WorkThreadTrace",
+    "WorkThreadTraceStep",
     "WorkspaceActionConfirm",
     "WorkspaceActionService",
     "WorkspaceDiffItem",
@@ -175,10 +193,12 @@ __all__ = [
     "make_entity_thread_id",
     "message_from_row",
     "parse_entity_thread_id",
+    "parse_persisted_trace",
     "resolve_action_success_message",
     "resolve_entity_lifecycle",
     "resolve_risk_label",
     "sanitize_generated_title",
+    "sanitize_trace_for_persistence",
     "to_utc",
     "translate_ag_ui_event_to_progress",
     "truncate_text",

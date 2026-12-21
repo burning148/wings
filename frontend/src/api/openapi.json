@@ -2598,6 +2598,16 @@
           "timestamp": {
             "title": "Timestamp",
             "type": "string"
+          },
+          "trace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkThreadTrace"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2781,6 +2791,88 @@
           "updated_at_label"
         ],
         "title": "WorkThreadSummary",
+        "type": "object"
+      },
+      "WorkThreadTrace": {
+        "additionalProperties": false,
+        "description": "随 AI 消息落盘并用于刷新回看的执行轨迹摘要。",
+        "properties": {
+          "duration_seconds": {
+            "minimum": 0.0,
+            "title": "Duration Seconds",
+            "type": "number"
+          },
+          "finish_reason": {
+            "default": "completed",
+            "enum": [
+              "completed",
+              "stopped"
+            ],
+            "title": "Finish Reason",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/WorkThreadTraceStep"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "duration_seconds"
+        ],
+        "title": "WorkThreadTrace",
+        "type": "object"
+      },
+      "WorkThreadTraceStep": {
+        "additionalProperties": false,
+        "description": "持久化至消息轨迹的脱敏、业务可读执行步骤。",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "thinking",
+              "tool",
+              "writing"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "done"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "status",
+          "kind"
+        ],
+        "title": "WorkThreadTraceStep",
         "type": "object"
       },
       "WorkspaceActionConfirm": {

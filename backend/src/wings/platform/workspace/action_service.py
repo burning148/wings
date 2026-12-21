@@ -49,6 +49,10 @@ from wings.platform.workspace.schemas import (
     WorkThreadDetail,
 )
 from wings.platform.workspace.service import WorkspaceService
+from wings.platform.workspace.trace_codec import (
+    TraceStepCollector,
+    sanitize_trace_for_persistence,
+)
 from wings.shared import (
     ApprovalAction,
     ApprovalStatus,
@@ -58,6 +62,7 @@ from wings.shared import (
     EvidenceCitation,
     IdempotencyConflictError,
     InvalidOperationError,
+    PiiRedactor,
     RiskLevel,
     ServiceUnavailableError,
     WingsError,
@@ -425,6 +430,13 @@ class WorkspaceActionService:
         ]
 
         deps = self._get_workflow_deps()
+        trace_collector = TraceStepCollector()
+
+        async def _capture_step(event: dict[str, Any]) -> None:
+            trace_collector.record(event)
+            if on_step is not None:
+                await on_step(event)
+
         cmd_result = await self._thread_command_runner(
             deps=deps,
             staff_role=staff.role,
@@ -455,7 +467,14 @@ class WorkspaceActionService:
             thread_id=canonical_thread_id,
             on_progress=on_progress,
             on_delta=on_delta,
-            on_step=on_step,
+            on_step=_capture_step,
+        )
+        trace_json = sanitize_trace_for_persistence(
+            trace_collector.steps,
+            duration_seconds=trace_collector.elapsed_seconds(),
+            finish_reason="completed",
+            redactor=PiiRedactor(),
+            known_names=cmd_ctx.known_names,
         )
 
         now = datetime.now(tz=UTC)
@@ -584,6 +603,7 @@ class WorkspaceActionService:
                         else None
                     ),
                     action_confirm_json=confirm_payload,
+                    trace_json=trace_json,
                     created_at=ai_created_at,
                 )
             )

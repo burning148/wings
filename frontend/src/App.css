@@ -1369,6 +1369,15 @@
   color: var(--ws-cobalt);
 }
 
+.ws-trace-stopped-icon {
+  color: var(--ws-med);
+}
+
+.ws-trace-wrap.is-stopped .ws-trace-pill {
+  border-color: rgba(217, 119, 6, 0.28);
+  background: var(--ws-med-bg);
+}
+
 .ws-trace-time {
   color: var(--ws-muted);
   font-weight: 400;
@@ -1429,6 +1438,20 @@
 .ws-trace-step.is-done .ws-trace-icon {
   background: var(--ws-low-bg);
   color: var(--ws-low);
+}
+
+.ws-trace-step.is-stopped .ws-trace-icon {
+  background: var(--ws-med-bg);
+  color: var(--ws-med);
+}
+
+.ws-trace-stopped-note {
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ws-border);
+  font-size: 12px;
+  color: var(--ws-med);
+  font-weight: 500;
 }
 
 .ws-trace-step-label {
