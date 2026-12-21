@@ -205,7 +205,7 @@ export function App() {
       if (manuallyRenamedIdsRef.current.has(threadId)) {
         return;
       }
-      const delays = [250, 800, 1800];
+      const delays = [250, 800, 1800, 4000, 8000, 14000];
       const timers: number[] = [];
       delays.forEach((delayMs, index) => {
         const timerId = window.setTimeout(() => {
@@ -236,6 +236,7 @@ export function App() {
                   ? { ...row, title: detail.title }
                   : row;
               setPendingThreads((prev) => prev.map(patchTitle));
+              setPinnedThreads((prev) => prev.map(patchTitle));
               setRecentThreads((prev) => prev.map(patchTitle));
               setArchivedThreads((prev) => prev.map(patchTitle));
               setActiveThread((prev) =>
@@ -1619,6 +1620,15 @@ export function App() {
     }
   }
 
+  const pinnedIdSet = new Set(
+    [...pinnedThreads, ...pendingThreads, ...recentThreads]
+      .filter((item) => item.is_pinned)
+      .map((item) => item.id),
+  );
+  const unpinnedPendingCount = pendingThreads.filter(
+    (item) => !item.is_pinned && !pinnedIdSet.has(item.id),
+  ).length;
+
   return (
     <div className="ws-root">
       <div className="ws-shell">
@@ -1660,7 +1670,7 @@ export function App() {
           loadingThread={loadingThread}
           confirmingDraft={Boolean(activeThread && confirmingThreadId === activeThread.id)}
           resolvingConfirmId={resolvingConfirmId}
-          pendingCount={pendingThreads.length}
+          pendingCount={unpinnedPendingCount}
           evidenceExpanded={evidenceExpanded}
           draftOverride={activeDraftOverride}
           copilotDraft={activeCopilotDraft}

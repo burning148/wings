@@ -41,10 +41,12 @@ from wings.model_gateway import (
 from wings.model_gateway.demo_fake import build_deterministic_demo_fake_handler
 from wings.platform.hitl import ApprovalRequest, DispositionPlan
 from wings.platform.workspace import (
+    StaffAccount,
     StaffThreadState,
     WorkThread,
     WorkThreadMessage,
 )
+from wings.platform.workspace.auth import hash_password
 from wings.shared import ActorRole, ApprovalStatus, RiskLevel, TicketStatus
 
 DEFAULT_EVAL_DB_URL = (
@@ -793,3 +795,246 @@ async def test_thread_command_stop_and_cross_account_isolation(
 
         disconnected.set()
         await asyncio.wait_for(req_task, timeout=5.0)
+
+
+async def test_same_role_peer_sees_is_running_false_on_shared_thread(
+    parallel_db: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    """同岗位另一员工查看共享业务会话时，列表与详情的 is_running 必须为 False。"""
+    db_url, session_factory = parallel_db
+    now = datetime.now(tz=UTC)
+    peer_id = f"STAFF-CS-PEER-{uuid.uuid4().hex[:6]}"
+    peer_email = f"peer.{uuid.uuid4().hex[:6]}@wings-hr.cn"
+    peer_password = "wings-peer-123"
+    ticket_id = f"TKT-PEER-{uuid.uuid4().hex[:6]}"
+    plan_id = f"PLAN-PEER-{uuid.uuid4().hex[:6]}"
+    appr_id = f"APPR-PEER-{uuid.uuid4().hex[:6]}"
+    thread_id = f"tkt-{ticket_id}"
+
+    async with session_factory() as session, session.begin():
+        session.add(
+            StaffAccount(
+                id=peer_id,
+                email=peer_email,
+                phone=f"139{uuid.uuid4().int % 100000000:08d}",
+                display_name="周明",
+                role=ActorRole.CASE_SPECIALIST.value,
+                password_hash=hash_password(peer_password),
+                is_active=True,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.add(
+            Ticket(
+                id=ticket_id,
+                worker_id="WK-SH-003",
+                client_id="CL-SH-001",
+                site_id="SITE-SH-002",
+                thread_id=f"ticket:{ticket_id}:turn:1",
+                status=TicketStatus.PENDING_APPROVAL.value,
+                risk_level=RiskLevel.MEDIUM.value,
+                prescreen_risk_level=RiskLevel.MEDIUM.value,
+                city_code="SH",
+                turn_no=1,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.add(
+            TicketMessage(
+                id=f"TM-PEER-{uuid.uuid4().hex[:6]}",
+                ticket_id=ticket_id,
+                turn_no=1,
+                role="worker",
+                content_redacted="昨晚下班缺卡导致结算异常",
+                occurred_at=now,
+                created_at=now,
+            )
+        )
+        session.add(
+            DispositionPlan(
+                id=plan_id,
+                entity_type="Ticket",
+                entity_id=ticket_id,
+                turn_no=1,
+                risk_level=RiskLevel.MEDIUM.value,
+                intent="attendance_dispute",
+                summary="考勤缺卡待专员确认补核方案。",
+                proposed_reply="您好，已收到您的反馈，正在核实排班与打卡记录。",
+                reconcile_action={"action": "reply"},
+                evidence_citations=[],
+                guardrail_reasons=[],
+                auto_closable=False,
+                idempotency_key=f"peer-plan-{uuid.uuid4().hex[:8]}",
+                created_at=now,
+            )
+        )
+        session.add(
+            ApprovalRequest(
+                id=appr_id,
+                entity_type="Ticket",
+                entity_id=ticket_id,
+                disposition_plan_id=plan_id,
+                turn_no=1,
+                status=ApprovalStatus.PENDING.value,
+                risk_level=RiskLevel.MEDIUM.value,
+                assigned_role=ActorRole.CASE_SPECIALIST.value,
+                due_at=now + timedelta(hours=2),
+                guardrail_reasons=[],
+                idempotency_key=f"peer-appr-{uuid.uuid4().hex[:8]}",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+
+    adapter = GatedFakeAdapter(handler=build_deterministic_demo_fake_handler())
+    app = _make_app(db_url, adapter)
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as client_a, httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as client_b:
+            cookie_a = await _login(
+                client_a, account="lin.xiao@wings-hr.cn", password="wings-staff-123"
+            )
+            await _login(client_b, account=peer_email, password=peer_password)
+
+            paused, _release = adapter.create_thread_gate(ticket_id)
+            _q, req_task, disconnected = await _open_raw_sse(
+                app,
+                method="POST",
+                path=f"/api/v1/workspace/threads/{thread_id}/messages/stream",
+                cookie_header=cookie_a,
+                body={"content": "帮我核查一下班次记录并解释扣款原因"},
+            )
+            await asyncio.wait_for(paused.wait(), timeout=5.0)
+
+            # 发起账号在列表与详情中均可见 is_running=True
+            detail_a = (await client_a.get(f"/api/v1/workspace/threads/{thread_id}")).json()
+            assert detail_a["is_running"] is True
+            list_a = (await client_a.get("/api/v1/workspace/threads")).json()
+            row_a = next(row for row in list_a["pending"] if row["id"] == thread_id)
+            assert row_a["is_running"] is True
+
+            # 同岗位同事账号在列表与详情中均必须看到 is_running=False，避免前端误重连触发 403
+            detail_b = (await client_b.get(f"/api/v1/workspace/threads/{thread_id}")).json()
+            assert detail_b["is_running"] is False
+            list_b = (await client_b.get("/api/v1/workspace/threads")).json()
+            row_b = next(row for row in list_b["pending"] if row["id"] == thread_id)
+            assert row_b["is_running"] is False
+
+            # 直接调重连端点仍应拒绝跨账号订阅
+            peer_sub = await client_b.get(f"/api/v1/workspace/threads/{thread_id}/run/stream")
+            assert peer_sub.status_code == 403
+
+            stop_resp = await client_a.post(f"/api/v1/workspace/threads/{thread_id}/run/stop")
+            assert stop_resp.status_code == 200
+            disconnected.set()
+            await asyncio.wait_for(req_task, timeout=5.0)
+    finally:
+        async with session_factory() as session, session.begin():
+            await session.execute(delete(StaffAccount).where(StaffAccount.id == peer_id))
+
+
+async def test_concurrent_lazy_stream_requests_prevent_toctou_and_orphans(
+    parallel_db: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    """并发发起 4 个懒创建流式请求时，原子槽位预占确保至多 3 个成功、第 4 个 429 且无孤儿会话。"""
+    db_url, session_factory = parallel_db
+    adapter = GatedFakeAdapter(handler=build_deterministic_demo_fake_handler())
+    release = asyncio.Event()
+    adapter.set_global_gate(release)
+    app = _make_app(db_url, adapter)
+
+    async def _send_lazy(
+        cookie_header: str, content: str
+    ) -> tuple[int, asyncio.Event, asyncio.Task[None]]:
+        disconnected = asyncio.Event()
+        headers_done = asyncio.Event()
+        status_holder: dict[str, int] = {}
+        body_bytes = json.dumps({"content": content}, ensure_ascii=False).encode("utf-8")
+        request_sent = False
+
+        async def receive() -> dict[str, Any]:
+            nonlocal request_sent
+            if not request_sent:
+                request_sent = True
+                return {"type": "http.request", "body": body_bytes, "more_body": False}
+            await disconnected.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message: dict[str, Any]) -> None:
+            if message["type"] == "http.response.start":
+                status_holder["code"] = int(message["status"])
+                headers_done.set()
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/api/v1/workspace/threads/messages/stream",
+            "raw_path": b"/api/v1/workspace/threads/messages/stream",
+            "query_string": b"",
+            "headers": [
+                (b"host", b"test"),
+                (b"cookie", cookie_header.encode("latin-1")),
+                (b"content-type", b"application/json"),
+                (b"accept", b"text/event-stream"),
+            ],
+        }
+        task = asyncio.create_task(app(scope, receive, send))
+        await asyncio.wait_for(headers_done.wait(), timeout=5.0)
+        return status_holder["code"], disconnected, task
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        cookie = await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
+
+        results = await asyncio.gather(
+            *(
+                _send_lazy(
+                    cookie,
+                    f"帮我审一下这段招聘启事 #{idx}：限35岁以下男性，入职押3天工资，日薪220元",
+                )
+                for idx in range(4)
+            )
+        )
+        statuses = sorted(status for status, _, _ in results)
+        assert statuses == [200, 200, 200, 429]
+
+        # 确认数据库中仅落盘 3 条会话与 3 条用户提问，无第 4 条孤儿会话/无回复提问
+        async with session_factory() as session:
+            threads = (
+                (
+                    await session.execute(
+                        select(WorkThread).where(WorkThread.owner_staff_id == "STAFF-CS-001")
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            user_msgs = (
+                (
+                    await session.execute(
+                        select(WorkThreadMessage).where(WorkThreadMessage.sender_type == "user")
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert len(threads) == 3
+            assert len(user_msgs) == 3
+
+        release.set()
+        for _, disc, _ in results:
+            disc.set()
+        await asyncio.gather(*(task for _, _, task in results), return_exceptions=True)

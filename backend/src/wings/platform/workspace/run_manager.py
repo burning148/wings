@@ -169,16 +169,21 @@ class ActiveThreadRunManager:
     ) -> None:
         self._max_concurrent_per_staff = max(1, max_concurrent_per_staff)
         self._runs: dict[str, ActiveThreadRun] = {}
+        self._reserved_slots: dict[str, str] = {}
 
     @property
     def max_concurrent_per_staff(self) -> int:
         """返回单员工账号允许的最大并行活跃运行数。"""
         return self._max_concurrent_per_staff
 
-    def is_running(self, thread_id: str) -> bool:
-        """判断指定工作会话当前是否存在活跃后台任务。"""
+    def is_running(self, thread_id: str, staff_id: str | None = None) -> bool:
+        """判断指定工作会话当前是否存在活跃后台任务（可按发起员工过滤）。"""
         run = self._runs.get(thread_id)
-        return run is not None and not run.finished
+        return (
+            run is not None
+            and not run.finished
+            and (staff_id is None or run.staff_id == staff_id)
+        )
 
     def running_thread_ids(self, staff_id: str | None = None) -> set[str]:
         """返回当前所有活跃运行的工作会话 ID 集合（可按发起员工过滤）。"""
@@ -189,12 +194,18 @@ class ActiveThreadRunManager:
         }
 
     def active_count_for_staff(self, staff_id: str) -> int:
-        """统计指定员工账号当前活跃并行运行数。"""
-        return sum(
-            1
-            for run in self._runs.values()
+        """统计指定员工账号当前活跃并行运行数（含已预占未绑定任务的槽位）。"""
+        active_ids = {
+            thread_id
+            for thread_id, run in self._runs.items()
             if not run.finished and run.staff_id == staff_id
-        )
+        }
+        reserved_ids = {
+            thread_id
+            for thread_id, owner_id in self._reserved_slots.items()
+            if owner_id == staff_id
+        }
+        return len(active_ids | reserved_ids)
 
     def check_staff_capacity(self, *, staff_id: str) -> None:
         """校验指定员工账号尚未达到并行运行上限。"""
@@ -206,9 +217,19 @@ class ActiveThreadRunManager:
 
     def check_can_start(self, *, thread_id: str, staff_id: str) -> None:
         """校验单会话互斥与单账号并行上限；不满足时抛出清晰领域异常。"""
-        if self.is_running(thread_id):
+        if self.is_running(thread_id) or thread_id in self._reserved_slots:
             raise IdempotencyConflictError("该工作会话已有正在执行的任务，请稍候或先停止生成")
         self.check_staff_capacity(staff_id=staff_id)
+
+    def reserve_slot(self, *, thread_id: str, staff_id: str) -> None:
+        """在异步落盘前原子预占运行槽位，防止并发请求触发 TOCTOU 竞态超限。"""
+        self.check_can_start(thread_id=thread_id, staff_id=staff_id)
+        self._reserved_slots[thread_id] = staff_id
+
+    def release_slot(self, *, thread_id: str, staff_id: str) -> None:
+        """释放指定员工持有的预占槽位（幂等，不影响已启动任务或其他员工）。"""
+        if self._reserved_slots.get(thread_id) == staff_id:
+            self._reserved_slots.pop(thread_id, None)
 
     def start_run(
         self,
@@ -221,7 +242,15 @@ class ActiveThreadRunManager:
         initial_event: dict[str, Any] | None = None,
     ) -> tuple[ActiveThreadRun, asyncio.Queue[dict[str, Any] | None]]:
         """注册并启动解耦的后台运行任务，同时返回初始 SSE 订阅队列。"""
-        self.check_can_start(thread_id=thread_id, staff_id=staff_id)
+        if self.is_running(thread_id):
+            raise IdempotencyConflictError("该工作会话已有正在执行的任务，请稍候或先停止生成")
+        reserved_owner = self._reserved_slots.get(thread_id)
+        if reserved_owner is not None:
+            if reserved_owner != staff_id:
+                raise IdempotencyConflictError("该工作会话已有正在执行的任务，请稍候或先停止生成")
+        else:
+            self.check_staff_capacity(staff_id=staff_id)
+
         run = ActiveThreadRun(
             thread_id=thread_id,
             staff_id=staff_id,
@@ -234,6 +263,7 @@ class ActiveThreadRunManager:
         if run.initial_event is not None:
             initial_queue.put_nowait(dict(run.initial_event))
         run.subscribers.add(initial_queue)
+        self._reserved_slots.pop(thread_id, None)
         self._runs[thread_id] = run
 
         async def _guarded_runner() -> None:
@@ -242,7 +272,11 @@ class ActiveThreadRunManager:
             finally:
                 self.finish_run(run)
 
-        run.task = asyncio.create_task(_guarded_runner(), name=f"workspace-run-{thread_id}")
+        try:
+            run.task = asyncio.create_task(_guarded_runner(), name=f"workspace-run-{thread_id}")
+        except BaseException:
+            self._runs.pop(thread_id, None)
+            raise
         return run, initial_queue
 
     def subscribe(

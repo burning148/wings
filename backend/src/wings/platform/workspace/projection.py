@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import hashlib
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -31,6 +30,7 @@ from wings.platform.workspace.schemas import (
     WorkThreadMessageView,
 )
 from wings.platform.workspace.trace_codec import parse_persisted_trace
+from wings.platform.workspace.view_state import make_entity_thread_id as make_entity_thread_id
 from wings.shared import (
     ActorRole,
     ApprovalStatus,
@@ -167,18 +167,6 @@ def decode_thread_cursor(cursor: str) -> tuple[datetime, str]:
     except ValueError as exc:
         raise DomainValidationError("无效的分页游标参数") from exc
     return to_utc(parsed_dt), raw_id
-
-
-def make_entity_thread_id(
-    entity_type: Literal["Ticket", "ComplianceReview"],
-    entity_id: str,
-) -> str:
-    prefix = "tkt-" if entity_type == "Ticket" else "cr-"
-    candidate = f"{prefix}{entity_id}"
-    if len(candidate) <= 64:
-        return candidate
-    digest = hashlib.sha256(entity_id.encode("utf-8")).hexdigest()[:24]
-    return f"{prefix}{digest}"
 
 
 def parse_entity_thread_id(

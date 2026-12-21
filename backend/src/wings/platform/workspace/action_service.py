@@ -138,7 +138,7 @@ class _PreparedThreadCommand:
     """线程对话指令执行前已完成权限校验与上下文加载的快照。"""
 
     current_detail: WorkThreadDetail
-    entity_type: Literal["Ticket", "ComplianceReview"]
+    entity_type: str
     entity_id: str
     canonical_thread_id: str
     cmd_ctx: WorkItemCommandContext
@@ -834,109 +834,113 @@ class WorkspaceActionService:
             raw_content=payload.content,
         )
         canonical_thread_id = prepared.canonical_thread_id
-        self._run_manager.check_can_start(thread_id=canonical_thread_id, staff_id=staff.id)
-        user_message_id = await self._ensure_wt_and_persist_command_user_msg(
-            staff=staff,
-            prepared=prepared,
-            raw_content=cleaned_content,
-        )
-        assert self._get_workflow_deps is not None
-        assert self._thread_command_runner is not None
-        deps = self._get_workflow_deps()
-        command_runner = self._thread_command_runner
-        current_detail = prepared.current_detail
+        self._run_manager.reserve_slot(thread_id=canonical_thread_id, staff_id=staff.id)
+        try:
+            user_message_id = await self._ensure_wt_and_persist_command_user_msg(
+                staff=staff,
+                prepared=prepared,
+                raw_content=cleaned_content,
+            )
+            assert self._get_workflow_deps is not None
+            assert self._thread_command_runner is not None
+            deps = self._get_workflow_deps()
+            command_runner = self._thread_command_runner
+            current_detail = prepared.current_detail
 
-        async def _runner(run: ActiveThreadRun) -> None:
-            async def _on_progress(text: str) -> None:
-                run.emit_progress(text)
+            async def _runner(run: ActiveThreadRun) -> None:
+                async def _on_progress(text: str) -> None:
+                    run.emit_progress(text)
 
-            async def _on_step(event: dict[str, Any]) -> None:
-                run.emit_step(event)
+                async def _on_step(event: dict[str, Any]) -> None:
+                    run.emit_step(event)
 
-            async def _on_delta(text: str) -> None:
-                run.emit_delta(text)
+                async def _on_delta(text: str) -> None:
+                    run.emit_delta(text)
 
-            try:
-                cmd_result = await command_runner(
-                    deps=deps,
-                    staff_role=staff.role,
-                    entity_type=prepared.entity_type,
-                    entity_id=prepared.entity_id,
-                    thread_status=current_detail.status,
-                    risk_level=RiskLevel(
-                        current_detail.risk_level
-                        if current_detail.risk_level in ("low", "medium", "high")
-                        else "medium"
-                    ),
-                    is_read_only=bool(current_detail.read_only_reason),
-                    read_only_reason=current_detail.read_only_reason,
-                    has_pending_approval=prepared.has_pending_approval,
-                    is_closed=prepared.is_closed,
-                    current_draft=prepared.current_draft,
-                    existing_citations=prepared.existing_citations,
-                    known_names=prepared.cmd_ctx.known_names,
-                    user_message=cleaned_content,
-                    history=prepared.history,
-                    worker_id=prepared.cmd_ctx.worker_id,
-                    client_id=prepared.cmd_ctx.client_id,
-                    city_code=prepared.cmd_ctx.city_code,
-                    settlement_batch_code=prepared.cmd_ctx.settlement_batch_code,
-                    sent_summary=prepared.sent_summary,
-                    thread_id=canonical_thread_id,
-                    on_progress=_on_progress,
-                    on_delta=_on_delta,
-                    on_step=_on_step,
-                )
-                trace_json = run.build_trace_json(finish_reason="completed")
-                resp = await self._persist_thread_command_turn(
-                    staff=staff,
-                    prepared=prepared,
-                    cmd_result=cmd_result,
-                    trace_json=trace_json,
-                    existing_user_message_id=user_message_id,
-                )
-                run.broadcast(
-                    {
-                        "type": "done",
-                        "thread": resp.thread.model_dump(mode="json"),
-                    }
-                )
-            except asyncio.CancelledError:
-                if run.stop_requested:
-                    try:
-                        stopped_evt = await asyncio.shield(
-                            self._persist_thread_command_stopped_turn(
-                                staff=staff,
-                                prepared=prepared,
-                                run=run,
+                try:
+                    cmd_result = await command_runner(
+                        deps=deps,
+                        staff_role=staff.role,
+                        entity_type=prepared.entity_type,
+                        entity_id=prepared.entity_id,
+                        thread_status=current_detail.status,
+                        risk_level=RiskLevel(
+                            current_detail.risk_level
+                            if current_detail.risk_level in ("low", "medium", "high")
+                            else "medium"
+                        ),
+                        is_read_only=bool(current_detail.read_only_reason),
+                        read_only_reason=current_detail.read_only_reason,
+                        has_pending_approval=prepared.has_pending_approval,
+                        is_closed=prepared.is_closed,
+                        current_draft=prepared.current_draft,
+                        existing_citations=prepared.existing_citations,
+                        known_names=prepared.cmd_ctx.known_names,
+                        user_message=cleaned_content,
+                        history=prepared.history,
+                        worker_id=prepared.cmd_ctx.worker_id,
+                        client_id=prepared.cmd_ctx.client_id,
+                        city_code=prepared.cmd_ctx.city_code,
+                        settlement_batch_code=prepared.cmd_ctx.settlement_batch_code,
+                        sent_summary=prepared.sent_summary,
+                        thread_id=canonical_thread_id,
+                        on_progress=_on_progress,
+                        on_delta=_on_delta,
+                        on_step=_on_step,
+                    )
+                    trace_json = run.build_trace_json(finish_reason="completed")
+                    resp = await self._persist_thread_command_turn(
+                        staff=staff,
+                        prepared=prepared,
+                        cmd_result=cmd_result,
+                        trace_json=trace_json,
+                        existing_user_message_id=user_message_id,
+                    )
+                    run.broadcast(
+                        {
+                            "type": "done",
+                            "thread": resp.thread.model_dump(mode="json"),
+                        }
+                    )
+                except asyncio.CancelledError:
+                    if run.stop_requested:
+                        try:
+                            stopped_evt = await asyncio.shield(
+                                self._persist_thread_command_stopped_turn(
+                                    staff=staff,
+                                    prepared=prepared,
+                                    run=run,
+                                )
                             )
-                        )
-                        run.broadcast(stopped_evt)
-                    except Exception:
-                        logger.exception(
-                            "Failed to persist stopped command turn for thread %s",
-                            canonical_thread_id,
-                        )
-                        run.broadcast(
-                            {"type": "error", "message": "停止生成后保存进度失败，请刷新确认"}
-                        )
-                raise
-            except WingsError as exc:
-                run.broadcast({"type": "error", "message": exc.message})
-            except Exception:
-                logger.exception(
-                    "ThreadCommand background run failed for thread %s",
-                    canonical_thread_id,
-                )
-                run.broadcast({"type": "error", "message": "处理指令中断，请稍后重试"})
+                            run.broadcast(stopped_evt)
+                        except Exception:
+                            logger.exception(
+                                "Failed to persist stopped command turn for thread %s",
+                                canonical_thread_id,
+                            )
+                            run.broadcast(
+                                {"type": "error", "message": "停止生成后保存进度失败，请刷新确认"}
+                            )
+                    raise
+                except WingsError as exc:
+                    run.broadcast({"type": "error", "message": exc.message})
+                except Exception:
+                    logger.exception(
+                        "ThreadCommand background run failed for thread %s",
+                        canonical_thread_id,
+                    )
+                    run.broadcast({"type": "error", "message": "处理指令中断，请稍后重试"})
 
-        _run, initial_queue = self._run_manager.start_run(
-            thread_id=canonical_thread_id,
-            staff_id=staff.id,
-            user_message_id=user_message_id,
-            coro_factory=_runner,
-            known_names=tuple(prepared.cmd_ctx.known_names),
-        )
+            _run, initial_queue = self._run_manager.start_run(
+                thread_id=canonical_thread_id,
+                staff_id=staff.id,
+                user_message_id=user_message_id,
+                coro_factory=_runner,
+                known_names=tuple(prepared.cmd_ctx.known_names),
+            )
+        except BaseException:
+            self._run_manager.release_slot(thread_id=canonical_thread_id, staff_id=staff.id)
+            raise
 
         async def _event_stream() -> AsyncIterator[str]:
             try:

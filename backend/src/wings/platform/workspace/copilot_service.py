@@ -457,21 +457,25 @@ class CopilotSessionService:
             raw_content=payload.content,
             staff=staff,
         )
-        self._run_manager.check_can_start(thread_id=thread_id, staff_id=staff.id)
-        user_message_id = await self._persist_user_message_for_run(
-            thread_id=thread_id,
-            staff=staff,
-            raw_content=cleaned_content,
-        )
-        deps = self._get_workflow_deps()
-        return self._build_copilot_stream_iterator(
-            thread_id=thread_id,
-            cleaned_content=cleaned_content,
-            history=history,
-            staff=staff,
-            deps=deps,
-            user_message_id=user_message_id,
-        )
+        self._run_manager.reserve_slot(thread_id=thread_id, staff_id=staff.id)
+        try:
+            user_message_id = await self._persist_user_message_for_run(
+                thread_id=thread_id,
+                staff=staff,
+                raw_content=cleaned_content,
+            )
+            deps = self._get_workflow_deps()
+            return self._build_copilot_stream_iterator(
+                thread_id=thread_id,
+                cleaned_content=cleaned_content,
+                history=history,
+                staff=staff,
+                deps=deps,
+                user_message_id=user_message_id,
+            )
+        except BaseException:
+            self._run_manager.release_slot(thread_id=thread_id, staff_id=staff.id)
+            raise
 
     async def prepare_lazy_message_stream(
         self,
@@ -483,45 +487,64 @@ class CopilotSessionService:
         cleaned_content = payload.content.strip()
         if not cleaned_content:
             raise DomainValidationError("消息内容不能为空")
-        self._run_manager.check_staff_capacity(staff_id=staff.id)
-
-        placeholder_title = _build_placeholder_title(cleaned_content)
-        now = datetime.now(tz=UTC)
         new_thread_id = f"WT-{uuid.uuid4().hex[:12]}"
-        user_message_id = f"WTM-{uuid.uuid4().hex[:12]}"
-        redacted_content = PiiRedactor().redact_text(cleaned_content)
+        self._run_manager.reserve_slot(thread_id=new_thread_id, staff_id=staff.id)
+        try:
+            placeholder_title = _build_placeholder_title(cleaned_content)
+            now = datetime.now(tz=UTC)
+            user_message_id = f"WTM-{uuid.uuid4().hex[:12]}"
+            redacted_content = PiiRedactor().redact_text(cleaned_content)
 
-        async with self._session_factory() as session, session.begin():
-            session.add(
-                WorkThread(
-                    id=new_thread_id,
-                    category="Copilot",
-                    entity_type=None,
-                    entity_id=None,
-                    owner_staff_id=staff.id,
-                    assigned_role=staff.role.value,
-                    title=placeholder_title,
-                    subtitle="随时查证班次结算或检查文案合规",
-                    status="chatting",
-                    risk_level="neutral",
-                    created_at=now,
-                    updated_at=now,
+            async with self._session_factory() as session, session.begin():
+                session.add(
+                    WorkThread(
+                        id=new_thread_id,
+                        category="Copilot",
+                        entity_type=None,
+                        entity_id=None,
+                        owner_staff_id=staff.id,
+                        assigned_role=staff.role.value,
+                        title=placeholder_title,
+                        subtitle="随时查证班次结算或检查文案合规",
+                        status="chatting",
+                        risk_level="neutral",
+                        created_at=now,
+                        updated_at=now,
+                    )
                 )
-            )
-            await session.flush()
-            session.add(
-                WorkThreadMessage(
-                    id=user_message_id,
-                    thread_id=new_thread_id,
-                    sender_type="user",
-                    sender_name=staff.display_name,
-                    content=redacted_content,
-                    fact_card_json=None,
-                    evidence_json=None,
-                    action_confirm_json=None,
-                    created_at=now,
+                await session.flush()
+                session.add(
+                    WorkThreadMessage(
+                        id=user_message_id,
+                        thread_id=new_thread_id,
+                        sender_type="user",
+                        sender_name=staff.display_name,
+                        content=redacted_content,
+                        fact_card_json=None,
+                        evidence_json=None,
+                        action_confirm_json=None,
+                        created_at=now,
+                    )
                 )
+
+            deps = self._get_workflow_deps()
+            event_stream = self._build_copilot_stream_iterator(
+                thread_id=new_thread_id,
+                cleaned_content=cleaned_content,
+                history=[],
+                staff=staff,
+                deps=deps,
+                user_message_id=user_message_id,
+                initial_event={
+                    "type": "thread_created",
+                    "thread_id": new_thread_id,
+                    "title": placeholder_title,
+                },
+                skip_auto_title=True,
             )
+        except BaseException:
+            self._run_manager.release_slot(thread_id=new_thread_id, staff_id=staff.id)
+            raise
 
         if self._title_service is not None:
             # 与主对话流并行调度 FAST 档后台标题提炼，不阻塞首帧 thread_created 与首字输出
@@ -530,18 +553,4 @@ class CopilotSessionService:
                 owner_staff_id=staff.id,
                 first_user_message=cleaned_content,
             )
-        deps = self._get_workflow_deps()
-        return self._build_copilot_stream_iterator(
-            thread_id=new_thread_id,
-            cleaned_content=cleaned_content,
-            history=[],
-            staff=staff,
-            deps=deps,
-            user_message_id=user_message_id,
-            initial_event={
-                "type": "thread_created",
-                "thread_id": new_thread_id,
-                "title": placeholder_title,
-            },
-            skip_auto_title=True,
-        )
+        return event_stream

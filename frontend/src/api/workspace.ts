@@ -1,6 +1,11 @@
 import { apiClient, extractErrorDetail, type ApiResult } from "./client";
 import type { components } from "./schema";
-import { consumeSseStream, extractProgressMeta, type ProgressMeta } from "./sse";
+import {
+  consumeSseStream,
+  extractProgressMeta,
+  type ProgressMeta,
+  type SseEventEnvelope,
+} from "./sse";
 
 export type WorkThreadSummary = components["schemas"]["WorkThreadSummary"];
 export type WorkThreadListResponse = components["schemas"]["WorkThreadListResponse"];
@@ -214,6 +219,44 @@ export interface ThreadStreamHandlers {
   signal?: AbortSignal;
 }
 
+interface WorkspaceSseDispatchHandlers {
+  onProgress?: (text: string, meta?: ProgressMeta) => void;
+  onDelta?: (chunk: string) => void;
+  onDone?: (
+    thread: WorkThreadDetail,
+    copilotDraft: CopilotDraftPayload | null,
+    stopped: boolean,
+  ) => void;
+  onError?: (message: string) => void;
+}
+
+function dispatchWorkspaceSseEvent(
+  evt: SseEventEnvelope,
+  handlers: WorkspaceSseDispatchHandlers,
+): boolean {
+  if (evt.type === "progress" && typeof evt.text === "string") {
+    handlers.onProgress?.(evt.text, extractProgressMeta(evt));
+    return false;
+  }
+  if (evt.type === "delta" && typeof evt.text === "string") {
+    handlers.onDelta?.(evt.text);
+    return false;
+  }
+  if (evt.type === "done" && evt.thread && typeof evt.thread === "object") {
+    const draft =
+      evt.copilot_draft && typeof evt.copilot_draft === "object"
+        ? (evt.copilot_draft as CopilotDraftPayload)
+        : null;
+    const isStopped = Boolean(evt.stopped) || evt.finish_reason === "stopped";
+    handlers.onDone?.(evt.thread as WorkThreadDetail, draft, isStopped);
+    return true;
+  }
+  if (evt.type === "error" && typeof evt.message === "string") {
+    handlers.onError?.(evt.message);
+  }
+  return false;
+}
+
 export async function streamThreadMessage(
   threadId: string,
   content: string,
@@ -228,15 +271,15 @@ export async function streamThreadMessage(
     onUnauthorized: handlers.onUnauthorized,
     onError: handlers.onError,
     onEvent: (evt) => {
-      if (evt.type === "progress" && typeof evt.text === "string") {
-        handlers.onProgress?.(evt.text, extractProgressMeta(evt));
-      } else if (evt.type === "delta" && typeof evt.text === "string") {
-        handlers.onDelta?.(evt.text);
-      } else if (evt.type === "done" && evt.thread && typeof evt.thread === "object") {
+      if (
+        dispatchWorkspaceSseEvent(evt, {
+          onProgress: handlers.onProgress,
+          onDelta: handlers.onDelta,
+          onDone: (thread) => handlers.onDone?.(thread),
+          onError: handlers.onError,
+        })
+      ) {
         receivedDone = true;
-        handlers.onDone?.(evt.thread as WorkThreadDetail);
-      } else if (evt.type === "error" && typeof evt.message === "string") {
-        handlers.onError?.(evt.message);
       }
     },
   });
@@ -275,19 +318,17 @@ export async function streamNewThreadMessage(
           threadId: evt.thread_id,
           title: evt.title,
         });
-      } else if (evt.type === "progress" && typeof evt.text === "string") {
-        handlers.onProgress?.(evt.text, extractProgressMeta(evt));
-      } else if (evt.type === "delta" && typeof evt.text === "string") {
-        handlers.onDelta?.(evt.text);
-      } else if (evt.type === "done" && evt.thread && typeof evt.thread === "object") {
+        return;
+      }
+      if (
+        dispatchWorkspaceSseEvent(evt, {
+          onProgress: handlers.onProgress,
+          onDelta: handlers.onDelta,
+          onDone: (thread, draft) => handlers.onDone?.(thread, draft),
+          onError: handlers.onError,
+        })
+      ) {
         receivedDone = true;
-        const draft =
-          evt.copilot_draft && typeof evt.copilot_draft === "object"
-            ? (evt.copilot_draft as CopilotDraftPayload)
-            : null;
-        handlers.onDone?.(evt.thread as WorkThreadDetail, draft);
-      } else if (evt.type === "error" && typeof evt.message === "string") {
-        handlers.onError?.(evt.message);
       }
     },
   });
@@ -305,15 +346,12 @@ export async function consumeThreadProgress(
     onUnauthorized: handlers.onUnauthorized,
     onError: handlers.onError,
     onEvent: (evt) => {
-      if (evt.type === "progress" && typeof evt.text === "string") {
-        handlers.onProgress?.(evt.text, extractProgressMeta(evt));
-      } else if (evt.type === "delta" && typeof evt.text === "string") {
-        handlers.onDelta?.(evt.text);
-      } else if (evt.type === "done" && evt.thread && typeof evt.thread === "object") {
-        handlers.onDone?.(evt.thread as WorkThreadDetail);
-      } else if (evt.type === "error" && typeof evt.message === "string") {
-        handlers.onError?.(evt.message);
-      }
+      dispatchWorkspaceSseEvent(evt, {
+        onProgress: handlers.onProgress,
+        onDelta: handlers.onDelta,
+        onDone: (thread) => handlers.onDone?.(thread),
+        onError: handlers.onError,
+      });
     },
   });
 }
@@ -339,20 +377,8 @@ export async function reconnectThreadRunStream(
     onUnauthorized: handlers.onUnauthorized,
     onError: (msg, status) => handlers.onError?.(msg, status),
     onEvent: (evt) => {
-      if (evt.type === "progress" && typeof evt.text === "string") {
-        handlers.onProgress?.(evt.text, extractProgressMeta(evt));
-      } else if (evt.type === "delta" && typeof evt.text === "string") {
-        handlers.onDelta?.(evt.text);
-      } else if (evt.type === "done" && evt.thread && typeof evt.thread === "object") {
+      if (dispatchWorkspaceSseEvent(evt, handlers)) {
         receivedDone = true;
-        const draft =
-          evt.copilot_draft && typeof evt.copilot_draft === "object"
-            ? (evt.copilot_draft as CopilotDraftPayload)
-            : null;
-        const isStopped = Boolean(evt.stopped) || evt.finish_reason === "stopped";
-        handlers.onDone?.(evt.thread as WorkThreadDetail, draft, isStopped);
-      } else if (evt.type === "error" && typeof evt.message === "string") {
-        handlers.onError?.(evt.message);
       }
     },
   });

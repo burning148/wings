@@ -234,7 +234,9 @@ class WorkspaceService:
                         plugin_entity_snippets[(canonical_type, entity_id)] = snippet
 
         running_ids: set[str] = (
-            self._run_manager.running_thread_ids() if self._run_manager is not None else set()
+            self._run_manager.running_thread_ids(staff_id=staff.id)
+            if self._run_manager is not None
+            else set()
         )
         visible_items: list[WorkThreadSummary] = []
         for summary_item in all_candidates:
@@ -435,7 +437,9 @@ class WorkspaceService:
             )
         ).scalar_one_or_none()
         is_running = (
-            self._run_manager.is_running(detail.id) if self._run_manager is not None else False
+            self._run_manager.is_running(detail.id, staff_id=staff_id)
+            if self._run_manager is not None
+            else False
         )
         if vs is None:
             return detail.model_copy(update={"is_running": is_running}) if is_running else detail
