@@ -11,46 +11,128 @@ import {
   confirmThreadAction,
   confirmWorkspaceThread,
   consumeThreadProgress,
-  createCopilotThread,
   fetchWorkspaceThreadDetail,
   fetchWorkspaceThreads,
+  reconnectThreadRunStream,
+  stopThreadRun,
+  streamNewThreadMessage,
   streamThreadMessage,
+  updateThreadViewState,
+  type ThreadListView,
   type WorkThreadDetail,
+  type WorkThreadMessageView,
   type WorkThreadSummary,
   type WorkspaceActionConfirm,
 } from "./api/workspace";
 import { StaffLoginPage } from "./components/StaffLoginPage";
+import { ThreadSearchModal } from "./components/ThreadSearchModal";
 import { WorkspaceCanvas } from "./components/WorkspaceCanvas";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar";
-import { useTypewriterStream } from "./hooks/useTypewriterStream";
+import {
+  parseThreadIdFromPath,
+  pushThreadUrl,
+  replaceThreadUrl,
+} from "./utils/threadRoute";
 import "./App.css";
 
 interface ToastMessage {
   id: number;
   text: string;
   tone: "ok" | "warn" | "danger";
+  actionLabel?: string;
+  onAction?: () => void;
+}
+
+interface PendingThreadConfirmAction {
+  thread: WorkThreadSummary;
+  kind: "archive" | "delete";
+}
+
+interface ThreadRunState {
+  isRunning: boolean;
+  steps: AgentTraceStep[];
+  startedAt: number;
+  elapsedSeconds: number;
+  streamingText: string;
+  hasDeltaStarted: boolean;
+  optimisticUserMessage?: WorkThreadMessageView | null;
+}
+
+const LAZY_RUN_KEY = "__pending_new__";
+
+function upsertStepIntoList(
+  prev: AgentTraceStep[],
+  text: string,
+  meta?: ProgressMeta,
+): AgentTraceStep[] {
+  const id = meta?.stepId ?? `step-${text}`;
+  const status = meta?.status ?? "running";
+  const kind = meta?.kind ?? "thinking";
+  const next = prev.map((step) => {
+    if (step.id === id) {
+      return {
+        ...step,
+        label: text,
+        status,
+        kind,
+        detail: meta?.detail ?? step.detail,
+      };
+    }
+    if (status === "running" && step.status === "running" && step.kind !== "tool") {
+      return { ...step, status: "done" as const };
+    }
+    return step;
+  });
+  if (!next.some((s) => s.id === id)) {
+    next.push({ id, label: text, status, kind, detail: meta?.detail });
+  }
+  return next;
+}
+
+function markStepsDoneInList(prev: AgentTraceStep[]): AgentTraceStep[] {
+  let changed = false;
+  const next = prev.map((step) => {
+    if (step.status === "running") {
+      changed = true;
+      return { ...step, status: "done" as const };
+    }
+    return step;
+  });
+  return changed ? next : prev;
 }
 
 export function App() {
   const [staffChecking, setStaffChecking] = useState(true);
   const [currentStaff, setCurrentStaff] = useState<StaffAccountProfile | null>(null);
 
+  const [sidebarView, setSidebarView] = useState<ThreadListView>("active");
   const [pendingThreads, setPendingThreads] = useState<WorkThreadSummary[]>([]);
+  const [pinnedThreads, setPinnedThreads] = useState<WorkThreadSummary[]>([]);
   const [recentThreads, setRecentThreads] = useState<WorkThreadSummary[]>([]);
+  const [archivedThreads, setArchivedThreads] = useState<WorkThreadSummary[]>([]);
+  const [activeNextCursor, setActiveNextCursor] = useState<string | null>(null);
+  const [activeHasMore, setActiveHasMore] = useState(false);
+  const [archivedNextCursor, setArchivedNextCursor] = useState<string | null>(null);
+  const [archivedHasMore, setArchivedHasMore] = useState(false);
+  const [loadingMoreThreads, setLoadingMoreThreads] = useState(false);
+  const [pendingConfirmAction, setPendingConfirmAction] =
+    useState<PendingThreadConfirmAction | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchModalOpen, setSearchModalOpen] = useState(false);
+  const [sidebarCollapsedDesktop, setSidebarCollapsedDesktop] = useState(false);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [activeThread, setActiveThread] = useState<WorkThreadDetail | null>(null);
   const [loadingThread, setLoadingThread] = useState(false);
   const [confirmingThreadId, setConfirmingThreadId] = useState<string | null>(null);
   const [resolvingConfirmId, setResolvingConfirmId] = useState<string | null>(null);
-  const [creatingChat, setCreatingChat] = useState(false);
 
-  const typewriter = useTypewriterStream();
-  const [activeTraceSteps, setActiveTraceSteps] = useState<AgentTraceStep[]>([]);
-  const activeTraceStepsRef = useRef<AgentTraceStep[]>([]);
-  const [traceElapsedSeconds, setTraceElapsedSeconds] = useState(0);
-  const traceStartedAtRef = useRef<number | null>(null);
-  const [hasDeltaStarted, setHasDeltaStarted] = useState(false);
+  // 按 thread_id 管理多会话后台并行运行态与本地 SSE 订阅
+  const [runStatesByThreadId, setRunStatesByThreadId] = useState<Record<string, ThreadRunState>>({});
+  const runStatesRef = useRef<Record<string, ThreadRunState>>({});
+  const [backgroundRunningIds, setBackgroundRunningIds] = useState<string[]>([]);
+  const backgroundRunningIdsRef = useRef<Set<string>>(new Set());
+  const abortControllersRef = useRef<Record<string, AbortController>>({});
+  const stoppingThreadIdsRef = useRef<Set<string>>(new Set());
   const [completedTracesByMsgId, setCompletedTracesByMsgId] = useState<
     Record<string, { steps: AgentTraceStep[]; elapsedSeconds: number }>
   >({});
@@ -64,86 +146,222 @@ export function App() {
     Record<string, CopilotDraftPayload | null>
   >({});
   const [copilotDraftTexts, setCopilotDraftTexts] = useState<Record<string, string>>({});
-  const [sendingMessage, setSendingMessage] = useState(false);
 
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimerRef = useRef<number | null>(null);
-  const streamAbortRef = useRef<AbortController | null>(null);
+  const autoTitleTimersRef = useRef<Record<string, number[]>>({});
+  const manuallyRenamedIdsRef = useRef<Set<string>>(new Set());
   const activeThreadIdRef = useRef<string | null>(activeThreadId);
   const activeThreadRef = useRef<WorkThreadDetail | null>(activeThread);
-  const loadThreadsSeqRef = useRef(0);
+  const detailSeqRef = useRef(0);
+  const searchQueryRef = useRef(searchQuery);
   activeThreadIdRef.current = activeThreadId;
   activeThreadRef.current = activeThread;
+  searchQueryRef.current = searchQuery;
+  runStatesRef.current = runStatesByThreadId;
 
-  const showToast = useCallback((text: string, tone: ToastMessage["tone"] = "ok") => {
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
+  const showToast = useCallback(
+    (
+      text: string,
+      tone: ToastMessage["tone"] = "ok",
+      options?: { actionLabel?: string; onAction?: () => void; durationMs?: number },
+    ) => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      setToast({
+        id: Date.now(),
+        text,
+        tone,
+        actionLabel: options?.actionLabel,
+        onAction: options?.onAction,
+      });
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast(null);
+        toastTimerRef.current = null;
+      }, options?.durationMs ?? 4500);
+    },
+    [],
+  );
+
+  const clearAutoTitleTimers = useCallback((threadId?: string) => {
+    if (threadId) {
+      const timers = autoTitleTimersRef.current[threadId];
+      if (timers) {
+        timers.forEach((id) => window.clearTimeout(id));
+        delete autoTitleTimersRef.current[threadId];
+      }
+      return;
     }
-    setToast({ id: Date.now(), text, tone });
-    toastTimerRef.current = window.setTimeout(() => {
-      setToast(null);
-      toastTimerRef.current = null;
-    }, 4500);
-  }, []);
-
-  const clearTraceAndTypewriter = useCallback(() => {
-    typewriter.reset();
-    traceStartedAtRef.current = null;
-    activeTraceStepsRef.current = [];
-    setActiveTraceSteps([]);
-    setTraceElapsedSeconds(0);
-    setHasDeltaStarted(false);
-  }, [typewriter]);
-
-  const upsertTraceStep = useCallback((text: string, meta?: ProgressMeta) => {
-    const id = meta?.stepId ?? `step-${text}`;
-    const status = meta?.status ?? "running";
-    const kind = meta?.kind ?? "thinking";
-    setActiveTraceSteps((prev) => {
-      const next = prev.map((step) => {
-        if (step.id === id) {
-          return {
-            ...step,
-            label: text,
-            status,
-            kind,
-            detail: meta?.detail ?? step.detail,
-          };
-        }
-        if (status === "running" && step.status === "running" && step.kind !== "tool") {
-          return { ...step, status: "done" as const };
-        }
-        return step;
-      });
-      if (!next.some((s) => s.id === id)) {
-        next.push({ id, label: text, status, kind, detail: meta?.detail });
-      }
-      activeTraceStepsRef.current = next;
-      return next;
+    Object.values(autoTitleTimersRef.current).forEach((timers) => {
+      timers.forEach((id) => window.clearTimeout(id));
     });
+    autoTitleTimersRef.current = {};
   }, []);
 
-  const markRunningStepsDone = useCallback(() => {
-    setActiveTraceSteps((prev) => {
-      let changed = false;
-      const next = prev.map((step) => {
-        if (step.status === "running") {
-          changed = true;
-          return { ...step, status: "done" as const };
-        }
-        return step;
-      });
-      if (changed) {
-        activeTraceStepsRef.current = next;
-        return next;
+  const scheduleAutoTitleSync = useCallback(
+    (threadId: string, initialTitle: string) => {
+      clearAutoTitleTimers(threadId);
+      if (manuallyRenamedIdsRef.current.has(threadId)) {
+        return;
       }
-      return prev;
-    });
+      const delays = [250, 800, 1800, 4000, 8000, 14000];
+      const timers: number[] = [];
+      delays.forEach((delayMs, index) => {
+        const timerId = window.setTimeout(() => {
+          void (async () => {
+            if (manuallyRenamedIdsRef.current.has(threadId)) {
+              clearAutoTitleTimers(threadId);
+              return;
+            }
+            const res = await fetchWorkspaceThreadDetail(threadId);
+            if (!res.ok || !res.data) {
+              if (res.status === 401 || index === delays.length - 1) {
+                clearAutoTitleTimers(threadId);
+              }
+              return;
+            }
+            const detail = res.data;
+            if (
+              manuallyRenamedIdsRef.current.has(threadId) ||
+              detail.title_locked ||
+              detail.custom_title
+            ) {
+              clearAutoTitleTimers(threadId);
+              return;
+            }
+            if (detail.title && detail.title !== initialTitle) {
+              const patchTitle = (row: WorkThreadSummary) =>
+                row.id === threadId && !row.title_locked && !row.custom_title
+                  ? { ...row, title: detail.title }
+                  : row;
+              setPendingThreads((prev) => prev.map(patchTitle));
+              setPinnedThreads((prev) => prev.map(patchTitle));
+              setRecentThreads((prev) => prev.map(patchTitle));
+              setArchivedThreads((prev) => prev.map(patchTitle));
+              setActiveThread((prev) =>
+                prev &&
+                prev.id === threadId &&
+                !prev.title_locked &&
+                !prev.custom_title
+                  ? { ...prev, title: detail.title }
+                  : prev,
+              );
+              clearAutoTitleTimers(threadId);
+            } else if (index === delays.length - 1) {
+              clearAutoTitleTimers(threadId);
+            }
+          })();
+        }, delayMs);
+        timers.push(timerId);
+      });
+      autoTitleTimersRef.current[threadId] = timers;
+    },
+    [clearAutoTitleTimers],
+  );
+
+  const patchSummaryRunning = useCallback((threadId: string, running: boolean) => {
+    const patch = (row: WorkThreadSummary) =>
+      row.id === threadId && Boolean(row.is_running) !== running
+        ? { ...row, is_running: running }
+        : row;
+    setPendingThreads((prev) => prev.map(patch));
+    setPinnedThreads((prev) => prev.map(patch));
+    setRecentThreads((prev) => prev.map(patch));
+    setArchivedThreads((prev) => prev.map(patch));
+    setActiveThread((prev) =>
+      prev && prev.id === threadId && Boolean(prev.is_running) !== running
+        ? { ...prev, is_running: running }
+        : prev,
+    );
   }, []);
+
+  const setBackgroundRunning = useCallback(
+    (threadId: string, running: boolean) => {
+      if (threadId === LAZY_RUN_KEY) {
+        return;
+      }
+      const next = new Set(backgroundRunningIdsRef.current);
+      if (running) {
+        next.add(threadId);
+      } else {
+        next.delete(threadId);
+      }
+      backgroundRunningIdsRef.current = next;
+      setBackgroundRunningIds(Array.from(next));
+      patchSummaryRunning(threadId, running);
+    },
+    [patchSummaryRunning],
+  );
+
+  const updateRunState = useCallback(
+    (threadId: string, updater: (prev: ThreadRunState | undefined) => ThreadRunState | null) => {
+      setRunStatesByThreadId((prev) => {
+        const nextVal = updater(prev[threadId]);
+        if (nextVal === null) {
+          if (!(threadId in prev)) {
+            return prev;
+          }
+          const copy = { ...prev };
+          delete copy[threadId];
+          runStatesRef.current = copy;
+          return copy;
+        }
+        const copy = { ...prev, [threadId]: nextVal };
+        runStatesRef.current = copy;
+        return copy;
+      });
+    },
+    [],
+  );
+
+  const detachLocalStreams = useCallback(
+    (keepBackgroundIndicator = true) => {
+      const entries = Object.entries(abortControllersRef.current);
+      abortControllersRef.current = {};
+      for (const [tid, controller] of entries) {
+        if (keepBackgroundIndicator && runStatesRef.current[tid]?.isRunning && tid !== LAZY_RUN_KEY) {
+          setBackgroundRunning(tid, true);
+        }
+        controller.abort();
+      }
+    },
+    [setBackgroundRunning],
+  );
+
+  const clearRunState = useCallback(
+    (threadId: string) => {
+      updateRunState(threadId, () => null);
+    },
+    [updateRunState],
+  );
+
+  const sidebarViewRef = useRef<ThreadListView>(sidebarView);
+  sidebarViewRef.current = sidebarView;
+  const listReqSeqRef = useRef(0);
+  const loadingMoreRef = useRef(false);
+
+  const mergeUniqueById = useCallback(
+    (prev: WorkThreadSummary[], incoming: WorkThreadSummary[]): WorkThreadSummary[] => {
+      const seen = new Set(prev.map((item) => item.id));
+      const appended = incoming.filter((item) => {
+        if (seen.has(item.id)) return false;
+        seen.add(item.id);
+        return true;
+      });
+      return appended.length > 0 ? [...prev, ...appended] : prev;
+    },
+    [],
+  );
 
   const refreshThreadLists = useCallback(
-    async (query: string) => {
-      const res = await fetchWorkspaceThreads(query);
+    async (query: string, targetView?: ThreadListView) => {
+      const view = targetView ?? sidebarViewRef.current;
+      const seq = ++listReqSeqRef.current;
+      const res = await fetchWorkspaceThreads(query, view, { limit: 30 });
+      if (seq !== listReqSeqRef.current) {
+        return null;
+      }
       if (res.status === 401) {
         setCurrentStaff(null);
         return null;
@@ -152,106 +370,293 @@ export function App() {
         showToast(res.errorDetail ?? "工作会话列表加载失败", "warn");
         return null;
       }
-      setPendingThreads(res.data.pending);
-      setRecentThreads(res.data.recent);
+      if (view === "archived") {
+        setArchivedThreads([...res.data.pending, ...res.data.recent]);
+        setArchivedNextCursor(res.data.next_cursor ?? null);
+        setArchivedHasMore(Boolean(res.data.has_more));
+      } else {
+        setPendingThreads(res.data.pending);
+        setPinnedThreads(res.data.pinned ?? []);
+        setRecentThreads(res.data.recent);
+        setActiveNextCursor(res.data.next_cursor ?? null);
+        setActiveHasMore(Boolean(res.data.has_more));
+      }
+      // 根据服务端最新运行态同步并回收已结束的后台标记
+      const allRows = [
+        ...res.data.pending,
+        ...(res.data.pinned ?? []),
+        ...res.data.recent,
+      ];
+      if (backgroundRunningIdsRef.current.size > 0 || allRows.some((r) => r.is_running)) {
+        const nextBg = new Set(backgroundRunningIdsRef.current);
+        for (const row of allRows) {
+          if (row.is_running) {
+            nextBg.add(row.id);
+          } else if (!abortControllersRef.current[row.id]) {
+            nextBg.delete(row.id);
+          }
+        }
+        backgroundRunningIdsRef.current = nextBg;
+        setBackgroundRunningIds(Array.from(nextBg));
+      }
       return res.data;
     },
     [showToast],
   );
 
+  const handleLoadMoreThreads = useCallback(async () => {
+    if (loadingMoreRef.current) return;
+    const view = sidebarViewRef.current;
+    const cursor = view === "archived" ? archivedNextCursor : activeNextCursor;
+    const hasMore = view === "archived" ? archivedHasMore : activeHasMore;
+    if (!hasMore || !cursor) return;
+
+    const seq = listReqSeqRef.current;
+    loadingMoreRef.current = true;
+    setLoadingMoreThreads(true);
+    try {
+      const res = await fetchWorkspaceThreads(searchQueryRef.current, view, {
+        cursor,
+        limit: 30,
+      });
+      if (seq !== listReqSeqRef.current) {
+        return;
+      }
+      if (res.status === 401) {
+        setCurrentStaff(null);
+        return;
+      }
+      if (!res.ok || !res.data) {
+        showToast(res.errorDetail ?? "加载更多会话失败", "warn");
+        return;
+      }
+      if (view === "archived") {
+        const nextItems = [...res.data.pending, ...res.data.recent];
+        setArchivedThreads((prev) => mergeUniqueById(prev, nextItems));
+        setArchivedNextCursor(res.data.next_cursor ?? null);
+        setArchivedHasMore(Boolean(res.data.has_more));
+      } else {
+        setRecentThreads((prev) => mergeUniqueById(prev, res.data!.recent));
+        setActiveNextCursor(res.data.next_cursor ?? null);
+        setActiveHasMore(Boolean(res.data.has_more));
+      }
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMoreThreads(false);
+    }
+  }, [
+    activeHasMore,
+    activeNextCursor,
+    archivedHasMore,
+    archivedNextCursor,
+    mergeUniqueById,
+    showToast,
+  ]);
+
+  const attachReconnectStream = useCallback(
+    (threadId: string) => {
+      if (abortControllersRef.current[threadId]) {
+        return;
+      }
+      const controller = new AbortController();
+      abortControllersRef.current[threadId] = controller;
+      const startedAt = Date.now();
+      setBackgroundRunning(threadId, true);
+      updateRunState(threadId, () => ({
+        isRunning: true,
+        steps: [],
+        startedAt,
+        elapsedSeconds: 0,
+        streamingText: "",
+        hasDeltaStarted: false,
+      }));
+
+      void reconnectThreadRunStream(threadId, {
+        signal: controller.signal,
+        onUnauthorized: () => {
+          setCurrentStaff(null);
+        },
+        onProgress: (text, meta) => {
+          if (controller.signal.aborted) return;
+          updateRunState(threadId, (prev) => {
+            const base = prev ?? {
+              isRunning: true,
+              steps: [],
+              startedAt,
+              elapsedSeconds: 0,
+              streamingText: "",
+              hasDeltaStarted: false,
+            };
+            return {
+              ...base,
+              isRunning: true,
+              steps: upsertStepIntoList(base.steps, text, meta),
+            };
+          });
+        },
+        onDelta: (chunk) => {
+          if (controller.signal.aborted) return;
+          updateRunState(threadId, (prev) => {
+            const base = prev ?? {
+              isRunning: true,
+              steps: [],
+              startedAt,
+              elapsedSeconds: 0,
+              streamingText: "",
+              hasDeltaStarted: false,
+            };
+            return {
+              ...base,
+              isRunning: true,
+              hasDeltaStarted: true,
+              steps: markStepsDoneInList(base.steps),
+              streamingText: `${base.streamingText}${chunk}`,
+            };
+          });
+        },
+        onDone: (updated, draft) => {
+          if (abortControllersRef.current[threadId] === controller) {
+            delete abortControllersRef.current[threadId];
+          }
+          clearRunState(threadId);
+          setBackgroundRunning(threadId, false);
+          if (activeThreadIdRef.current === updated.id) {
+            activeThreadRef.current = updated;
+            setActiveThread(updated);
+          }
+          if (updated.category === "Copilot" && draft) {
+            setCopilotDrafts((prev) => ({ ...prev, [updated.id]: draft }));
+            setCopilotDraftTexts((prev) => ({ ...prev, [updated.id]: draft.rewritten_text }));
+          }
+          void refreshThreadLists(searchQueryRef.current);
+        },
+        onError: (msg, status) => {
+          if (abortControllersRef.current[threadId] === controller) {
+            delete abortControllersRef.current[threadId];
+          }
+          if (controller.signal.aborted) {
+            return;
+          }
+          clearRunState(threadId);
+          setBackgroundRunning(threadId, false);
+          if (status === 404) {
+            // 重连瞬间任务已自然完成，静默刷新最新详情
+            void (async () => {
+              const latest = await fetchWorkspaceThreadDetail(threadId);
+              if (latest.ok && latest.data && activeThreadIdRef.current === threadId) {
+                activeThreadRef.current = latest.data;
+                setActiveThread(latest.data);
+              }
+              void refreshThreadLists(searchQueryRef.current);
+            })();
+            return;
+          }
+          showToast(msg, "warn");
+        },
+      });
+    },
+    [clearRunState, refreshThreadLists, setBackgroundRunning, showToast, updateRunState],
+  );
+
   const loadThreadDetail = useCallback(
     async (threadId: string) => {
-      streamAbortRef.current?.abort();
-      streamAbortRef.current = null;
-      clearTraceAndTypewriter();
+      const seq = ++detailSeqRef.current;
+      // 切换会话时仅解除旧会话的本地 SSE 订阅，绝不中止服务端后台任务
+      detachLocalStreams(true);
       setLoadingThread(true);
       try {
         const res = await fetchWorkspaceThreadDetail(threadId);
+        if (seq !== detailSeqRef.current) {
+          return;
+        }
         if (res.status === 401) {
           setCurrentStaff(null);
           return;
         }
         if (res.ok && res.data) {
           const detail = res.data;
+          activeThreadIdRef.current = detail.id;
+          activeThreadRef.current = detail;
+          setActiveThreadId(detail.id);
           setActiveThread(detail);
+          if (detail.is_running) {
+            attachReconnectStream(detail.id);
+            return;
+          }
+          clearRunState(detail.id);
+          setBackgroundRunning(detail.id, false);
           if (detail.category !== "Copilot" && detail.status === "chatting") {
             const controller = new AbortController();
-            streamAbortRef.current = controller;
-            traceStartedAtRef.current = Date.now();
-            setTraceElapsedSeconds(0);
-            upsertTraceStep("正在核查业务台账与合规规则…", {
-              stepId: "chatting-init",
-              status: "running",
-              kind: "thinking",
-            });
+            abortControllersRef.current[detail.id] = controller;
+            const startedAt = Date.now();
+            updateRunState(detail.id, () => ({
+              isRunning: true,
+              steps: upsertStepIntoList([], "正在核查业务台账与合规规则…", {
+                stepId: "chatting-init",
+                status: "running",
+                kind: "thinking",
+              }),
+              startedAt,
+              elapsedSeconds: 0,
+              streamingText: "",
+              hasDeltaStarted: false,
+            }));
             void consumeThreadProgress(threadId, {
               signal: controller.signal,
               onProgress: (text, meta) => {
-                upsertTraceStep(text, meta);
+                updateRunState(detail.id, (prev) =>
+                  prev
+                    ? { ...prev, steps: upsertStepIntoList(prev.steps, text, meta) }
+                    : null,
+                );
               },
               onDone: (updated) => {
-                if (streamAbortRef.current === controller) {
-                  streamAbortRef.current = null;
+                if (abortControllersRef.current[detail.id] === controller) {
+                  delete abortControllersRef.current[detail.id];
                 }
-                clearTraceAndTypewriter();
+                clearRunState(detail.id);
                 setActiveThread(updated);
-                void refreshThreadLists(searchQuery);
+                void refreshThreadLists(searchQueryRef.current);
               },
               onError: (msg) => {
-                if (streamAbortRef.current === controller) {
-                  streamAbortRef.current = null;
+                if (abortControllersRef.current[detail.id] === controller) {
+                  delete abortControllersRef.current[detail.id];
                 }
-                clearTraceAndTypewriter();
+                clearRunState(detail.id);
                 showToast(msg, "warn");
               },
             });
           }
           return;
         }
-        showToast(res.errorDetail ?? "无法加载工作会话详情", "warn");
-      } finally {
-        setLoadingThread(false);
-      }
-    },
-    [clearTraceAndTypewriter, refreshThreadLists, searchQuery, showToast, upsertTraceStep],
-  );
-
-  const loadThreads = useCallback(
-    async (query: string, preferredId?: string | null) => {
-      const seq = ++loadThreadsSeqRef.current;
-      const data = await refreshThreadLists(query);
-      if (!data || seq !== loadThreadsSeqRef.current) {
-        return;
-      }
-
-      const nextPending = data.pending;
-      const nextRecent = data.recent;
-      const allItems = [...nextPending, ...nextRecent];
-      const currentId = activeThreadIdRef.current;
-      const targetId =
-        preferredId !== undefined
-          ? preferredId
-          : currentId && allItems.some((item) => item.id === currentId)
-            ? currentId
-            : (nextPending[0]?.id ?? nextRecent[0]?.id ?? null);
-
-      activeThreadIdRef.current = targetId;
-      setActiveThreadId(targetId);
-      if (targetId) {
-        if (
-          preferredId === undefined &&
-          targetId === currentId &&
-          activeThreadRef.current?.id === targetId
-        ) {
-          return;
-        }
-        await loadThreadDetail(targetId);
-      } else {
+        // 访问不存在或无权访问的会话深链时，提示并平滑回落至 / 空白工作空间
+        const friendlyMsg =
+          res.status === 403
+            ? "无权访问该工作会话，已返回工作空间"
+            : res.status === 404
+              ? "该工作会话不存在或已被移除，已返回工作空间"
+              : (res.errorDetail ?? "无法加载该工作会话，已返回工作空间");
+        showToast(friendlyMsg, "warn");
+        activeThreadIdRef.current = null;
         activeThreadRef.current = null;
+        setActiveThreadId(null);
         setActiveThread(null);
+        replaceThreadUrl(null);
+      } finally {
+        if (seq === detailSeqRef.current) {
+          setLoadingThread(false);
+        }
       }
     },
-    [loadThreadDetail, refreshThreadLists],
+    [
+      attachReconnectStream,
+      clearRunState,
+      detachLocalStreams,
+      refreshThreadLists,
+      setBackgroundRunning,
+      showToast,
+      updateRunState,
+    ],
   );
 
   useEffect(() => {
@@ -264,41 +669,144 @@ export function App() {
     })();
     return () => {
       active = false;
-      streamAbortRef.current?.abort();
+      detachLocalStreams(false);
+      clearAutoTitleTimers();
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
     };
-  }, []);
+  }, [clearAutoTitleTimers, detachLocalStreams]);
 
   useEffect(() => {
-    if ((!sendingMessage && activeTraceSteps.length === 0) || traceStartedAtRef.current === null) {
+    const runningEntries = Object.entries(runStatesByThreadId).filter(
+      ([, state]) => state.isRunning,
+    );
+    if (runningEntries.length === 0) {
       return;
     }
     const timer = window.setInterval(() => {
-      if (traceStartedAtRef.current !== null) {
-        setTraceElapsedSeconds((Date.now() - traceStartedAtRef.current) / 1000);
-      }
+      const now = Date.now();
+      setRunStatesByThreadId((prev) => {
+        let changed = false;
+        const copy = { ...prev };
+        for (const [tid, state] of Object.entries(prev)) {
+          if (!state.isRunning) continue;
+          const nextElapsed = Math.max(0, (now - state.startedAt) / 1000);
+          if (Math.abs(nextElapsed - state.elapsedSeconds) >= 0.08) {
+            changed = true;
+            copy[tid] = { ...state, elapsedSeconds: nextElapsed };
+          }
+        }
+        if (changed) {
+          runStatesRef.current = copy;
+          return copy;
+        }
+        return prev;
+      });
     }, 100);
     return () => {
       window.clearInterval(timer);
     };
-  }, [sendingMessage, activeTraceSteps.length]);
+  }, [runStatesByThreadId]);
+
+  // 当存在切走后仍在后台运行的会话时，轻量轮询列表直到全部自然完成
+  useEffect(() => {
+    if (!currentStaff) return;
+    const hasDetachedBackgroundRun =
+      backgroundRunningIds.some((tid) => !abortControllersRef.current[tid]) ||
+      [...pendingThreads, ...pinnedThreads, ...recentThreads].some(
+        (item) => item.is_running && !abortControllersRef.current[item.id],
+      );
+    if (!hasDetachedBackgroundRun) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void refreshThreadLists(searchQueryRef.current);
+    }, 1200);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [
+    backgroundRunningIds,
+    currentStaff,
+    pendingThreads,
+    pinnedThreads,
+    recentThreads,
+    refreshThreadLists,
+  ]);
+
+  useEffect(() => {
+    if (!currentStaff) return;
+    const urlThreadId = parseThreadIdFromPath(window.location.pathname);
+    if (urlThreadId) {
+      activeThreadIdRef.current = urlThreadId;
+      setActiveThreadId(urlThreadId);
+      void loadThreadDetail(urlThreadId);
+    } else {
+      activeThreadIdRef.current = null;
+      activeThreadRef.current = null;
+      setActiveThreadId(null);
+      setActiveThread(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentStaff?.id]);
 
   useEffect(() => {
     if (!currentStaff) return;
     const handle = window.setTimeout(() => {
-      void loadThreads(searchQuery);
+      if (sidebarView === "archived") {
+        void refreshThreadLists(searchQuery, "archived");
+      } else {
+        void refreshThreadLists(searchQuery);
+      }
     }, 120);
     return () => {
       window.clearTimeout(handle);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentStaff?.id, searchQuery]);
+  }, [currentStaff?.id, searchQuery, sidebarView]);
+
+  useEffect(() => {
+    if (!currentStaff) return;
+    const handlePopState = () => {
+      const nextId = parseThreadIdFromPath(window.location.pathname);
+      if (!nextId) {
+        detailSeqRef.current += 1;
+        detachLocalStreams(true);
+        setLoadingThread(false);
+        activeThreadIdRef.current = null;
+        activeThreadRef.current = null;
+        setActiveThreadId(null);
+        setActiveThread(null);
+        return;
+      }
+      activeThreadIdRef.current = nextId;
+      setActiveThreadId(nextId);
+      void loadThreadDetail(nextId);
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, [currentStaff, detachLocalStreams, loadThreadDetail]);
+
+  useEffect(() => {
+    if (!currentStaff) return;
+    const handleGlobalKeyDown = (evt: KeyboardEvent) => {
+      if ((evt.metaKey || evt.ctrlKey) && evt.key.toLowerCase() === "k") {
+        evt.preventDefault();
+        setSearchModalOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", handleGlobalKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleGlobalKeyDown);
+    };
+  }, [currentStaff]);
 
   const handleSelectThread = useCallback(
     (id: string) => {
-      loadThreadsSeqRef.current += 1;
+      pushThreadUrl(id);
       activeThreadIdRef.current = id;
       setActiveThreadId(id);
       void loadThreadDetail(id);
@@ -306,32 +814,182 @@ export function App() {
     [loadThreadDetail],
   );
 
-  const handleStartNewChat = useCallback(async () => {
-    setCreatingChat(true);
-    try {
-      const res = await createCopilotThread();
+  const handleRenameThread = useCallback(
+    async (item: WorkThreadSummary, newTitle: string) => {
+      manuallyRenamedIdsRef.current.add(item.id);
+      clearAutoTitleTimers(item.id);
+      const res = await updateThreadViewState(item.id, { custom_title: newTitle });
       if (res.status === 401) {
         setCurrentStaff(null);
         return;
       }
       if (!res.ok || !res.data) {
-        showToast(res.errorDetail ?? "创建新对话失败", "danger");
+        showToast(res.errorDetail ?? "重命名失败，请重试", "danger");
         return;
       }
-      const created = res.data;
-      loadThreadsSeqRef.current += 1;
-      streamAbortRef.current?.abort();
-      streamAbortRef.current = null;
-      clearTraceAndTypewriter();
-      activeThreadIdRef.current = created.id;
-      activeThreadRef.current = created;
-      setActiveThreadId(created.id);
-      setActiveThread(created);
-      await refreshThreadLists(searchQuery);
-    } finally {
-      setCreatingChat(false);
-    }
-  }, [clearTraceAndTypewriter, refreshThreadLists, searchQuery, showToast]);
+      const updated = res.data;
+      const patchItem = (row: WorkThreadSummary) =>
+        row.id === item.id
+          ? {
+              ...row,
+              title: updated.title,
+              custom_title: updated.custom_title,
+              title_locked: updated.title_locked,
+            }
+          : row;
+      setPendingThreads((prev) => prev.map(patchItem));
+      setPinnedThreads((prev) => prev.map(patchItem));
+      setRecentThreads((prev) => prev.map(patchItem));
+      setArchivedThreads((prev) => prev.map(patchItem));
+      setActiveThread((prev) =>
+        prev && prev.id === item.id
+          ? {
+              ...prev,
+              title: updated.title,
+              custom_title: updated.custom_title,
+              title_locked: updated.title_locked,
+            }
+          : prev,
+      );
+      showToast("已更新会话标题", "ok");
+    },
+    [clearAutoTitleTimers, showToast],
+  );
+
+  const handleTogglePin = useCallback(
+    async (item: WorkThreadSummary) => {
+      const nextPinned = !item.is_pinned;
+      const res = await updateThreadViewState(item.id, { pinned: nextPinned });
+      if (res.status === 401) {
+        setCurrentStaff(null);
+        return;
+      }
+      if (!res.ok || !res.data) {
+        showToast(res.errorDetail ?? "置顶操作失败，请重试", "danger");
+        return;
+      }
+      const updated = res.data;
+      setActiveThread((prev) =>
+        prev && prev.id === item.id
+          ? {
+              ...prev,
+              is_pinned: updated.is_pinned,
+              pinned_at: updated.pinned_at,
+            }
+          : prev,
+      );
+      await refreshThreadLists(searchQuery, sidebarViewRef.current);
+      showToast(nextPinned ? "已置顶该会话" : "已取消置顶", "ok");
+    },
+    [refreshThreadLists, searchQuery, showToast],
+  );
+
+  const executeArchive = useCallback(
+    async (item: WorkThreadSummary) => {
+      const nextArchived = !item.is_archived;
+      const res = await updateThreadViewState(item.id, { archived: nextArchived });
+      if (res.status === 401) {
+        setCurrentStaff(null);
+        return;
+      }
+      if (!res.ok || !res.data) {
+        showToast(res.errorDetail ?? "归档操作失败，请重试", "danger");
+        return;
+      }
+      const updated = res.data;
+      setActiveThread((prev) =>
+        prev && prev.id === item.id
+          ? {
+              ...prev,
+              is_archived: updated.is_archived,
+              archived_at: updated.archived_at,
+            }
+          : prev,
+      );
+      await refreshThreadLists(searchQuery, sidebarViewRef.current);
+      showToast(nextArchived ? "已归档该会话" : "已取消归档并恢复至活跃列表", "ok");
+    },
+    [refreshThreadLists, searchQuery, showToast],
+  );
+
+  const executeDelete = useCallback(
+    async (item: WorkThreadSummary) => {
+      const res = await updateThreadViewState(item.id, { deleted: true });
+      if (res.status === 401) {
+        setCurrentStaff(null);
+        return;
+      }
+      if (!res.ok || !res.data) {
+        showToast(res.errorDetail ?? "删除失败，请重试", "danger");
+        return;
+      }
+      setPendingThreads((prev) => prev.filter((row) => row.id !== item.id));
+      setPinnedThreads((prev) => prev.filter((row) => row.id !== item.id));
+      setRecentThreads((prev) => prev.filter((row) => row.id !== item.id));
+      setArchivedThreads((prev) => prev.filter((row) => row.id !== item.id));
+      if (activeThreadIdRef.current === item.id) {
+        activeThreadIdRef.current = null;
+        activeThreadRef.current = null;
+        setActiveThreadId(null);
+        setActiveThread(null);
+        pushThreadUrl(null);
+      }
+      showToast("已删除该会话", "warn", {
+        actionLabel: "撤销",
+        durationMs: 5000,
+        onAction: () => {
+          void (async () => {
+            const undoRes = await updateThreadViewState(item.id, { deleted: false });
+            if (undoRes.status === 401) {
+              setCurrentStaff(null);
+              return;
+            }
+            if (!undoRes.ok) {
+              showToast(undoRes.errorDetail ?? "撤销删除失败", "danger");
+              return;
+            }
+            await refreshThreadLists(searchQuery, sidebarViewRef.current);
+            showToast("已恢复该会话", "ok");
+          })();
+        },
+      });
+    },
+    [refreshThreadLists, searchQuery, showToast],
+  );
+
+  const handleRequestArchive = useCallback(
+    (item: WorkThreadSummary) => {
+      if (item.status === "pending" && !item.is_archived) {
+        setPendingConfirmAction({ thread: item, kind: "archive" });
+        return;
+      }
+      void executeArchive(item);
+    },
+    [executeArchive],
+  );
+
+  const handleRequestDelete = useCallback(
+    (item: WorkThreadSummary) => {
+      if (item.status === "pending") {
+        setPendingConfirmAction({ thread: item, kind: "delete" });
+        return;
+      }
+      void executeDelete(item);
+    },
+    [executeDelete],
+  );
+
+  const handleStartNewChat = useCallback(() => {
+    // 懒创建：仅切换到 / 空白对话画布，不向后端创建空工作会话，且不中止后台运行任务
+    detailSeqRef.current += 1;
+    detachLocalStreams(true);
+    setLoadingThread(false);
+    activeThreadIdRef.current = null;
+    activeThreadRef.current = null;
+    setActiveThreadId(null);
+    setActiveThread(null);
+    pushThreadUrl(null);
+  }, [detachLocalStreams]);
 
   const handleToggleEvidence = useCallback((threadId: string) => {
     setExpandedEvidenceIds((prev) => ({
@@ -450,54 +1108,76 @@ export function App() {
     [loadThreadDetail, refreshThreadLists, resolvingConfirmId, searchQuery, showToast],
   );
 
-  const handleStopStreaming = useCallback(() => {
-    streamAbortRef.current?.abort();
-    streamAbortRef.current = null;
-    const partial = typewriter.displayedText.trim();
-    if (partial && activeThreadId) {
-      setActiveThread((prev) =>
-        prev && prev.id === activeThreadId
-          ? {
-              ...prev,
-              messages: [
-                ...(prev.messages ?? []),
-                {
-                  id: `tmp-stopped-${Date.now()}`,
-                  sender: "ai" as const,
-                  sender_name: "Wings 助手",
-                  timestamp: "已停止",
-                  text: partial,
-                  fact_summary_card: null,
-                  action_confirm: null,
-                  created_at: new Date().toISOString(),
-                },
-              ],
-            }
-          : prev,
-      );
+  const handleStopStreaming = useCallback(async () => {
+    const targetId = activeThreadIdRef.current;
+    if (!targetId) {
+      // 懒创建尚未返回 thread_created 时仅中止本地发起连接
+      const lazyController = abortControllersRef.current[LAZY_RUN_KEY];
+      delete abortControllersRef.current[LAZY_RUN_KEY];
+      lazyController?.abort();
+      clearRunState(LAZY_RUN_KEY);
+      showToast("已停止生成", "warn");
+      return;
     }
-    clearTraceAndTypewriter();
-    setSendingMessage(false);
-    showToast("已停止生成", "warn");
-  }, [activeThreadId, clearTraceAndTypewriter, showToast, typewriter.displayedText]);
+    if (stoppingThreadIdsRef.current.has(targetId)) {
+      return;
+    }
+    stoppingThreadIdsRef.current.add(targetId);
+
+    const controller = abortControllersRef.current[targetId];
+    delete abortControllersRef.current[targetId];
+    controller?.abort();
+
+    try {
+      const res = await stopThreadRun(targetId);
+      if (res.status === 401) {
+        setCurrentStaff(null);
+        return;
+      }
+      if (!res.ok || !res.data) {
+        showToast(res.errorDetail ?? "停止生成失败，请刷新确认", "danger");
+        await loadThreadDetail(targetId);
+        return;
+      }
+      const stoppedDetail = res.data;
+      clearRunState(targetId);
+      setBackgroundRunning(targetId, false);
+      if (activeThreadIdRef.current === stoppedDetail.id) {
+        activeThreadRef.current = stoppedDetail;
+        setActiveThread(stoppedDetail);
+      }
+      void refreshThreadLists(searchQueryRef.current);
+      showToast("已停止生成", "warn");
+    } finally {
+      stoppingThreadIdsRef.current.delete(targetId);
+    }
+  }, [clearRunState, loadThreadDetail, refreshThreadLists, setBackgroundRunning, showToast]);
 
   const handleSendMessage = useCallback(
-    async (threadId: string, text: string) => {
-      if (!activeThread || activeThread.id !== threadId) {
+    async (threadId: string | null, text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) {
         return;
       }
 
-      const trimmed = text.trim();
-      if (!trimmed || sendingMessage) {
+      const isLazyNewChat = threadId === null;
+      const initialKey = isLazyNewChat ? LAZY_RUN_KEY : threadId;
+      if (runStatesRef.current[initialKey]?.isRunning) {
         return;
       }
-      if (activeThread.read_only_reason) {
-        showToast(activeThread.read_only_reason, "warn");
-        return;
+
+      if (!isLazyNewChat) {
+        if (!activeThreadRef.current || activeThreadRef.current.id !== threadId) {
+          return;
+        }
+        if (activeThreadRef.current.read_only_reason) {
+          showToast(activeThreadRef.current.read_only_reason, "warn");
+          return;
+        }
       }
 
       const nowIso = new Date().toISOString();
-      const optimisticUserMsg = {
+      const optimisticUserMsg: WorkThreadMessageView = {
         id: `tmp-user-${Date.now()}`,
         sender: "user" as const,
         sender_name: currentStaff?.display_name ?? "我",
@@ -508,135 +1188,233 @@ export function App() {
         created_at: nowIso,
       };
 
-      const isCopilot = activeThread.category === "Copilot";
-      const previousDraftContent = activeThread.draft?.content ?? null;
+      const isCopilot = isLazyNewChat || activeThreadRef.current?.category === "Copilot";
+      const previousThreadTitle = isLazyNewChat ? "" : (activeThreadRef.current?.title ?? "").trim();
+      const shouldSyncAutoTitle =
+        isLazyNewChat ||
+        (isCopilot && (previousThreadTitle === "" || previousThreadTitle === "新对话"));
+      const previousDraftContent = isLazyNewChat
+        ? null
+        : (activeThreadRef.current?.draft?.content ?? null);
 
-      streamAbortRef.current?.abort();
       const controller = new AbortController();
-      streamAbortRef.current = controller;
+      abortControllersRef.current[initialKey] = controller;
+      let currentKey = initialKey;
+      const startedAt = Date.now();
 
-      clearTraceAndTypewriter();
-      traceStartedAtRef.current = Date.now();
-      setTraceElapsedSeconds(0);
-      setSendingMessage(true);
-      upsertTraceStep(
-        isCopilot
-          ? "正在只读检索业务记录与合规口径…"
-          : "正在处理你的指令并复检合规边界…",
-        {
-          stepId: "init",
-          status: "running",
-          kind: "thinking",
-        },
-      );
-      setActiveThread((prev) =>
-        prev && prev.id === threadId
-          ? {
-              ...prev,
-              messages: [...(prev.messages ?? []), optimisticUserMsg],
-            }
-          : prev,
-      );
+      updateRunState(currentKey, () => ({
+        isRunning: true,
+        steps: upsertStepIntoList(
+          [],
+          isCopilot
+            ? "正在只读检索业务记录与合规口径…"
+            : "正在处理你的指令并复检合规边界…",
+          {
+            stepId: "init",
+            status: "running",
+            kind: "thinking",
+          },
+        ),
+        startedAt,
+        elapsedSeconds: 0,
+        streamingText: "",
+        hasDeltaStarted: false,
+        optimisticUserMessage: isLazyNewChat ? optimisticUserMsg : null,
+      }));
+
+      if (!isLazyNewChat) {
+        setBackgroundRunning(threadId, true);
+        setActiveThread((prev) =>
+          prev && prev.id === threadId
+            ? {
+                ...prev,
+                is_running: true,
+                messages: [...(prev.messages ?? []), optimisticUserMsg],
+              }
+            : prev,
+        );
+      }
 
       const streamOutcome: {
         unauthorized: boolean;
         error: string | null;
         thread: WorkThreadDetail | null;
         copilotDraft: CopilotDraftPayload | null;
+        createdThreadId: string | null;
       } = {
         unauthorized: false,
         error: null,
         thread: null,
         copilotDraft: null,
+        createdThreadId: null,
       };
 
-      let deltaStartedInTurn = false;
-      const handleDelta = (chunk: string) => {
-        if (!deltaStartedInTurn) {
-          deltaStartedInTurn = true;
-          setHasDeltaStarted(true);
-          markRunningStepsDone();
-        }
-        typewriter.enqueueDelta(chunk);
-      };
-
-      const finishPlayback = (finalThread: WorkThreadDetail, nextDraft: CopilotDraftPayload | null) =>
-        new Promise<void>((resolve) => {
-          if (controller.signal.aborted) {
-            resolve();
-            return;
-          }
-          const aiMessages = (finalThread.messages ?? []).filter((m) => m.sender === "ai");
-          const finalAiMsg = aiMessages[aiMessages.length - 1] ?? null;
-          const finalAiText = finalAiMsg?.text ?? "";
-          const finalElapsed =
-            traceStartedAtRef.current !== null
-              ? (Date.now() - traceStartedAtRef.current) / 1000
-              : 0;
-
-          if (!deltaStartedInTurn && finalAiText) {
-            setHasDeltaStarted(true);
-            markRunningStepsDone();
-          }
-
-          const onAbort = () => resolve();
-          controller.signal.addEventListener("abort", onAbort, { once: true });
-
-          typewriter.finishWithFinalText(finalAiText, () => {
-            controller.signal.removeEventListener("abort", onAbort);
-            if (controller.signal.aborted) {
-              resolve();
-              return;
-            }
-            const finalSteps = activeTraceStepsRef.current.map((s) => ({
-              ...s,
-              status: "done" as const,
-            }));
-            if (finalAiMsg && finalSteps.length > 0) {
-              setCompletedTracesByMsgId((prev) => ({
-                ...prev,
-                [finalAiMsg.id]: { steps: finalSteps, elapsedSeconds: finalElapsed },
-              }));
-            }
-            clearTraceAndTypewriter();
-            setActiveThreadId(finalThread.id);
-            setActiveThread(finalThread);
-            if (isCopilot) {
-              setCopilotDrafts((prev) => ({
-                ...prev,
-                [threadId]: nextDraft,
-              }));
-              if (nextDraft) {
-                setCopilotDraftTexts((prev) => ({
-                  ...prev,
-                  [threadId]: nextDraft.rewritten_text,
-                }));
-              }
-            } else if (
-              finalThread.draft &&
-              finalThread.draft.content !== previousDraftContent
-            ) {
-              setDraftOverrides((prev) => {
-                const next = { ...prev };
-                delete next[threadId];
-                return next;
-              });
-            }
-            void refreshThreadLists(searchQuery);
-            resolve();
-          });
+      const handleProgress = (stepText: string, meta?: ProgressMeta) => {
+        if (controller.signal.aborted) return;
+        updateRunState(currentKey, (prev) => {
+          const base = prev ?? {
+            isRunning: true,
+            steps: [],
+            startedAt,
+            elapsedSeconds: 0,
+            streamingText: "",
+            hasDeltaStarted: false,
+          };
+          return {
+            ...base,
+            isRunning: true,
+            steps: upsertStepIntoList(base.steps, stepText, meta),
+          };
         });
+      };
+
+      const handleDelta = (chunk: string) => {
+        if (controller.signal.aborted) return;
+        updateRunState(currentKey, (prev) => {
+          const base = prev ?? {
+            isRunning: true,
+            steps: [],
+            startedAt,
+            elapsedSeconds: 0,
+            streamingText: "",
+            hasDeltaStarted: false,
+          };
+          return {
+            ...base,
+            isRunning: true,
+            hasDeltaStarted: true,
+            steps: markStepsDoneInList(base.steps),
+            streamingText: `${base.streamingText}${chunk}`,
+          };
+        });
+      };
+
+      const applyCompleted = (
+        finalThread: WorkThreadDetail,
+        nextDraft: CopilotDraftPayload | null,
+      ) => {
+        const resolvedId = finalThread.id;
+        const aiMessages = (finalThread.messages ?? []).filter((m) => m.sender === "ai");
+        const finalAiMsg = aiMessages[aiMessages.length - 1] ?? null;
+        const runSnapshot = runStatesRef.current[currentKey];
+        const finalElapsed = runSnapshot ? (Date.now() - runSnapshot.startedAt) / 1000 : 0;
+        const finalSteps = (runSnapshot?.steps ?? []).map((s) => ({
+          ...s,
+          status: "done" as const,
+        }));
+        if (finalAiMsg && finalSteps.length > 0 && !finalAiMsg.trace) {
+          setCompletedTracesByMsgId((prev) => ({
+            ...prev,
+            [finalAiMsg.id]: { steps: finalSteps, elapsedSeconds: finalElapsed },
+          }));
+        }
+        clearRunState(currentKey);
+        if (resolvedId !== currentKey) {
+          clearRunState(resolvedId);
+        }
+        setBackgroundRunning(resolvedId, false);
+        if (activeThreadIdRef.current === resolvedId || activeThreadIdRef.current === null) {
+          activeThreadIdRef.current = resolvedId;
+          activeThreadRef.current = finalThread;
+          setActiveThreadId(resolvedId);
+          setActiveThread(finalThread);
+        }
+        if (isCopilot) {
+          setCopilotDrafts((prev) => ({
+            ...prev,
+            [resolvedId]: nextDraft,
+          }));
+          if (nextDraft) {
+            setCopilotDraftTexts((prev) => ({
+              ...prev,
+              [resolvedId]: nextDraft.rewritten_text,
+            }));
+          }
+        } else if (
+          finalThread.draft &&
+          finalThread.draft.content !== previousDraftContent
+        ) {
+          setDraftOverrides((prev) => {
+            const next = { ...prev };
+            delete next[resolvedId];
+            return next;
+          });
+        }
+        void refreshThreadLists(searchQueryRef.current);
+        if (
+          shouldSyncAutoTitle &&
+          !finalThread.title_locked &&
+          !finalThread.custom_title
+        ) {
+          scheduleAutoTitleSync(resolvedId, finalThread.title);
+        }
+      };
 
       try {
-        if (isCopilot) {
-          await streamCopilotMessage(threadId, trimmed, {
+        if (isLazyNewChat) {
+          await streamNewThreadMessage(trimmed, {
             signal: controller.signal,
             onUnauthorized: () => {
               streamOutcome.unauthorized = true;
             },
-            onProgress: (stepText, meta) => {
-              upsertTraceStep(stepText, meta);
+            onThreadCreated: ({ threadId: newId, title }) => {
+              streamOutcome.createdThreadId = newId;
+              // 将懒创建运行态与 AbortController 迁移至真实 thread_id
+              if (abortControllersRef.current[LAZY_RUN_KEY] === controller) {
+                delete abortControllersRef.current[LAZY_RUN_KEY];
+                abortControllersRef.current[newId] = controller;
+              }
+              const oldLazyState = runStatesRef.current[LAZY_RUN_KEY];
+              clearRunState(LAZY_RUN_KEY);
+              if (!controller.signal.aborted) {
+                updateRunState(newId, () => ({
+                  ...(oldLazyState ?? {
+                    isRunning: true,
+                    steps: [],
+                    startedAt,
+                    elapsedSeconds: 0,
+                    streamingText: "",
+                    hasDeltaStarted: false,
+                  }),
+                  isRunning: true,
+                  optimisticUserMessage: null,
+                }));
+              }
+              currentKey = newId;
+              setBackgroundRunning(newId, true);
+
+              if (!controller.signal.aborted && activeThreadIdRef.current === null) {
+                activeThreadIdRef.current = newId;
+                setActiveThreadId(newId);
+                replaceThreadUrl(newId);
+              }
+              const stubSummary: WorkThreadSummary = {
+                id: newId,
+                category: "Copilot",
+                entity_type: null,
+                entity_id: null,
+                assigned_role: currentStaff?.role ?? null,
+                title,
+                subtitle: "正在生成回复…",
+                status: "chatting",
+                risk_level: "neutral",
+                risk_label: "对话中",
+                updated_at: new Date().toISOString(),
+                updated_at_label: "刚刚",
+                custom_title: null,
+                title_locked: false,
+                is_pinned: false,
+                pinned_at: null,
+                is_archived: false,
+                archived_at: null,
+                is_running: true,
+                match_snippet: null,
+              };
+              setRecentThreads((prev) =>
+                prev.some((item) => item.id === newId) ? prev : [stubSummary, ...prev],
+              );
             },
+            onProgress: handleProgress,
             onDelta: handleDelta,
             onDone: (updatedThread, nextDraft) => {
               streamOutcome.thread = updatedThread;
@@ -653,13 +1431,56 @@ export function App() {
           }
           if (!streamOutcome.thread) {
             if (!controller.signal.aborted) {
+              clearRunState(currentKey);
+              if (streamOutcome.createdThreadId) {
+                setBackgroundRunning(streamOutcome.createdThreadId, false);
+                await loadThreadDetail(streamOutcome.createdThreadId);
+              }
+              showToast(streamOutcome.error ?? "发送对话失败，请稍后重试", "danger");
+            }
+            return;
+          }
+
+          if (!controller.signal.aborted) {
+            applyCompleted(streamOutcome.thread, streamOutcome.copilotDraft);
+          }
+          return;
+        }
+
+        if (isCopilot) {
+          await streamCopilotMessage(threadId, trimmed, {
+            signal: controller.signal,
+            onUnauthorized: () => {
+              streamOutcome.unauthorized = true;
+            },
+            onProgress: handleProgress,
+            onDelta: handleDelta,
+            onDone: (updatedThread, nextDraft) => {
+              streamOutcome.thread = updatedThread;
+              streamOutcome.copilotDraft = nextDraft;
+            },
+            onError: (msg) => {
+              streamOutcome.error = msg;
+            },
+          });
+
+          if (streamOutcome.unauthorized) {
+            setCurrentStaff(null);
+            return;
+          }
+          if (!streamOutcome.thread) {
+            if (!controller.signal.aborted) {
+              clearRunState(threadId);
+              setBackgroundRunning(threadId, false);
               showToast(streamOutcome.error ?? "发送对话失败，请稍后重试", "danger");
               await loadThreadDetail(threadId);
             }
             return;
           }
 
-          await finishPlayback(streamOutcome.thread, streamOutcome.copilotDraft);
+          if (!controller.signal.aborted) {
+            applyCompleted(streamOutcome.thread, streamOutcome.copilotDraft);
+          }
           return;
         }
 
@@ -668,9 +1489,7 @@ export function App() {
           onUnauthorized: () => {
             streamOutcome.unauthorized = true;
           },
-          onProgress: (stepText, meta) => {
-            upsertTraceStep(stepText, meta);
-          },
+          onProgress: handleProgress,
           onDelta: handleDelta,
           onDone: (updatedThread) => {
             streamOutcome.thread = updatedThread;
@@ -686,45 +1505,70 @@ export function App() {
         }
         if (!streamOutcome.thread) {
           if (!controller.signal.aborted) {
+            clearRunState(threadId);
+            setBackgroundRunning(threadId, false);
             showToast(streamOutcome.error ?? "处理指令失败，请稍后重试", "danger");
             await loadThreadDetail(threadId);
           }
           return;
         }
 
-        await finishPlayback(streamOutcome.thread, null);
-      } finally {
-        if (streamAbortRef.current === controller) {
-          streamAbortRef.current = null;
+        if (!controller.signal.aborted) {
+          applyCompleted(streamOutcome.thread, null);
         }
-        setSendingMessage(false);
-        clearTraceAndTypewriter();
+      } finally {
+        if (abortControllersRef.current[currentKey] === controller) {
+          delete abortControllersRef.current[currentKey];
+        }
+        if (abortControllersRef.current[initialKey] === controller) {
+          delete abortControllersRef.current[initialKey];
+        }
+        if (!controller.signal.aborted) {
+          clearRunState(currentKey);
+        } else {
+          // 因切换会话被本地中断订阅时，保留后台运行态以便侧栏脉冲指示与自动重连
+          clearRunState(currentKey);
+        }
       }
     },
     [
-      activeThread,
-      clearTraceAndTypewriter,
+      clearRunState,
       currentStaff?.display_name,
+      currentStaff?.role,
       loadThreadDetail,
-      markRunningStepsDone,
       refreshThreadLists,
-      searchQuery,
-      sendingMessage,
+      scheduleAutoTitleSync,
+      setBackgroundRunning,
       showToast,
-      typewriter,
-      upsertTraceStep,
+      updateRunState,
     ],
   );
 
   const handleLogout = useCallback(async () => {
-    loadThreadsSeqRef.current += 1;
-    streamAbortRef.current?.abort();
-    streamAbortRef.current = null;
-    clearTraceAndTypewriter();
+    detailSeqRef.current += 1;
+    detachLocalStreams(false);
+    stoppingThreadIdsRef.current.clear();
+    backgroundRunningIdsRef.current.clear();
+    setBackgroundRunningIds([]);
+    runStatesRef.current = {};
+    setRunStatesByThreadId({});
+    clearAutoTitleTimers();
+    manuallyRenamedIdsRef.current.clear();
     await logoutStaff();
     setCurrentStaff(null);
+    setSidebarView("active");
     setPendingThreads([]);
+    setPinnedThreads([]);
     setRecentThreads([]);
+    setArchivedThreads([]);
+    setActiveNextCursor(null);
+    setActiveHasMore(false);
+    setArchivedNextCursor(null);
+    setArchivedHasMore(false);
+    setLoadingMoreThreads(false);
+    setSearchModalOpen(false);
+    setSidebarCollapsedDesktop(false);
+    setPendingConfirmAction(null);
     activeThreadIdRef.current = null;
     activeThreadRef.current = null;
     setActiveThreadId(null);
@@ -734,7 +1578,8 @@ export function App() {
     setCopilotDrafts({});
     setCopilotDraftTexts({});
     setCompletedTracesByMsgId({});
-  }, [clearTraceAndTypewriter]);
+    replaceThreadUrl(null);
+  }, [clearAutoTitleTimers, detachLocalStreams]);
 
   if (staffChecking) {
     return (
@@ -766,21 +1611,56 @@ export function App() {
     ? copilotDraftTexts[activeThread.id]
     : undefined;
   const evidenceExpanded = activeThread ? Boolean(expandedEvidenceIds[activeThread.id]) : false;
+  const activeRunKey = activeThreadId ?? LAZY_RUN_KEY;
+  const activeRunState = runStatesByThreadId[activeRunKey] ?? null;
+  const runningThreadIdSet = new Set<string>(backgroundRunningIds);
+  for (const [tid, state] of Object.entries(runStatesByThreadId)) {
+    if (state.isRunning && tid !== LAZY_RUN_KEY) {
+      runningThreadIdSet.add(tid);
+    }
+  }
+
+  const pinnedIdSet = new Set(
+    [...pinnedThreads, ...pendingThreads, ...recentThreads]
+      .filter((item) => item.is_pinned)
+      .map((item) => item.id),
+  );
+  const unpinnedPendingCount = pendingThreads.filter(
+    (item) => !item.is_pinned && !pinnedIdSet.has(item.id),
+  ).length;
 
   return (
     <div className="ws-root">
       <div className="ws-shell">
         <WorkspaceSidebar
           staff={currentStaff}
+          sidebarView={sidebarView}
           pendingThreads={pendingThreads}
+          pinnedThreads={pinnedThreads}
           recentThreads={recentThreads}
+          archivedThreads={archivedThreads}
+          hasMore={sidebarView === "archived" ? archivedHasMore : activeHasMore}
+          loadingMore={loadingMoreThreads}
           activeThreadId={activeThreadId}
+          runningThreadIds={runningThreadIdSet}
           searchQuery={searchQuery}
           sidebarOpenMobile={sidebarOpenMobile}
-          creatingChat={creatingChat}
+          sidebarCollapsedDesktop={sidebarCollapsedDesktop}
+          creatingChat={false}
           onSearchChange={setSearchQuery}
+          onOpenSearchModal={() => setSearchModalOpen(true)}
+          onChangeView={(nextView) => {
+            setSidebarView(nextView);
+            void refreshThreadLists(searchQuery, nextView);
+          }}
+          onLoadMore={() => void handleLoadMoreThreads()}
+          onToggleCollapseDesktop={() => setSidebarCollapsedDesktop((prev) => !prev)}
           onSelectThread={handleSelectThread}
-          onStartNewChat={() => void handleStartNewChat()}
+          onRenameThread={(item, title) => void handleRenameThread(item, title)}
+          onTogglePin={(item) => void handleTogglePin(item)}
+          onRequestArchive={handleRequestArchive}
+          onRequestDelete={handleRequestDelete}
+          onStartNewChat={handleStartNewChat}
           onCloseMobile={() => setSidebarOpenMobile(false)}
           onLogout={() => void handleLogout()}
         />
@@ -790,18 +1670,21 @@ export function App() {
           loadingThread={loadingThread}
           confirmingDraft={Boolean(activeThread && confirmingThreadId === activeThread.id)}
           resolvingConfirmId={resolvingConfirmId}
-          pendingCount={pendingThreads.length}
+          pendingCount={unpinnedPendingCount}
           evidenceExpanded={evidenceExpanded}
           draftOverride={activeDraftOverride}
           copilotDraft={activeCopilotDraft}
           copilotDraftText={activeCopilotDraftText}
-          streamingReplyText={typewriter.displayedText}
-          activeTraceSteps={activeTraceSteps}
-          traceElapsedSeconds={traceElapsedSeconds}
-          hasDeltaStarted={hasDeltaStarted}
+          streamingReplyText={activeRunState?.streamingText ?? ""}
+          activeTraceSteps={activeRunState?.steps ?? []}
+          traceElapsedSeconds={activeRunState?.elapsedSeconds ?? 0}
+          hasDeltaStarted={Boolean(activeRunState?.hasDeltaStarted)}
           completedTracesByMsgId={completedTracesByMsgId}
-          sendingMessage={sendingMessage}
-          onStopStreaming={handleStopStreaming}
+          sendingMessage={Boolean(activeRunState?.isRunning)}
+          pendingDraftMessage={
+            activeThreadId === null ? (activeRunState?.optimisticUserMessage ?? null) : null
+          }
+          onStopStreaming={() => void handleStopStreaming()}
           onOpenMobileSidebar={() => setSidebarOpenMobile((v) => !v)}
           onToggleEvidence={handleToggleEvidence}
           onUpdateDraftText={handleUpdateDraftText}
@@ -812,9 +1695,72 @@ export function App() {
             void handleResolveConfirmCard(threadId, confirm)
           }
           onSendMessage={(threadId, text) => void handleSendMessage(threadId, text)}
-          onStartNewChat={() => void handleStartNewChat()}
         />
       </div>
+
+      <ThreadSearchModal
+        open={searchModalOpen}
+        initialQuery={searchQuery}
+        fallbackThreads={[...pinnedThreads, ...pendingThreads, ...recentThreads]}
+        onClose={() => setSearchModalOpen(false)}
+        onSelectThread={handleSelectThread}
+        onUnauthorized={() => setCurrentStaff(null)}
+      />
+
+      {pendingConfirmAction && (
+        <div
+          className="ws-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          data-testid="thread-action-confirm-modal"
+          onClick={() => setPendingConfirmAction(null)}
+        >
+          <div
+            className="ws-confirm-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2>
+              {pendingConfirmAction.kind === "archive"
+                ? "确认归档待处理会话？"
+                : "确认删除待处理会话？"}
+            </h2>
+            <p>
+              「{pendingConfirmAction.thread.title}」当前仍处于待你确认状态。
+              {pendingConfirmAction.kind === "archive"
+                ? "归档仅影响你的个人侧栏视图，不会影响同事或底层业务与合规记录；若收到新的外部跟进事件，系统将自动唤醒回待你确认区。"
+                : "删除仅在你的个人侧栏隐藏该会话（5 秒内可撤销），不会影响同事或底层业务与合规记录；若收到新的外部跟进事件，系统将自动唤醒回待你确认区。"}
+            </p>
+            <div className="ws-confirm-modal-actions">
+              <button
+                type="button"
+                className="ws-btn-secondary"
+                data-testid="thread-action-confirm-cancel"
+                onClick={() => setPendingConfirmAction(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className={`ws-btn-primary ${
+                  pendingConfirmAction.kind === "delete" ? "is-danger" : ""
+                }`}
+                data-testid="thread-action-confirm-submit"
+                onClick={() => {
+                  const action = pendingConfirmAction;
+                  setPendingConfirmAction(null);
+                  if (action.kind === "archive") {
+                    void executeArchive(action.thread);
+                  } else {
+                    void executeDelete(action.thread);
+                  }
+                }}
+              >
+                {pendingConfirmAction.kind === "archive" ? "确认归档" : "确认删除"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div
@@ -831,6 +1777,24 @@ export function App() {
             <CheckCircle2 size={17} style={{ color: "#34d399", flexShrink: 0 }} />
           )}
           <span>{toast.text}</span>
+          {toast.actionLabel && toast.onAction && (
+            <button
+              type="button"
+              className="toast-action-btn"
+              data-testid="workspace-toast-undo-btn"
+              onClick={() => {
+                const cb = toast.onAction;
+                if (toastTimerRef.current !== null) {
+                  window.clearTimeout(toastTimerRef.current);
+                  toastTimerRef.current = null;
+                }
+                setToast(null);
+                cb?.();
+              }}
+            >
+              {toast.actionLabel}
+            </button>
+          )}
         </div>
       )}
     </div>

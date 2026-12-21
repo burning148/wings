@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-import hashlib
+import base64
+import binascii
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -27,12 +29,16 @@ from wings.platform.workspace.schemas import (
     WorkspaceFactPair,
     WorkThreadMessageView,
 )
+from wings.platform.workspace.trace_codec import parse_persisted_trace
+from wings.platform.workspace.view_state import make_entity_thread_id as make_entity_thread_id
 from wings.shared import (
     ActorRole,
     ApprovalStatus,
     ComplianceReviewStatus,
+    DomainValidationError,
     EvidenceCitation,
     EvidenceSourceType,
+    PiiRedactor,
     TicketStatus,
 )
 
@@ -90,16 +96,77 @@ def truncate_text(text: str | None, limit: int = 44) -> str:
     return f"{cleaned[: limit - 1]}…"
 
 
-def make_entity_thread_id(
-    entity_type: Literal["Ticket", "ComplianceReview"],
-    entity_id: str,
-) -> str:
-    prefix = "tkt-" if entity_type == "Ticket" else "cr-"
-    candidate = f"{prefix}{entity_id}"
-    if len(candidate) <= 64:
-        return candidate
-    digest = hashlib.sha256(entity_id.encode("utf-8")).hexdigest()[:24]
-    return f"{prefix}{digest}"
+def escape_ilike_pattern(query: str) -> str:
+    """转义 SQL ILIKE 通配符（`\\`、`%`、`_`），确保按字面量匹配。"""
+    return query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+_SNIPPET_REDACTOR = PiiRedactor()
+
+
+def build_match_snippet(
+    text: str | None,
+    query: str,
+    *,
+    radius: int = 24,
+    max_len: int = 72,
+    known_names: Sequence[str] = (),
+) -> str | None:
+    """从命中文本中截取关键词上下文片段并做 PII 脱敏。"""
+    if not text:
+        return None
+    q_clean = " ".join(query.strip().split())
+    if not q_clean:
+        return None
+    normalized = " ".join(text.strip().split())
+    idx = normalized.lower().find(q_clean.lower())
+    if idx < 0:
+        return None
+
+    start = max(0, idx - radius)
+    end = min(len(normalized), idx + len(q_clean) + radius)
+    if end - start > max_len:
+        half_budget = max(0, (max_len - len(q_clean)) // 2)
+        start = max(0, idx - half_budget)
+        end = min(len(normalized), start + max_len)
+
+    prefix = "…" if start > 0 else ""
+    suffix = "…" if end < len(normalized) else ""
+    raw_snippet = f"{prefix}{normalized[start:end]}{suffix}"
+    return _SNIPPET_REDACTOR.redact_text(raw_snippet, known_names=known_names)
+
+
+def encode_thread_cursor(updated_at: datetime, thread_id: str) -> str:
+    """将 `(updated_at, id)` 编码为 Base64url JSON 游标。"""
+    payload = json.dumps(
+        {"updated_at": to_utc(updated_at).isoformat(), "id": thread_id},
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return base64.urlsafe_b64encode(payload).decode("ascii")
+
+
+def decode_thread_cursor(cursor: str) -> tuple[datetime, str]:
+    """解析 Base64url JSON 游标，格式非法时抛出 DomainValidationError。"""
+    if not cursor or not cursor.strip():
+        raise DomainValidationError("无效的分页游标参数")
+    try:
+        raw_bytes = base64.urlsafe_b64decode(cursor.encode("ascii"))
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+    except (binascii.Error, UnicodeDecodeError, ValueError) as exc:
+        raise DomainValidationError("无效的分页游标参数") from exc
+
+    if not isinstance(parsed, dict):
+        raise DomainValidationError("无效的分页游标参数")
+    raw_dict = cast(dict[str, Any], parsed)
+    raw_ts = raw_dict.get("updated_at")
+    raw_id = raw_dict.get("id")
+    if not isinstance(raw_ts, str) or not isinstance(raw_id, str) or not raw_id.strip():
+        raise DomainValidationError("无效的分页游标参数")
+    try:
+        parsed_dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise DomainValidationError("无效的分页游标参数") from exc
+    return to_utc(parsed_dt), raw_id
 
 
 def parse_entity_thread_id(
@@ -529,6 +596,7 @@ def message_from_row(row: WorkThreadMessage) -> WorkThreadMessageView:
         text=row.content,
         fact_summary_card=fact_card,
         action_confirm=action_confirm,
+        trace=parse_persisted_trace(row.trace_json),
         created_at=row.created_at,
     )
 

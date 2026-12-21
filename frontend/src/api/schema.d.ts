@@ -260,6 +260,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspace/threads/messages/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Atomically create a Copilot WorkThread from the first message and stream SSE */
+        post: operations["streamNewWorkspaceThreadMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspace/threads/{thread_id}": {
         parameters: {
             query?: never;
@@ -345,6 +362,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspace/threads/{thread_id}/run/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Explicitly stop an active background run and persist partial reply with stopped trace */
+        post: operations["stopWorkspaceThreadRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/threads/{thread_id}/run/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reconnect to an active background run, replay steps/partial text, and continue SSE */
+        get: operations["reconnectWorkspaceThreadRunStream"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspace/threads/{thread_id}/stream": {
         parameters: {
             query?: never;
@@ -360,6 +411,23 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/threads/{thread_id}/view-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update staff-scoped view state (rename, pin, archive, soft-delete/undo) */
+        patch: operations["updateWorkspaceThreadViewState"];
         trace?: never;
     };
     "/healthz": {
@@ -1095,6 +1163,44 @@ export interface components {
             turn_no: number;
         };
         /**
+         * ThreadViewStateResponse
+         * @description 更新后的账号级会话视图状态（ThreadViewState）响应。
+         */
+        ThreadViewStateResponse: {
+            /** Archived At */
+            archived_at?: string | null;
+            /** Custom Title */
+            custom_title?: string | null;
+            /** Deleted At */
+            deleted_at?: string | null;
+            /**
+             * Is Archived
+             * @default false
+             */
+            is_archived: boolean;
+            /**
+             * Is Deleted
+             * @default false
+             */
+            is_deleted: boolean;
+            /**
+             * Is Pinned
+             * @default false
+             */
+            is_pinned: boolean;
+            /** Pinned At */
+            pinned_at?: string | null;
+            /** Thread Id */
+            thread_id: string;
+            /** Title */
+            title: string;
+            /**
+             * Title Locked
+             * @default false
+             */
+            title_locked: boolean;
+        };
+        /**
          * TicketMessageEventRequest
          * @description 接入零工服务工单消息的标准事件载荷。
          */
@@ -1184,6 +1290,20 @@ export interface components {
          * @enum {string}
          */
         TicketStatus: "processing" | "pending_approval" | "resolved" | "human_takeover";
+        /**
+         * UpdateThreadViewStateRequest
+         * @description 按员工账号更新工作会话（WorkThread）个人视图状态（ThreadViewState）的请求载荷。
+         */
+        UpdateThreadViewStateRequest: {
+            /** Archived */
+            archived?: boolean | null;
+            /** Custom Title */
+            custom_title?: string | null;
+            /** Deleted */
+            deleted?: boolean | null;
+            /** Pinned */
+            pinned?: boolean | null;
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -1202,6 +1322,8 @@ export interface components {
          * @description Variant A 工作空间画布使用的统一会话详情视图。
          */
         WorkThreadDetail: {
+            /** Archived At */
+            archived_at?: string | null;
             assigned_role?: components["schemas"]["ActorRole"] | null;
             /**
              * Category
@@ -1214,6 +1336,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Custom Title */
+            custom_title?: string | null;
             draft?: components["schemas"]["WorkspaceDraftView"] | null;
             /** Entity Id */
             entity_id?: string | null;
@@ -1228,10 +1352,27 @@ export interface components {
             evidence_summary: string;
             /** Id */
             id: string;
+            /**
+             * Is Archived
+             * @default false
+             */
+            is_archived: boolean;
+            /**
+             * Is Pinned
+             * @default false
+             */
+            is_pinned: boolean;
+            /**
+             * Is Running
+             * @default false
+             */
+            is_running: boolean;
             /** Messages */
             messages?: components["schemas"]["WorkThreadMessageView"][];
             /** Owner Staff Id */
             owner_staff_id?: string | null;
+            /** Pinned At */
+            pinned_at?: string | null;
             /** Read Only Reason */
             read_only_reason?: string | null;
             /** Risk Label */
@@ -1255,6 +1396,11 @@ export interface components {
             /** Title */
             title: string;
             /**
+             * Title Locked
+             * @default false
+             */
+            title_locked: boolean;
+            /**
              * Updated At
              * Format: date-time
              */
@@ -1264,11 +1410,20 @@ export interface components {
         };
         /**
          * WorkThreadListResponse
-         * @description 按角色作用域筛选的工作会话列表，分为待办与近期两组。
+         * @description 按角色作用域筛选的工作会话列表，支持置顶、待办、常规游标分页与检索片段。
          */
         WorkThreadListResponse: {
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
             /** Pending */
             pending: components["schemas"]["WorkThreadSummary"][];
+            /** Pinned */
+            pinned?: components["schemas"]["WorkThreadSummary"][];
             /** Recent */
             recent: components["schemas"]["WorkThreadSummary"][];
         };
@@ -1297,24 +1452,48 @@ export interface components {
             text: string;
             /** Timestamp */
             timestamp: string;
+            trace?: components["schemas"]["WorkThreadTrace"] | null;
         };
         /**
          * WorkThreadSummary
          * @description 侧边栏「待你确认」或「近期记录」分组下的工作会话条目。
          */
         WorkThreadSummary: {
+            /** Archived At */
+            archived_at?: string | null;
             assigned_role?: components["schemas"]["ActorRole"] | null;
             /**
              * Category
              * @enum {string}
              */
             category: "Ticket" | "ComplianceReview" | "Copilot";
+            /** Custom Title */
+            custom_title?: string | null;
             /** Entity Id */
             entity_id?: string | null;
             /** Entity Type */
             entity_type?: ("Ticket" | "ComplianceReview") | null;
             /** Id */
             id: string;
+            /**
+             * Is Archived
+             * @default false
+             */
+            is_archived: boolean;
+            /**
+             * Is Pinned
+             * @default false
+             */
+            is_pinned: boolean;
+            /**
+             * Is Running
+             * @default false
+             */
+            is_running: boolean;
+            /** Match Snippet */
+            match_snippet?: string | null;
+            /** Pinned At */
+            pinned_at?: string | null;
             /** Risk Label */
             risk_label: string;
             /**
@@ -1332,12 +1511,55 @@ export interface components {
             /** Title */
             title: string;
             /**
+             * Title Locked
+             * @default false
+             */
+            title_locked: boolean;
+            /**
              * Updated At
              * Format: date-time
              */
             updated_at: string;
             /** Updated At Label */
             updated_at_label: string;
+        };
+        /**
+         * WorkThreadTrace
+         * @description 随 AI 消息落盘并用于刷新回看的执行轨迹摘要。
+         */
+        WorkThreadTrace: {
+            /** Duration Seconds */
+            duration_seconds: number;
+            /**
+             * Finish Reason
+             * @default completed
+             * @enum {string}
+             */
+            finish_reason: "completed" | "stopped";
+            /** Steps */
+            steps?: components["schemas"]["WorkThreadTraceStep"][];
+        };
+        /**
+         * WorkThreadTraceStep
+         * @description 持久化至消息轨迹的脱敏、业务可读执行步骤。
+         */
+        WorkThreadTraceStep: {
+            /** Detail */
+            detail?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "thinking" | "tool" | "writing";
+            /** Label */
+            label: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "done";
         };
         /**
          * WorkspaceActionConfirm
@@ -1914,8 +2136,14 @@ export interface operations {
     listWorkspaceThreads: {
         parameters: {
             query?: {
-                /** @description Case-insensitive substring filter on title and subtitle */
+                /** @description Case-insensitive pg_trgm search across titles, custom title, subtitle, and message content */
                 q?: string | null;
+                /** @description List view filter: active (default) or archived */
+                view?: "active" | "archived";
+                /** @description Base64url JSON pagination cursor ({updated_at, id}) from previous page */
+                cursor?: string | null;
+                /** @description Maximum number of regular threads returned per page (1-100) */
+                limit?: number;
             };
             header?: never;
             path?: never;
@@ -1963,6 +2191,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkThreadDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    streamNewWorkspaceThreadMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendThreadMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description SSE stream starting with thread_created followed by progress, delta, and done frames. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                    "text/event-stream": unknown;
                 };
             };
             /** @description Validation Error */
@@ -2145,6 +2407,76 @@ export interface operations {
             };
         };
     };
+    stopWorkspaceThreadRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkThreadDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reconnectWorkspaceThreadRunStream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Replayed progress steps and partial text followed by live delta and done frames. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description No active background run for the given WorkThread. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     streamWorkspaceThreadProgress: {
         parameters: {
             query?: never;
@@ -2164,6 +2496,41 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                     "text/event-stream": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateWorkspaceThreadViewState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateThreadViewStateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadViewStateResponse"];
                 };
             };
             /** @description Validation Error */

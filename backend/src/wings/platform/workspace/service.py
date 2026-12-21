@@ -3,28 +3,44 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import cast
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from wings.platform.agent_runtime.ag_ui import (
+    DEFAULT_KEEPALIVE_SECONDS,
+    stream_ag_ui_sse,
+)
 from wings.platform.hitl.work_item import WorkItemRegistry
-from wings.platform.workspace.models import WorkThread, WorkThreadMessage
+from wings.platform.workspace.models import StaffThreadState, WorkThread, WorkThreadMessage
 from wings.platform.workspace.plugin import WorkItemWorkspacePlugin
 from wings.platform.workspace.principal import StaffPrincipal
 from wings.platform.workspace.projection import (
     RISK_SORT_ORDER,
+    build_match_snippet,
+    decode_thread_cursor,
+    encode_thread_cursor,
+    escape_ilike_pattern,
     format_hhmm,
+    make_entity_thread_id,
     message_from_row,
     parse_entity_thread_id,
     resolve_risk_label,
     to_utc,
+    truncate_text,
 )
+from wings.platform.workspace.run_manager import ActiveThreadRunManager
 from wings.platform.workspace.schemas import (
     CopilotDraftPayload,
+    ThreadListView,
     ThreadRiskLevel,
     ThreadStatus,
+    ThreadViewStateResponse,
+    UpdateThreadViewStateRequest,
     WorkspaceEvidenceItem,
     WorkThreadDetail,
     WorkThreadListResponse,
@@ -41,9 +57,11 @@ class WorkspaceService:
         *,
         session_factory: async_sessionmaker[AsyncSession],
         work_item_registry: WorkItemRegistry,
+        run_manager: ActiveThreadRunManager | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._work_item_registry = work_item_registry
+        self._run_manager = run_manager
 
     def _require_workspace_plugin(self, entity_type: str) -> WorkItemWorkspacePlugin:
         plugin = self._work_item_registry.get(entity_type)
@@ -58,9 +76,19 @@ class WorkspaceService:
         *,
         staff: StaffPrincipal,
         query: str | None = None,
+        view: ThreadListView = "active",
+        cursor: str | None = None,
+        limit: int = 30,
     ) -> WorkThreadListResponse:
-        """返回按 `staff` 权限过滤的 `pending` 与 `recent` 工作会话摘要。"""
-        q_norm = query.strip().lower() if query and query.strip() else None
+        """返回按 `staff` 权限、视图状态与游标分页切片的会话摘要。"""
+        q_clean = query.strip() if query and query.strip() else None
+        cursor_key = decode_thread_cursor(cursor) if cursor is not None else None
+        page_limit = max(1, min(limit, 100))
+
+        wt_meta_snippets: dict[str, str] = {}
+        custom_title_snippets: dict[str, str] = {}
+        msg_snippets: dict[str, str] = {}
+        plugin_entity_snippets: dict[tuple[str, str], str] = {}
 
         async with self._session_factory() as session:
             explicit_rows = (
@@ -72,6 +100,18 @@ class WorkspaceService:
                 .scalars()
                 .all()
             )
+            state_rows = (
+                (
+                    await session.execute(
+                        select(StaffThreadState).where(StaffThreadState.staff_id == staff.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            view_states: dict[str, StaffThreadState] = {
+                row.thread_id: row for row in state_rows
+            }
             explicit_by_entity: dict[tuple[str, str], WorkThread] = {}
             copilot_threads: list[WorkThread] = []
             for wt in explicit_rows:
@@ -81,13 +121,12 @@ class WorkspaceService:
                 elif wt.entity_type and wt.entity_id:
                     explicit_by_entity[(wt.entity_type, wt.entity_id)] = wt
 
-            pending_items: list[WorkThreadSummary] = []
-            recent_items: list[WorkThreadSummary] = []
+            all_candidates: list[WorkThreadSummary] = []
 
             for wt in copilot_threads:
                 risk_val = cast(ThreadRiskLevel, wt.risk_level)
                 status_val = cast(ThreadStatus, wt.status)
-                recent_items.append(
+                all_candidates.append(
                     WorkThreadSummary(
                         id=wt.id,
                         category="Copilot",
@@ -104,6 +143,73 @@ class WorkspaceService:
                     )
                 )
 
+            if q_clean is not None:
+                like_pattern = f"%{escape_ilike_pattern(q_clean)}%"
+                visible_wt_cond = or_(
+                    WorkThread.category != "Copilot",
+                    WorkThread.owner_staff_id == staff.id,
+                )
+
+                # 1. work_threads 默认标题/副标题（命中 GIN trigram 索引）
+                wt_hit_rows = (
+                    await session.execute(
+                        select(WorkThread.id, WorkThread.title, WorkThread.subtitle).where(
+                            visible_wt_cond,
+                            or_(
+                                WorkThread.title.ilike(like_pattern, escape="\\"),
+                                WorkThread.subtitle.ilike(like_pattern, escape="\\"),
+                            ),
+                        )
+                    )
+                ).all()
+                for wt_id, wt_title, wt_subtitle in wt_hit_rows:
+                    snippet = build_match_snippet(wt_title, q_clean) or build_match_snippet(
+                        wt_subtitle, q_clean
+                    )
+                    if snippet is not None:
+                        wt_meta_snippets[str(wt_id)] = snippet
+
+                # 2. 当前员工自定义标题（排除软删除）
+                custom_hit_rows = (
+                    await session.execute(
+                        select(
+                            StaffThreadState.thread_id,
+                            StaffThreadState.custom_title,
+                        ).where(
+                            StaffThreadState.staff_id == staff.id,
+                            StaffThreadState.deleted_at.is_(None),
+                            StaffThreadState.custom_title.ilike(like_pattern, escape="\\"),
+                        )
+                    )
+                ).all()
+                for th_id, custom_title in custom_hit_rows:
+                    snippet = build_match_snippet(custom_title, q_clean)
+                    if snippet is not None:
+                        custom_title_snippets[str(th_id)] = snippet
+
+                # 3. work_thread_messages 消息正文（按最新命中优先，严格隔离私有 Copilot）
+                msg_hit_rows = (
+                    await session.execute(
+                        select(WorkThreadMessage.thread_id, WorkThreadMessage.content)
+                        .join(WorkThread, WorkThreadMessage.thread_id == WorkThread.id)
+                        .where(
+                            visible_wt_cond,
+                            WorkThreadMessage.content.ilike(like_pattern, escape="\\"),
+                        )
+                        .order_by(
+                            WorkThreadMessage.created_at.desc(),
+                            WorkThreadMessage.id.desc(),
+                        )
+                    )
+                ).all()
+                for th_id, content in msg_hit_rows:
+                    th_id_str = str(th_id)
+                    if th_id_str in msg_snippets:
+                        continue
+                    snippet = build_match_snippet(content, q_clean)
+                    if snippet is not None:
+                        msg_snippets[th_id_str] = snippet
+
             for base_plugin in self._work_item_registry.list_plugins():
                 if not isinstance(base_plugin, WorkItemWorkspacePlugin):
                     continue
@@ -118,38 +224,153 @@ class WorkspaceService:
                     staff_role=staff.role,
                     explicit_by_id=explicit_for_type,
                 )
-                for summary_item in summaries:
-                    if summary_item.status == "pending":
-                        pending_items.append(summary_item)
-                    else:
-                        recent_items.append(summary_item)
+                all_candidates.extend(summaries)
+                if q_clean is not None:
+                    vertical_hits = await base_plugin.search_workspace_matches(
+                        session,
+                        query=q_clean,
+                    )
+                    for entity_id, snippet in vertical_hits.items():
+                        plugin_entity_snippets[(canonical_type, entity_id)] = snippet
 
-        if q_norm is not None:
-            pending_items = [
-                item
-                for item in pending_items
-                if q_norm in item.title.lower() or q_norm in item.subtitle.lower()
-            ]
-            recent_items = [
-                item
-                for item in recent_items
-                if q_norm in item.title.lower() or q_norm in item.subtitle.lower()
-            ]
+        running_ids: set[str] = (
+            self._run_manager.running_thread_ids(staff_id=staff.id)
+            if self._run_manager is not None
+            else set()
+        )
+        visible_items: list[WorkThreadSummary] = []
+        for summary_item in all_candidates:
+            vs = view_states.get(summary_item.id)
+            if vs is not None and vs.deleted_at is not None:
+                continue
+            is_archived = vs is not None and vs.archived_at is not None
+            if view == "active" and is_archived:
+                continue
+            if view == "archived" and not is_archived:
+                continue
+            is_running = summary_item.id in running_ids
+            merged = (
+                summary_item.model_copy(
+                    update={
+                        "title": vs.custom_title if vs.custom_title else summary_item.title,
+                        "custom_title": vs.custom_title,
+                        "title_locked": bool(vs.title_locked),
+                        "is_pinned": vs.pinned_at is not None,
+                        "pinned_at": vs.pinned_at,
+                        "is_archived": is_archived,
+                        "archived_at": vs.archived_at,
+                        "is_running": is_running,
+                    }
+                )
+                if vs is not None
+                else (
+                    summary_item.model_copy(update={"is_running": True})
+                    if is_running
+                    else summary_item
+                )
+            )
+            if q_clean is not None:
+                entity_snippet = (
+                    plugin_entity_snippets.get((merged.entity_type, merged.entity_id))
+                    if merged.entity_type and merged.entity_id
+                    else None
+                )
+                # 片段优先级：会话消息 > 业务消息 > 自定义标题 > 投影标题/副标题 > 落盘元信息
+                resolved_snippet = (
+                    msg_snippets.get(merged.id)
+                    or entity_snippet
+                    or custom_title_snippets.get(merged.id)
+                    or build_match_snippet(merged.title, q_clean)
+                    or build_match_snippet(merged.subtitle, q_clean)
+                    or wt_meta_snippets.get(merged.id)
+                )
+                if resolved_snippet is None:
+                    continue
+                merged = merged.model_copy(update={"match_snippet": resolved_snippet})
+            visible_items.append(merged)
 
+        if view == "archived":
+            visible_items.sort(
+                key=lambda item: (to_utc(item.updated_at), item.id),
+                reverse=True,
+            )
+            if cursor_key is not None:
+                visible_items = [
+                    item
+                    for item in visible_items
+                    if (to_utc(item.updated_at), item.id) < cursor_key
+                ]
+            has_more = len(visible_items) > page_limit
+            page_items = visible_items[:page_limit]
+            next_cursor = (
+                encode_thread_cursor(page_items[-1].updated_at, page_items[-1].id)
+                if has_more and page_items
+                else None
+            )
+            return WorkThreadListResponse(
+                pending=[item for item in page_items if item.status == "pending"],
+                pinned=[],
+                recent=[item for item in page_items if item.status != "pending"],
+                next_cursor=next_cursor,
+                has_more=has_more,
+            )
+
+        pinned_items = [item for item in visible_items if item.is_pinned]
+        pending_items = [item for item in visible_items if item.status == "pending"]
+        regular_items = [
+            item for item in visible_items if not item.is_pinned and item.status != "pending"
+        ]
+
+        pinned_items.sort(
+            key=lambda item: (
+                to_utc(item.pinned_at) if item.pinned_at is not None else to_utc(item.updated_at),
+                to_utc(item.updated_at),
+                item.id,
+            ),
+            reverse=True,
+        )
         pending_items.sort(
             key=lambda item: (
+                0 if item.is_pinned else 1,
+                -to_utc(item.pinned_at).timestamp() if item.pinned_at is not None else 0.0,
                 RISK_SORT_ORDER.get(item.risk_level, 9),
                 -to_utc(item.updated_at).timestamp(),
                 item.id,
             )
         )
-        recent_items.sort(
-            key=lambda item: (
-                -to_utc(item.updated_at).timestamp(),
-                item.id,
-            )
+        regular_items.sort(
+            key=lambda item: (to_utc(item.updated_at), item.id),
+            reverse=True,
         )
-        return WorkThreadListResponse(pending=pending_items, recent=recent_items)
+        if cursor_key is not None:
+            regular_items = [
+                item
+                for item in regular_items
+                if (to_utc(item.updated_at), item.id) < cursor_key
+            ]
+
+        has_more = len(regular_items) > page_limit
+        page_recent = regular_items[:page_limit]
+        next_cursor = (
+            encode_thread_cursor(page_recent[-1].updated_at, page_recent[-1].id)
+            if has_more and page_recent
+            else None
+        )
+        if cursor_key is not None:
+            return WorkThreadListResponse(
+                pending=[],
+                pinned=[],
+                recent=page_recent,
+                next_cursor=next_cursor,
+                has_more=has_more,
+            )
+        return WorkThreadListResponse(
+            pending=pending_items,
+            pinned=pinned_items,
+            recent=page_recent,
+            next_cursor=next_cursor,
+            has_more=has_more,
+        )
 
     async def create_copilot_thread(
         self,
@@ -200,13 +421,48 @@ class WorkspaceService:
             read_only_reason=None,
         )
 
+    async def _merge_detail_view_state(
+        self,
+        session: AsyncSession,
+        *,
+        staff_id: str,
+        detail: WorkThreadDetail,
+    ) -> WorkThreadDetail:
+        vs = (
+            await session.execute(
+                select(StaffThreadState).where(
+                    StaffThreadState.staff_id == staff_id,
+                    StaffThreadState.thread_id == detail.id,
+                )
+            )
+        ).scalar_one_or_none()
+        is_running = (
+            self._run_manager.is_running(detail.id, staff_id=staff_id)
+            if self._run_manager is not None
+            else False
+        )
+        if vs is None:
+            return detail.model_copy(update={"is_running": is_running}) if is_running else detail
+        return detail.model_copy(
+            update={
+                "title": vs.custom_title if vs.custom_title else detail.title,
+                "custom_title": vs.custom_title,
+                "title_locked": bool(vs.title_locked),
+                "is_pinned": vs.pinned_at is not None,
+                "pinned_at": vs.pinned_at,
+                "is_archived": vs.archived_at is not None,
+                "archived_at": vs.archived_at,
+                "is_running": is_running,
+            }
+        )
+
     async def get_thread_detail(
         self,
         *,
         staff: StaffPrincipal,
         thread_id: str,
     ) -> WorkThreadDetail:
-        """返回统一 WorkThreadDetail，同时强制执行 Copilot 所有权隔离与零泄漏约束。"""
+        """返回统一 WorkThreadDetail，同时合并当前员工账号的视图状态（ThreadViewState）。"""
         async with self._session_factory() as session:
             explicit = (
                 await session.execute(select(WorkThread).where(WorkThread.id == thread_id))
@@ -250,7 +506,7 @@ class WorkspaceService:
                             break
                     status_val = cast(ThreadStatus, explicit.status)
                     risk_val = cast(ThreadRiskLevel, explicit.risk_level)
-                    return WorkThreadDetail(
+                    detail = WorkThreadDetail(
                         id=explicit.id,
                         category="Copilot",
                         entity_type=None,
@@ -276,14 +532,20 @@ class WorkspaceService:
                         sent_summary=None,
                         read_only_reason=None,
                     )
+                    return await self._merge_detail_view_state(
+                        session, staff_id=staff.id, detail=detail
+                    )
 
                 if explicit.entity_type and explicit.entity_id:
                     plugin = self._require_workspace_plugin(explicit.entity_type)
-                    return await plugin.build_workspace_detail(
+                    detail = await plugin.build_workspace_detail(
                         session,
                         work_item_id=explicit.entity_id,
                         staff_role=staff.role,
                         explicit_thread=explicit,
+                    )
+                    return await self._merge_detail_view_state(
+                        session, staff_id=staff.id, detail=detail
                     )
 
             parsed = parse_entity_thread_id(thread_id)
@@ -299,9 +561,196 @@ class WorkspaceService:
                 )
             ).scalar_one_or_none()
             plugin = self._require_workspace_plugin(entity_type)
-            return await plugin.build_workspace_detail(
+            detail = await plugin.build_workspace_detail(
                 session,
                 work_item_id=entity_id,
                 staff_role=staff.role,
                 explicit_thread=linked_explicit,
             )
+            return await self._merge_detail_view_state(
+                session, staff_id=staff.id, detail=detail
+            )
+
+    async def _ensure_work_thread_exists(
+        self,
+        session: AsyncSession,
+        *,
+        staff: StaffPrincipal,
+        thread_id: str,
+    ) -> WorkThread:
+        """校验可见性并按需幂等写入 `work_threads` 投影元信息，不改动任何底层业务表。"""
+        explicit = (
+            await session.execute(select(WorkThread).where(WorkThread.id == thread_id))
+        ).scalar_one_or_none()
+        if explicit is not None:
+            if explicit.category == "Copilot" and explicit.owner_staff_id != staff.id:
+                raise AuthorizationError("无权操作其他员工的工作会话")
+            return explicit
+
+        parsed = parse_entity_thread_id(thread_id)
+        if parsed is None:
+            raise EntityNotFoundError(f"WorkThread '{thread_id}' not found")
+        entity_type, entity_id = parsed
+
+        linked = (
+            await session.execute(
+                select(WorkThread).where(
+                    WorkThread.entity_type == entity_type,
+                    WorkThread.entity_id == entity_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if linked is not None:
+            return linked
+
+        plugin = self._require_workspace_plugin(entity_type)
+        detail = await plugin.build_workspace_detail(
+            session,
+            work_item_id=entity_id,
+            staff_role=staff.role,
+            explicit_thread=None,
+        )
+        canonical_id = make_entity_thread_id(entity_type, entity_id)
+        now = datetime.now(tz=UTC)
+        stmt = (
+            pg_insert(WorkThread)
+            .values(
+                id=canonical_id,
+                category=entity_type,
+                entity_type=entity_type,
+                entity_id=entity_id,
+                owner_staff_id=None,
+                assigned_role=(
+                    detail.assigned_role.value if detail.assigned_role is not None else None
+                ),
+                title=detail.title,
+                subtitle=truncate_text(detail.subtitle),
+                status=detail.status,
+                risk_level=(
+                    detail.risk_level
+                    if detail.risk_level in ("low", "medium", "high", "neutral")
+                    else "medium"
+                ),
+                created_at=detail.created_at or now,
+                updated_at=detail.updated_at or now,
+            )
+            .on_conflict_do_nothing(index_elements=["id"])
+        )
+        await session.execute(stmt)
+        await session.flush()
+        return (
+            await session.execute(select(WorkThread).where(WorkThread.id == canonical_id))
+        ).scalar_one()
+
+    async def update_thread_view_state(
+        self,
+        *,
+        staff: StaffPrincipal,
+        thread_id: str,
+        payload: UpdateThreadViewStateRequest,
+    ) -> ThreadViewStateResponse:
+        """按当前员工账号原子更新重命名、置顶、归档与软删除/撤销状态。"""
+        fields_set = payload.model_fields_set
+        cleaned_title: str | None = None
+        if "custom_title" in fields_set and payload.custom_title is not None:
+            cleaned_title = payload.custom_title.strip()
+            if not cleaned_title:
+                raise DomainValidationError("会话标题不能为空")
+
+        now = datetime.now(tz=UTC)
+        async with self._session_factory() as session, session.begin():
+            wt = await self._ensure_work_thread_exists(session, staff=staff, thread_id=thread_id)
+            upsert_stmt = (
+                pg_insert(StaffThreadState)
+                .values(
+                    id=f"STS-{uuid.uuid4().hex[:12]}",
+                    staff_id=staff.id,
+                    thread_id=wt.id,
+                    custom_title=None,
+                    title_locked=False,
+                    pinned_at=None,
+                    archived_at=None,
+                    deleted_at=None,
+                    created_at=now,
+                    updated_at=now,
+                )
+                .on_conflict_do_nothing(constraint="uq_staff_thread_states_staff_thread")
+            )
+            await session.execute(upsert_stmt)
+            await session.flush()
+
+            state = (
+                await session.execute(
+                    select(StaffThreadState)
+                    .where(
+                        StaffThreadState.staff_id == staff.id,
+                        StaffThreadState.thread_id == wt.id,
+                    )
+                    .with_for_update()
+                )
+            ).scalar_one()
+
+            if "custom_title" in fields_set:
+                if cleaned_title is not None:
+                    state.custom_title = cleaned_title
+                    state.title_locked = True
+                else:
+                    state.custom_title = None
+                    state.title_locked = False
+            if "pinned" in fields_set and payload.pinned is not None:
+                state.pinned_at = (state.pinned_at or now) if payload.pinned else None
+            if "archived" in fields_set and payload.archived is not None:
+                state.archived_at = (state.archived_at or now) if payload.archived else None
+            if "deleted" in fields_set and payload.deleted is not None:
+                state.deleted_at = (state.deleted_at or now) if payload.deleted else None
+            state.updated_at = now
+            await session.flush()
+
+            effective_title = state.custom_title if state.custom_title else wt.title
+            return ThreadViewStateResponse(
+                thread_id=wt.id,
+                title=effective_title,
+                custom_title=state.custom_title,
+                title_locked=bool(state.title_locked),
+                is_pinned=state.pinned_at is not None,
+                pinned_at=state.pinned_at,
+                is_archived=state.archived_at is not None,
+                archived_at=state.archived_at,
+                is_deleted=state.deleted_at is not None,
+                deleted_at=state.deleted_at,
+            )
+
+    async def prepare_run_reconnect_stream(
+        self,
+        *,
+        staff: StaffPrincipal,
+        thread_id: str,
+        keepalive_seconds: float = DEFAULT_KEEPALIVE_SECONDS,
+    ) -> AsyncIterator[str]:
+        """校验会话权限并重连活跃后台运行：回放已产生步骤与部分文本后继续推送实时帧。"""
+        detail = await self.get_thread_detail(staff=staff, thread_id=thread_id)
+        if self._run_manager is None:
+            raise EntityNotFoundError("当前会话没有正在运行的后台任务")
+        run_manager = self._run_manager
+        _run, queue = run_manager.subscribe(thread_id=detail.id, staff_id=staff.id)
+
+        async def _event_stream() -> AsyncIterator[str]:
+            try:
+                async for chunk in stream_ag_ui_sse(queue, keepalive_seconds=keepalive_seconds):
+                    yield chunk
+            finally:
+                run_manager.unsubscribe(detail.id, queue)
+
+        return _event_stream()
+
+    async def stop_thread_run(
+        self,
+        *,
+        staff: StaffPrincipal,
+        thread_id: str,
+    ) -> WorkThreadDetail:
+        """显式中止指定会话的活跃后台运行，等待半截回复落盘后返回最新详情。"""
+        detail = await self.get_thread_detail(staff=staff, thread_id=thread_id)
+        if self._run_manager is not None:
+            await self._run_manager.request_stop(thread_id=detail.id, staff_id=staff.id)
+        return await self.get_thread_detail(staff=staff, thread_id=detail.id)

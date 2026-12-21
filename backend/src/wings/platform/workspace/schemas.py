@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from wings.shared import ActorRole, RiskLevel
 
 ThreadCategory = Literal["Ticket", "ComplianceReview", "Copilot"]
+ThreadListView = Literal["active", "archived"]
 ThreadStatus = Literal[
     "pending",
     "resolved",
@@ -20,6 +21,9 @@ ThreadStatus = Literal[
 ]
 ThreadRiskLevel = Literal["low", "medium", "high", "neutral"]
 ThreadMessageSender = Literal["user", "ai", "incoming", "system"]
+TraceStepStatus = Literal["running", "done"]
+TraceStepKind = Literal["thinking", "tool", "writing"]
+TraceFinishReason = Literal["completed", "stopped"]
 DraftKind = Literal["outbound_reply", "compliance_rewrite", "settlement_block"]
 ThreadCommandIntent = Literal[
     "rewrite_draft",
@@ -28,6 +32,10 @@ ThreadCommandIntent = Literal[
     "takeover",
     "amend",
 ]
+
+
+def _empty_summaries() -> list[WorkThreadSummary]:
+    return []
 
 
 def _empty_messages() -> list[WorkThreadMessageView]:
@@ -56,6 +64,32 @@ def _empty_copilot_diffs() -> list[CopilotDiffItem]:
 
 def _empty_copilot_evidence() -> list[CopilotEvidenceItem]:
     return []
+
+
+def _empty_trace_steps() -> list[WorkThreadTraceStep]:
+    return []
+
+
+class WorkThreadTraceStep(BaseModel):
+    """持久化至消息轨迹的脱敏、业务可读执行步骤。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    label: str
+    status: TraceStepStatus
+    kind: TraceStepKind
+    detail: str | None = None
+
+
+class WorkThreadTrace(BaseModel):
+    """随 AI 消息落盘并用于刷新回看的执行轨迹摘要。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    steps: list[WorkThreadTraceStep] = Field(default_factory=_empty_trace_steps)
+    duration_seconds: float = Field(ge=0.0)
+    finish_reason: TraceFinishReason = "completed"
 
 
 class CopilotFactPair(BaseModel):
@@ -239,6 +273,7 @@ class WorkThreadMessageView(BaseModel):
     text: str
     fact_summary_card: WorkspaceFactCard | None = None
     action_confirm: WorkspaceActionConfirm | None = None
+    trace: WorkThreadTrace | None = None
     created_at: datetime
 
 
@@ -259,15 +294,26 @@ class WorkThreadSummary(BaseModel):
     risk_label: str
     updated_at: datetime
     updated_at_label: str
+    custom_title: str | None = None
+    title_locked: bool = False
+    is_pinned: bool = False
+    pinned_at: datetime | None = None
+    is_archived: bool = False
+    archived_at: datetime | None = None
+    is_running: bool = False
+    match_snippet: str | None = None
 
 
 class WorkThreadListResponse(BaseModel):
-    """按角色作用域筛选的工作会话列表，分为待办与近期两组。"""
+    """按角色作用域筛选的工作会话列表，支持置顶、待办、常规游标分页与检索片段。"""
 
     model_config = ConfigDict(extra="forbid")
 
     pending: list[WorkThreadSummary]
+    pinned: list[WorkThreadSummary] = Field(default_factory=_empty_summaries)
     recent: list[WorkThreadSummary]
+    next_cursor: str | None = None
+    has_more: bool = False
 
 
 class WorkThreadDetail(BaseModel):
@@ -297,6 +343,13 @@ class WorkThreadDetail(BaseModel):
     sent_messages: list[str] = Field(default_factory=_empty_sent_messages)
     sent_summary: str | None = None
     read_only_reason: str | None = None
+    custom_title: str | None = None
+    title_locked: bool = False
+    is_pinned: bool = False
+    pinned_at: datetime | None = None
+    is_archived: bool = False
+    archived_at: datetime | None = None
+    is_running: bool = False
 
 
 class CreateWorkThreadRequest(BaseModel):
@@ -347,3 +400,31 @@ class CopilotMessageResponse(BaseModel):
 
     thread: WorkThreadDetail
     copilot_draft: CopilotDraftPayload | None = None
+
+
+class UpdateThreadViewStateRequest(BaseModel):
+    """按员工账号更新工作会话（WorkThread）个人视图状态（ThreadViewState）的请求载荷。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    custom_title: str | None = Field(default=None, max_length=256)
+    pinned: bool | None = None
+    archived: bool | None = None
+    deleted: bool | None = None
+
+
+class ThreadViewStateResponse(BaseModel):
+    """更新后的账号级会话视图状态（ThreadViewState）响应。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    thread_id: str
+    title: str
+    custom_title: str | None = None
+    title_locked: bool = False
+    is_pinned: bool = False
+    pinned_at: datetime | None = None
+    is_archived: bool = False
+    archived_at: datetime | None = None
+    is_deleted: bool = False
+    deleted_at: datetime | None = None

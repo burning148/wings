@@ -7,11 +7,16 @@ from collections.abc import Awaitable, Callable
 from fastapi import APIRouter, Body, Depends, Query, Request, status
 from fastapi.responses import StreamingResponse
 
+from wings.platform.agent_runtime import DEFAULT_KEEPALIVE_SECONDS
 from wings.platform.workspace import (
     ConfirmWorkThreadRequest,
+    CopilotSessionService,
     CreateWorkThreadRequest,
     SendThreadMessageRequest,
     StaffPrincipal,
+    ThreadListView,
+    ThreadViewStateResponse,
+    UpdateThreadViewStateRequest,
     WorkspaceActionService,
     WorkspaceService,
     WorkspaceThreadMutationResponse,
@@ -24,7 +29,9 @@ def build_workspace_router(
     *,
     get_workspace_service: Callable[[], WorkspaceService],
     get_action_service: Callable[[], WorkspaceActionService],
+    get_copilot_service: Callable[[], CopilotSessionService],
     require_staff: Callable[[Request], Awaitable[StaffPrincipal]],
+    keepalive_seconds: float = DEFAULT_KEEPALIVE_SECONDS,
 ) -> APIRouter:
     """创建受员工账号鉴权的工作会话（WorkThread）列表、创建、详情、流式与确认路由。"""
     router = APIRouter(prefix="/api/v1/workspace", tags=["workspace"])
@@ -38,11 +45,34 @@ def build_workspace_router(
     async def list_workspace_threads(
         q: str | None = Query(
             default=None,
-            description="Case-insensitive substring filter on title and subtitle",
+            description=(
+                "Case-insensitive pg_trgm search across titles, custom title, "
+                "subtitle, and message content"
+            ),
+        ),
+        view: ThreadListView = Query(
+            default="active",
+            description="List view filter: active (default) or archived",
+        ),
+        cursor: str | None = Query(
+            default=None,
+            description="Base64url JSON pagination cursor ({updated_at, id}) from previous page",
+        ),
+        limit: int = Query(
+            default=30,
+            ge=1,
+            le=100,
+            description="Maximum number of regular threads returned per page (1-100)",
         ),
         staff: StaffPrincipal = Depends(require_staff),
     ) -> WorkThreadListResponse:
-        return await get_workspace_service().list_threads(staff=staff, query=q)
+        return await get_workspace_service().list_threads(
+            staff=staff,
+            query=q,
+            view=view,
+            cursor=cursor,
+            limit=limit,
+        )
 
     @router.post(
         "/threads",
@@ -60,6 +90,39 @@ def build_workspace_router(
             title=payload.title if payload is not None else None,
         )
 
+    @router.post(
+        "/threads/messages/stream",
+        operation_id="streamNewWorkspaceThreadMessage",
+        summary="Atomically create a Copilot WorkThread from the first message and stream SSE",
+        responses={
+            200: {
+                "content": {"text/event-stream": {}},
+                "description": (
+                    "SSE stream starting with thread_created followed by "
+                    "progress, delta, and done frames."
+                ),
+            },
+        },
+    )
+    async def stream_new_workspace_thread_message(
+        payload: SendThreadMessageRequest,
+        staff: StaffPrincipal = Depends(require_staff),
+    ) -> StreamingResponse:
+        iterator = await get_copilot_service().prepare_lazy_message_stream(
+            payload=payload,
+            staff=staff,
+        )
+        return StreamingResponse(
+            iterator,
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "Content-Encoding": "identity",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
     @router.get(
         "/threads/{thread_id}",
         response_model=WorkThreadDetail,
@@ -71,6 +134,79 @@ def build_workspace_router(
         staff: StaffPrincipal = Depends(require_staff),
     ) -> WorkThreadDetail:
         return await get_workspace_service().get_thread_detail(staff=staff, thread_id=thread_id)
+
+    @router.patch(
+        "/threads/{thread_id}/view-state",
+        response_model=ThreadViewStateResponse,
+        operation_id="updateWorkspaceThreadViewState",
+        summary="Update staff-scoped view state (rename, pin, archive, soft-delete/undo)",
+    )
+    async def update_workspace_thread_view_state(
+        thread_id: str,
+        payload: UpdateThreadViewStateRequest,
+        staff: StaffPrincipal = Depends(require_staff),
+    ) -> ThreadViewStateResponse:
+        return await get_workspace_service().update_thread_view_state(
+            staff=staff,
+            thread_id=thread_id,
+            payload=payload,
+        )
+
+    @router.get(
+        "/threads/{thread_id}/run/stream",
+        operation_id="reconnectWorkspaceThreadRunStream",
+        summary=(
+            "Reconnect to an active background run, replay steps/partial text, "
+            "and continue SSE"
+        ),
+        responses={
+            200: {
+                "content": {"text/event-stream": {}},
+                "description": (
+                    "Replayed progress steps and partial text followed by "
+                    "live delta and done frames."
+                ),
+            },
+            404: {"description": "No active background run for the given WorkThread."},
+        },
+    )
+    async def reconnect_workspace_thread_run_stream(
+        thread_id: str,
+        staff: StaffPrincipal = Depends(require_staff),
+    ) -> StreamingResponse:
+        iterator = await get_workspace_service().prepare_run_reconnect_stream(
+            staff=staff,
+            thread_id=thread_id,
+            keepalive_seconds=keepalive_seconds,
+        )
+        return StreamingResponse(
+            iterator,
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "Content-Encoding": "identity",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @router.post(
+        "/threads/{thread_id}/run/stop",
+        response_model=WorkThreadDetail,
+        operation_id="stopWorkspaceThreadRun",
+        summary=(
+            "Explicitly stop an active background run and persist partial reply "
+            "with stopped trace"
+        ),
+    )
+    async def stop_workspace_thread_run(
+        thread_id: str,
+        staff: StaffPrincipal = Depends(require_staff),
+    ) -> WorkThreadDetail:
+        return await get_workspace_service().stop_thread_run(
+            staff=staff,
+            thread_id=thread_id,
+        )
 
     @router.get(
         "/threads/{thread_id}/stream",

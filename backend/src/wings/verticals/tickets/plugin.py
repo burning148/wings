@@ -31,6 +31,8 @@ from wings.platform.workspace import (
     WorkThreadSummary,
     build_fact_summary_card,
     build_guardrail_note,
+    build_match_snippet,
+    escape_ilike_pattern,
     format_hhmm,
     humanize_evidence,
     load_entity_aux,
@@ -772,3 +774,30 @@ class TicketWorkItemPlugin:
             if edited
             else "已确认发出对外答复并完成存证留痕"
         )
+
+    async def search_workspace_matches(
+        self,
+        session: AsyncSession,
+        *,
+        query: str,
+    ) -> dict[str, str]:
+        """基于 `ticket_messages.content_redacted` 的 pg_trgm 索引检索服务工单消息正文。"""
+        q_clean = query.strip()
+        if not q_clean:
+            return {}
+        pattern = f"%{escape_ilike_pattern(q_clean)}%"
+        rows = (
+            await session.execute(
+                select(TicketMessage.ticket_id, TicketMessage.content_redacted)
+                .where(TicketMessage.content_redacted.ilike(pattern, escape="\\"))
+                .order_by(TicketMessage.created_at.desc(), TicketMessage.id.desc())
+            )
+        ).all()
+        matches: dict[str, str] = {}
+        for ticket_id, content_redacted in rows:
+            if ticket_id in matches:
+                continue
+            snippet = build_match_snippet(content_redacted, q_clean)
+            if snippet is not None:
+                matches[str(ticket_id)] = snippet
+        return matches
