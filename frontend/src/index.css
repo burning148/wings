@@ -1,56 +1,58 @@
 :root {
-  /* 表面与画布（借鉴 Linear / 飞书 / Stripe 的明快浅色配色） */
-  --bg-canvas: #f6f7f9;
-  --surface: #ffffff;
-  --surface-subtle: #f9fafb;
-  --surface-muted: #f2f4f7;
-  --surface-hover: #f3f5f8;
+  color-scheme: light dark;
+
+  /* 表面与画布（支持浅色 / 暗黑双模式自适应） */
+  --bg-canvas: light-dark(#f6f7f9, #111113);
+  --surface: light-dark(#ffffff, #18181b);
+  --surface-subtle: light-dark(#f9fafb, #1c1c20);
+  --surface-muted: light-dark(#f2f4f7, #232329);
+  --surface-hover: light-dark(#f3f5f8, #27272e);
 
   /* 边框 */
-  --border: #e5e7eb;
-  --border-subtle: #edf0f4;
-  --border-strong: #d1d5db;
+  --border: light-dark(#e5e7eb, rgba(255, 255, 255, 0.1));
+  --border-subtle: light-dark(#edf0f4, rgba(255, 255, 255, 0.06));
+  --border-strong: light-dark(#d1d5db, rgba(255, 255, 255, 0.18));
 
   /* 排版文字色彩（满足 WCAG AA >= 4.5:1 对比度） */
-  --text: #111827;
-  --text-secondary: #374151;
-  --text-muted: #5b6472;
-  --text-faint: #6b7280;
+  --text: light-dark(#111827, #f4f4f5);
+  --text-secondary: light-dark(#374151, #d4d4d8);
+  --text-muted: light-dark(#5b6472, #a1a1aa);
+  --text-faint: light-dark(#6b7280, #8f96a3);
 
-  /* 克制的品牌主色调（深钴蓝） */
-  --primary: #1d4ed8;
-  --primary-hover: #1e40af;
-  --primary-soft: #eff6ff;
-  --primary-soft-hover: #dbeafe;
-  --primary-border: #bfdbfe;
-  --focus-ring: rgba(29, 78, 216, 0.22);
+  /* 克制的品牌主色调（深钴蓝 / 暗黑亮钴蓝） */
+  --primary: light-dark(#1d4ed8, #60a5fa);
+  --primary-hover: light-dark(#1e40af, #93c5fd);
+  --primary-soft: light-dark(#eff6ff, rgba(59, 130, 246, 0.16));
+  --primary-soft-hover: light-dark(#dbeafe, rgba(59, 130, 246, 0.24));
+  --primary-border: light-dark(#bfdbfe, rgba(96, 165, 250, 0.35));
+  --focus-ring: light-dark(rgba(29, 78, 216, 0.22), rgba(96, 165, 250, 0.32));
 
   /* 语义状态色（低饱和、高对比度企业级设计令牌） */
-  --ok: #047857;
-  --ok-bg: #ecfdf5;
-  --ok-border: #a7f3d0;
+  --ok: light-dark(#047857, #34d399);
+  --ok-bg: light-dark(#ecfdf5, rgba(16, 185, 129, 0.14));
+  --ok-border: light-dark(#a7f3d0, rgba(52, 211, 153, 0.32));
   --ok-solid: #059669;
   --ok-solid-hover: #047857;
 
-  --warn: #b45309;
-  --warn-bg: #fffbeb;
-  --warn-border: #fde68a;
+  --warn: light-dark(#b45309, #fbbf24);
+  --warn-bg: light-dark(#fffbeb, rgba(245, 158, 11, 0.14));
+  --warn-border: light-dark(#fde68a, rgba(251, 191, 36, 0.32));
   --warn-solid: #d97706;
   --warn-solid-hover: #b45309;
 
-  --danger: #b91c1c;
-  --danger-bg: #fef2f2;
-  --danger-border: #fecaca;
+  --danger: light-dark(#b91c1c, #f87171);
+  --danger-bg: light-dark(#fef2f2, rgba(239, 68, 68, 0.14));
+  --danger-border: light-dark(#fecaca, rgba(248, 113, 113, 0.32));
   --danger-solid: #dc2626;
   --danger-solid-hover: #b91c1c;
 
-  --specialist: #0369a1;
-  --specialist-bg: #f0f9ff;
-  --specialist-border: #bae6fd;
+  --specialist: light-dark(#0369a1, #38bdf8);
+  --specialist-bg: light-dark(#f0f9ff, rgba(14, 165, 233, 0.14));
+  --specialist-border: light-dark(#bae6fd, rgba(56, 189, 248, 0.32));
 
-  --reviewer: #6d28d9;
-  --reviewer-bg: #f5f3ff;
-  --reviewer-border: #ddd6fe;
+  --reviewer: light-dark(#6d28d9, #a78bfa);
+  --reviewer-bg: light-dark(#f5f3ff, rgba(139, 92, 246, 0.14));
+  --reviewer-border: light-dark(#ddd6fe, rgba(167, 139, 250, 0.32));
 
   /* 严格的三级正文字号阶梯（正文不小于 13px） */
   --text-sm: 13px;
@@ -61,10 +63,19 @@
   --radius-sm: 6px;
   --radius: 10px;
   --radius-lg: 14px;
-  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
-  --shadow-md: 0 8px 24px -4px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04);
-  --shadow-lg: 0 20px 48px -8px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.06);
+  --shadow-xs: light-dark(0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 2px rgba(0, 0, 0, 0.32));
+  --shadow-sm: light-dark(
+    0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03),
+    0 1px 3px rgba(0, 0, 0, 0.42), 0 1px 2px rgba(0, 0, 0, 0.28)
+  );
+  --shadow-md: light-dark(
+    0 8px 24px -4px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04),
+    0 10px 28px -4px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.35)
+  );
+  --shadow-lg: light-dark(
+    0 20px 48px -8px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.06),
+    0 20px 48px -8px rgba(0, 0, 0, 0.65), 0 4px 14px rgba(0, 0, 0, 0.4)
+  );
 
   /* 字体栈（最多 2 套字体族；所有数字启用 tabular-nums 等宽对齐） */
   --font-sans:
@@ -76,8 +87,17 @@
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 
   /* 滚动条令牌 */
-  --scrollbar-thumb: #cbd5e1;
+  --scrollbar-thumb: light-dark(#cbd5e1, #3f3f46);
   --scrollbar-track: transparent;
+}
+
+/* 同步 <meta name="color-scheme"> 手动覆盖到根级 CSS color-scheme */
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
 }
 
 *,
@@ -150,7 +170,7 @@ dialog.native-dialog:modal {
 }
 
 dialog.native-dialog::backdrop {
-  background: rgba(15, 23, 42, 0.38);
+  background: light-dark(rgba(15, 23, 42, 0.38), rgba(0, 0, 0, 0.65));
   backdrop-filter: blur(4px);
   overflow: hidden;
   overscroll-behavior: contain;
@@ -189,7 +209,7 @@ button {
 
 button:hover:not(:disabled) {
   background: var(--surface-hover);
-  border-color: #9ca3af;
+  border-color: var(--border-strong);
 }
 
 button:focus-visible,

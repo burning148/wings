@@ -20,6 +20,7 @@ import type { StaffAccountProfile } from "../api/auth";
 import type { ThreadListView, WorkThreadSummary } from "../api/workspace";
 import { formatRoleTitle } from "../utils/format";
 import { groupThreadsByTime } from "../utils/threadGroups";
+import { ThemeToggleButton } from "./ThemeToggleButton";
 
 interface WorkspaceSidebarProps {
   staff: StaffAccountProfile;
@@ -189,7 +190,7 @@ export function WorkspaceSidebar({
     return (
       <div
         key={item.id}
-        className={`ws-thread-row-wrap ${isMenuOpen ? "is-menu-open" : ""}`}
+        className={`ws-thread-row-wrap ${activeThreadId === item.id ? "is-active" : ""} ${isMenuOpen ? "is-menu-open" : ""}`}
       >
         {isEditing ? (
           <div className="ws-thread-row is-active ws-thread-row-editing">
@@ -252,13 +253,14 @@ export function WorkspaceSidebar({
             className="ws-thread-menu-trigger"
             data-testid={`thread-menu-trigger-${item.id}`}
             aria-label={`更多操作：${item.title}`}
+            title="更多操作"
             aria-expanded={isMenuOpen}
             onClick={(e) => {
               e.stopPropagation();
               setOpenMenuId((curr) => (curr === item.id ? null : item.id));
             }}
           >
-            <MoreHorizontal size={14} />
+            <MoreHorizontal size={16} strokeWidth={2.2} />
           </button>
         )}
 
@@ -386,6 +388,7 @@ export function WorkspaceSidebar({
             </button>
           </div>
           <div className="ws-side-rail-bottom">
+            <ThemeToggleButton className="ws-icon-btn ws-rail-btn" iconSize={16} />
             <span className="ws-avatar" title={`${staff.display_name}（${formatRoleTitle(staff.role)}）`}>
               {avatarText}
             </span>
@@ -550,16 +553,19 @@ export function WorkspaceSidebar({
                 <small data-testid="staff-role-title">{formatRoleTitle(staff.role)}</small>
               </span>
             </div>
-            <button
-              type="button"
-              className="ws-icon-btn"
-              data-testid="logout-btn"
-              onClick={onLogout}
-              title="退出登录"
-              aria-label="退出登录"
-            >
-              <LogOut size={15} />
-            </button>
+            <div className="ws-side-footer-actions">
+              <ThemeToggleButton className="ws-icon-btn" iconSize={15} />
+              <button
+                type="button"
+                className="ws-icon-btn"
+                data-testid="logout-btn"
+                onClick={onLogout}
+                title="退出登录"
+                aria-label="退出登录"
+              >
+                <LogOut size={15} />
+              </button>
+            </div>
           </div>
         </>
       )}

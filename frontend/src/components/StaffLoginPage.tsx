@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { ArrowRight, Sparkles } from "lucide-react";
 import { loginStaff, type StaffAccountProfile } from "../api/auth";
+import { ThemeToggleButton } from "./ThemeToggleButton";
 
 interface StaffLoginPageProps {
   onAuthenticated: (profile: StaffAccountProfile) => void;
@@ -34,6 +35,7 @@ export function StaffLoginPage({ onAuthenticated }: StaffLoginPageProps) {
 
   return (
     <div className="staff-login-page" data-testid="staff-login-page">
+      <ThemeToggleButton className="ws-icon-btn staff-login-theme-btn" iconSize={16} />
       <div className="staff-login-card">
         <div className="staff-login-brand">
           <span className="staff-login-mark" aria-hidden="true">
