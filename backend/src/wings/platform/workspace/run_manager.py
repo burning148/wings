@@ -140,11 +140,16 @@ class ActiveThreadRun:
     ) -> dict[str, Any] | None:
         """将当前已采集步骤脱敏序列化为可落盘的 `trace_json`。"""
         steps = self.trace_collector.steps
-        if finish_reason == "stopped" and not steps:
+        if finish_reason != "completed" and not steps:
+            label_map: dict[str, str] = {
+                "stopped": "已停止生成",
+                "interrupted_by_restart": "服务更新重启，已暂停生成",
+                "worker_crashed": "后台处理意外中断",
+            }
             steps = [
                 {
-                    "id": "stopped",
-                    "label": "已停止生成",
+                    "id": finish_reason,
+                    "label": label_map.get(finish_reason, "已停止生成"),
                     "status": "done",
                     "kind": "thinking",
                     "detail": None,

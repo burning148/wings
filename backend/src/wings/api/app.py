@@ -504,6 +504,13 @@ def create_app(
                 database_url=effective_settings.effective_listen_database_url,
                 poll_interval_seconds=effective_settings.scheduler_poll_interval_seconds,
             )
+            if isinstance(active_runtime, PostgresThreadRunRuntime):
+                periodic_scheduler.register(
+                    "orphan_run_sweep",
+                    interval_seconds=effective_settings.run_orphan_sweep_interval_seconds,
+                    handler=active_runtime.reclaim_orphan_runs,
+                    run_immediately=False,
+                )
             await job_queue.start()
             await periodic_scheduler.start()
 
@@ -525,7 +532,9 @@ def create_app(
             draining_state["draining"] = True
             runtime_to_stop = _pop_run_runtime()
             if runtime_to_stop is not None:
-                await runtime_to_stop.drain_or_cancel()
+                await runtime_to_stop.drain_or_cancel(
+                    timeout_seconds=effective_settings.run_drain_grace_seconds
+                )
                 await runtime_to_stop.stop()
             active_title_service = _pop_title_service()
             if active_title_service is not None:

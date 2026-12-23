@@ -228,8 +228,24 @@ interface WorkspaceSseDispatchHandlers {
     thread: WorkThreadDetail,
     copilotDraft: CopilotDraftPayload | null,
     stopped: boolean,
+    finishReason?: TraceFinishReason,
   ) => void;
   onError?: (message: string) => void;
+}
+
+function normalizeTraceFinishReason(raw: unknown, stoppedFlag: unknown): TraceFinishReason | undefined {
+  if (
+    raw === "completed" ||
+    raw === "stopped" ||
+    raw === "interrupted_by_restart" ||
+    raw === "worker_crashed"
+  ) {
+    return raw;
+  }
+  if (stoppedFlag) {
+    return "stopped";
+  }
+  return undefined;
 }
 
 function dispatchWorkspaceSseEvent(
@@ -249,8 +265,9 @@ function dispatchWorkspaceSseEvent(
       evt.copilot_draft && typeof evt.copilot_draft === "object"
         ? (evt.copilot_draft as CopilotDraftPayload)
         : null;
-    const isStopped = Boolean(evt.stopped) || evt.finish_reason === "stopped";
-    handlers.onDone?.(evt.thread as WorkThreadDetail, draft, isStopped);
+    const finishReason = normalizeTraceFinishReason(evt.finish_reason, evt.stopped);
+    const isStopped = Boolean(evt.stopped) || finishReason === "stopped";
+    handlers.onDone?.(evt.thread as WorkThreadDetail, draft, isStopped, finishReason);
     return true;
   }
   if (evt.type === "error" && typeof evt.message === "string") {
@@ -370,7 +387,12 @@ export interface ReconnectRunStreamHandlers {
   onEventId?: (eventId: string) => void;
   onProgress?: (text: string, meta?: ProgressMeta) => void;
   onDelta?: (chunk: string) => void;
-  onDone?: (thread: WorkThreadDetail, copilotDraft: CopilotDraftPayload | null, stopped: boolean) => void;
+  onDone?: (
+    thread: WorkThreadDetail,
+    copilotDraft: CopilotDraftPayload | null,
+    stopped: boolean,
+    finishReason?: TraceFinishReason,
+  ) => void;
   onError?: (message: string, status?: number) => void;
   onUnauthorized?: () => void;
   signal?: AbortSignal;

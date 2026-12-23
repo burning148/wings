@@ -35,7 +35,7 @@ from wings.platform.jobs import (
     CpuSubprocessPool,
     SingleLeaderPeriodicScheduler,
 )
-from wings.platform.workspace import ThreadTitleService
+from wings.platform.workspace import PostgresThreadRunRuntime, ThreadTitleService
 
 logger = logging.getLogger(__name__)
 
@@ -152,6 +152,21 @@ async def run_worker_runtime(
         poll_interval_seconds=settings.scheduler_poll_interval_seconds,
     )
 
+    resolved_worker_id = worker_id or f"worker-{uuid.uuid4().hex[:8]}"
+    orphan_sweeper = PostgresThreadRunRuntime(
+        session_factory=session_factory,
+        listen_database_url=settings.effective_listen_database_url,
+        worker_id=resolved_worker_id,
+        heartbeat_timeout_seconds=settings.run_heartbeat_timeout_seconds,
+        reserved_ttl_seconds=settings.run_reserved_ttl_seconds,
+    )
+    periodic_scheduler.register(
+        "orphan_run_sweep",
+        interval_seconds=settings.run_orphan_sweep_interval_seconds,
+        handler=orphan_sweeper.reclaim_orphan_runs,
+        run_immediately=False,
+    )
+
     if configure_runtime is not None:
         configure_runtime(job_queue, periodic_scheduler, cpu_pool)
 
@@ -159,7 +174,6 @@ async def run_worker_runtime(
     if stop_event is None:
         _install_signal_handlers(asyncio.get_running_loop(), effective_stop)
 
-    resolved_worker_id = worker_id or f"worker-{uuid.uuid4().hex[:8]}"
     logger.info(
         "worker_runtime_starting worker_id=%s concurrency=%d cpu_pool=%d",
         resolved_worker_id,

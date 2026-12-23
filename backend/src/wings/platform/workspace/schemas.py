@@ -23,7 +23,12 @@ ThreadRiskLevel = Literal["low", "medium", "high", "neutral"]
 ThreadMessageSender = Literal["user", "ai", "incoming", "system"]
 TraceStepStatus = Literal["running", "done"]
 TraceStepKind = Literal["thinking", "tool", "writing"]
-TraceFinishReason = Literal["completed", "stopped"]
+TraceFinishReason = Literal[
+    "completed",
+    "stopped",
+    "interrupted_by_restart",
+    "worker_crashed",
+]
 WorkThreadRunStatus = Literal["idle", "running", "stopping"]
 DraftKind = Literal["outbound_reply", "compliance_rewrite", "settlement_block"]
 ThreadCommandIntent = Literal[

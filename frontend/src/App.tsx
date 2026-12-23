@@ -657,7 +657,7 @@ export function App() {
             };
           });
         },
-        onDone: (updated, draft, stopped) => {
+        onDone: (updated, draft, stopped, finishReason) => {
           receivedDone = true;
           if (abortControllersRef.current[threadId] === controller) {
             delete abortControllersRef.current[threadId];
@@ -672,7 +672,11 @@ export function App() {
             setCopilotDrafts((prev) => ({ ...prev, [updated.id]: draft }));
             setCopilotDraftTexts((prev) => ({ ...prev, [updated.id]: draft.rewritten_text }));
           }
-          if (stopped && initialStopping) {
+          if (finishReason === "interrupted_by_restart") {
+            showToast("服务更新重启，本次回复已暂停，可点击「重试 / 继续」", "warn");
+          } else if (finishReason === "worker_crashed") {
+            showToast("后台处理意外中断，已保留当前进度，可点击「重试 / 继续」", "warn");
+          } else if (stopped && initialStopping) {
             showToast("已停止生成", "warn");
           }
           void refreshThreadLists(searchQueryRef.current);

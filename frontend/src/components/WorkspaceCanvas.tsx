@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  AlertCircle,
   ArrowDown,
   ArrowUp,
   Check,
   Copy,
   Info,
+  RotateCcw,
   ShieldCheck,
   Sparkles,
   Square,
@@ -259,7 +261,7 @@ export function WorkspaceCanvas({
                   )}
 
                   <div className="ws-msg-list">
-                    {messages.map((msg) => {
+                    {messages.map((msg, msgIdx) => {
                       const persistedTrace = msg.trace ?? null;
                       const persistedSteps = persistedTrace?.steps ?? [];
                       const memoryTrace = completedTracesByMsgId[msg.id];
@@ -283,6 +285,32 @@ export function WorkspaceCanvas({
                                 finishReason: "completed" as const,
                               }
                             : null;
+                      const isLastAiMessage =
+                        msg.sender === "ai" && msgIdx === messages.length - 1;
+                      const isInterruptedReason =
+                        displayTrace?.finishReason === "interrupted_by_restart" ||
+                        displayTrace?.finishReason === "worker_crashed";
+                      const showRetryBanner =
+                        isLastAiMessage &&
+                        isInterruptedReason &&
+                        !isReadOnly &&
+                        !sendingMessage;
+                      const interruptedBannerText =
+                        displayTrace?.finishReason === "interrupted_by_restart"
+                          ? "服务更新重启，本次回复已暂停，已保留当前进度。"
+                          : "后台处理意外中断，已保留当前进度，可直接继续。";
+                      const handleRetryContinue = () => {
+                        let retryText = "请继续完成刚才未完成的回复";
+                        for (let i = msgIdx - 1; i >= 0; i -= 1) {
+                          if (messages[i]?.sender === "user" && messages[i].text.trim()) {
+                            retryText = messages[i].text.trim();
+                            break;
+                          }
+                        }
+                        isAtBottomRef.current = true;
+                        setShowScrollBottom(false);
+                        onSendMessage(activeThread.id, retryText);
+                      };
                       return (
                         <div key={msg.id} className={`ws-msg is-${msg.sender}`}>
                           {msg.sender === "system" ? (
@@ -313,6 +341,28 @@ export function WorkspaceCanvas({
                                 </div>
                               ) : (
                                 <div className="ws-msg-body">{msg.text}</div>
+                              )}
+
+                              {showRetryBanner && displayTrace && (
+                                <div
+                                  className="ws-interrupted-banner"
+                                  data-testid="thread-interrupted-banner"
+                                  data-finish-reason={displayTrace.finishReason}
+                                >
+                                  <span className="ws-interrupted-text">
+                                    <AlertCircle size={14} aria-hidden="true" />
+                                    <span>{interruptedBannerText}</span>
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="ws-retry-btn"
+                                    data-testid="thread-retry-continue-btn"
+                                    onClick={handleRetryContinue}
+                                  >
+                                    <RotateCcw size={13} aria-hidden="true" />
+                                    <span>重试 / 继续</span>
+                                  </button>
+                                </div>
                               )}
 
                               {msg.sender === "ai" && msg.text.trim() && (

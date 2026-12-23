@@ -2836,7 +2836,9 @@
             "default": "completed",
             "enum": [
               "completed",
-              "stopped"
+              "stopped",
+              "interrupted_by_restart",
+              "worker_crashed"
             ],
             "title": "Finish Reason",
             "type": "string"
