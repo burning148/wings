@@ -17,6 +17,7 @@ from wings.model_gateway import (
     load_routing_config,
     validate_gateway_configuration,
 )
+from wings.platform.workspace.run_runtime import EventBusStatus
 from wings.shared import ConfigurationError
 
 
@@ -75,6 +76,7 @@ class DatabaseReadinessProbe:
         engine_provider: Callable[[], AsyncEngine] | None = None,
         require_pgvector: bool = False,
         is_draining: Callable[[], bool] | None = None,
+        event_bus_status_provider: Callable[[], EventBusStatus] | None = None,
     ) -> None:
         if engine is None and engine_provider is None:
             raise ValueError("DatabaseReadinessProbe requires either engine or engine_provider")
@@ -84,6 +86,7 @@ class DatabaseReadinessProbe:
         self._engine_provider = engine_provider
         self._require_pgvector = require_pgvector
         self._is_draining = is_draining
+        self._event_bus_status_provider = event_bus_status_provider
 
     def _get_engine(self) -> AsyncEngine:
         if self._engine is not None:
@@ -111,6 +114,12 @@ class DatabaseReadinessProbe:
         db_result, pgvector_result = await self._check_database()
         checks["database"] = db_result
         checks["pgvector"] = pgvector_result
+        if self._event_bus_status_provider is not None:
+            bus_status = self._event_bus_status_provider()
+            checks["event_bus"] = ReadinessCheckResult(
+                ok=bus_status.ok,
+                detail=bus_status.detail,
+            )
 
         overall = all(item.ok for item in checks.values())
         return ReadinessReport(ready=overall, checks=checks)

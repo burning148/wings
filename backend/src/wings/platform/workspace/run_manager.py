@@ -1,4 +1,4 @@
-"""进程内多会话后台运行管理器：解耦 Agent 执行生命周期与单次 HTTP SSE 连接（ADR-0010）。"""
+"""进程内多会话后台运行管理器（兼容旧导出；规范切缝见 `ThreadRunRuntime`，ADR-0016）。"""
 
 from __future__ import annotations
 

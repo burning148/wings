@@ -11,10 +11,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from wings.platform.agent_runtime.ag_ui import (
-    DEFAULT_KEEPALIVE_SECONDS,
-    stream_ag_ui_sse,
-)
+from wings.platform.agent_runtime.ag_ui import DEFAULT_KEEPALIVE_SECONDS
 from wings.platform.hitl.work_item import WorkItemRegistry
 from wings.platform.workspace.models import StaffThreadState, WorkThread, WorkThreadMessage
 from wings.platform.workspace.plugin import WorkItemWorkspacePlugin
@@ -33,7 +30,10 @@ from wings.platform.workspace.projection import (
     to_utc,
     truncate_text,
 )
-from wings.platform.workspace.run_manager import ActiveThreadRunManager
+from wings.platform.workspace.run_runtime import (
+    ThreadRunRuntime,
+    stream_run_envelopes_sse,
+)
 from wings.platform.workspace.schemas import (
     CopilotDraftPayload,
     ThreadListView,
@@ -57,11 +57,11 @@ class WorkspaceService:
         *,
         session_factory: async_sessionmaker[AsyncSession],
         work_item_registry: WorkItemRegistry,
-        run_manager: ActiveThreadRunManager | None = None,
+        run_runtime: ThreadRunRuntime | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._work_item_registry = work_item_registry
-        self._run_manager = run_manager
+        self._run_runtime = run_runtime
 
     def _require_workspace_plugin(self, entity_type: str) -> WorkItemWorkspacePlugin:
         plugin = self._work_item_registry.get(entity_type)
@@ -234,8 +234,8 @@ class WorkspaceService:
                         plugin_entity_snippets[(canonical_type, entity_id)] = snippet
 
         running_ids: set[str] = (
-            self._run_manager.running_thread_ids(staff_id=staff.id)
-            if self._run_manager is not None
+            await self._run_runtime.running_thread_ids(staff_id=staff.id)
+            if self._run_runtime is not None
             else set()
         )
         visible_items: list[WorkThreadSummary] = []
@@ -437,8 +437,8 @@ class WorkspaceService:
             )
         ).scalar_one_or_none()
         is_running = (
-            self._run_manager.is_running(detail.id, staff_id=staff_id)
-            if self._run_manager is not None
+            await self._run_runtime.is_running(detail.id, staff_id=staff_id)
+            if self._run_runtime is not None
             else False
         )
         if vs is None:
@@ -729,19 +729,21 @@ class WorkspaceService:
     ) -> AsyncIterator[str]:
         """校验会话权限并重连活跃后台运行：回放已产生步骤与部分文本后继续推送实时帧。"""
         detail = await self.get_thread_detail(staff=staff, thread_id=thread_id)
-        if self._run_manager is None:
+        if self._run_runtime is None:
             raise EntityNotFoundError("当前会话没有正在运行的后台任务")
-        run_manager = self._run_manager
-        _run, queue = run_manager.subscribe(thread_id=detail.id, staff_id=staff.id)
+        run_runtime = self._run_runtime
+        run_runtime.acquire_sse_slot()
+        try:
+            subscription = await run_runtime.subscribe(thread_id=detail.id, staff_id=staff.id)
+        except BaseException:
+            run_runtime.release_sse_slot()
+            raise
 
-        async def _event_stream() -> AsyncIterator[str]:
-            try:
-                async for chunk in stream_ag_ui_sse(queue, keepalive_seconds=keepalive_seconds):
-                    yield chunk
-            finally:
-                run_manager.unsubscribe(detail.id, queue)
-
-        return _event_stream()
+        return stream_run_envelopes_sse(
+            subscription,
+            keepalive_seconds=keepalive_seconds,
+            on_close=run_runtime.release_sse_slot,
+        )
 
     async def stop_thread_run(
         self,
@@ -751,6 +753,6 @@ class WorkspaceService:
     ) -> WorkThreadDetail:
         """显式中止指定会话的活跃后台运行，等待半截回复落盘后返回最新详情。"""
         detail = await self.get_thread_detail(staff=staff, thread_id=thread_id)
-        if self._run_manager is not None:
-            await self._run_manager.request_stop(thread_id=detail.id, staff_id=staff.id)
+        if self._run_runtime is not None:
+            await self._run_runtime.request_stop(thread_id=detail.id, staff_id=staff.id)
         return await self.get_thread_detail(staff=staff, thread_id=detail.id)
