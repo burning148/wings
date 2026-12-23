@@ -105,6 +105,7 @@ from wings.platform.workspace.schemas import (
 )
 from wings.platform.workspace.service import WorkspaceService
 from wings.platform.workspace.title_service import (
+    JOB_TYPE_AUTO_TITLE,
     ThreadTitleService,
     sanitize_generated_title,
 )
@@ -122,6 +123,7 @@ __all__ = [
     "DEFAULT_STAFF_SEED",
     "FALLBACK_ACTION_SUCCESS_MESSAGE",
     "FORBIDDEN_TRACE_KEYWORDS",
+    "JOB_TYPE_AUTO_TITLE",
     "PAYOUT_STATUS_LABELS",
     "RISK_SORT_ORDER",
     "ActiveThreadRun",
