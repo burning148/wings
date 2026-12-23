@@ -1128,8 +1128,8 @@ async def run_ticket_turn(
     }
 
     try:
-        async with open_postgres_checkpointer(deps.database_url) as checkpointer:
-            compiled = builder.compile(checkpointer=checkpointer)  # pyright: ignore[reportUnknownMemberType]
+        if deps.checkpointer is not None:
+            compiled = builder.compile(checkpointer=deps.checkpointer)  # pyright: ignore[reportUnknownMemberType]
             final_state = cast(
                 dict[str, Any],
                 await compiled.ainvoke(  # pyright: ignore[reportUnknownMemberType]
@@ -1137,6 +1137,16 @@ async def run_ticket_turn(
                     config={"configurable": {"thread_id": thread_id}},
                 ),
             )
+        else:
+            async with open_postgres_checkpointer(deps.database_url) as checkpointer:
+                compiled = builder.compile(checkpointer=checkpointer)  # pyright: ignore[reportUnknownMemberType]
+                final_state = cast(
+                    dict[str, Any],
+                    await compiled.ainvoke(  # pyright: ignore[reportUnknownMemberType]
+                        initial_state,
+                        config={"configurable": {"thread_id": thread_id}},
+                    ),
+                )
     except Exception as exc:
         await _emit(
             build_run_error_event(

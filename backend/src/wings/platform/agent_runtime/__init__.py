@@ -17,7 +17,12 @@ from wings.platform.agent_runtime.builtin_tools import (
     SearchComplianceRulesToolInput,
     register_compliance_knowledge_tools,
 )
-from wings.platform.agent_runtime.checkpointer import open_postgres_checkpointer, to_libpq_dsn
+from wings.platform.agent_runtime.checkpointer import (
+    create_checkpointer_pool,
+    ensure_langgraph_checkpointer_setup_sync,
+    open_postgres_checkpointer,
+    to_libpq_dsn,
+)
 from wings.platform.agent_runtime.deps import WorkflowDependencies, resolve_git_sha
 from wings.platform.agent_runtime.loop import (
     AgentLoopConfig,
@@ -121,8 +126,10 @@ __all__ = [
     "build_step_started_event",
     "build_tool_call_result_event",
     "build_tool_call_start_event",
+    "create_checkpointer_pool",
     "emit_chunked_reply_deltas",
     "emit_step_event",
+    "ensure_langgraph_checkpointer_setup_sync",
     "format_sse_frame",
     "open_postgres_checkpointer",
     "prune_expired_checkpoints",

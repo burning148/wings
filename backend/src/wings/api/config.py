@@ -11,12 +11,14 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from wings.model_gateway import ModelGatewaySettings
 from wings.model_gateway.config import DEFAULT_ARK_BASE_URL
+from wings.shared import ConfigurationError
 
 AppEnv = Literal["local", "demo", "staging", "production"]
 
 DEFAULT_CONFIG_DIR = Path(__file__).resolve().parents[4] / "config"
 DEFAULT_FRONTEND_DIST_DIR = Path(__file__).resolve().parents[4] / "frontend" / "dist"
 DEFAULT_DEV_SESSION_SECRET = "wings-local-dev-session-secret-change-in-prod"
+LISTEN_CONNECTIONS_PER_WORKER = 1
 
 
 class AppSettings(BaseSettings):
@@ -37,6 +39,15 @@ class AppSettings(BaseSettings):
     database_url: str = Field(
         default="postgresql+psycopg://wings:wings_dev_password_change_me@127.0.0.1:5432/wings_demo"
     )
+    # 独立 LISTEN/NOTIFY 直连或会话级 DSN 预留（兼容未来 PgBouncer 事务池）
+    listen_database_url: str | None = None
+    # 每 Worker 数据库连接池参数与实例最大连接数基线（ADR-0016）
+    db_pool_size: int = 6
+    db_max_overflow: int = 4
+    checkpointer_pool_max_size: int = 4
+    db_max_connections: int = 200
+    # Phase 3 预留开关：默认关闭，不阻塞 postgres:16-alpine 就绪探针
+    require_pgvector: bool = False
     demo_access_token: SecretStr | None = None
     session_secret: SecretStr = Field(
         default=SecretStr(DEFAULT_DEV_SESSION_SECRET)
@@ -88,6 +99,7 @@ class AppSettings(BaseSettings):
 
     @field_validator(
         "demo_access_token",
+        "listen_database_url",
         "ark_api_key",
         "ark_proxy_url",
         "ark_model_override",
@@ -136,6 +148,65 @@ class AppSettings(BaseSettings):
         """解析后的员工账号（StaffAccount）会话 Cookie HMAC 签名密钥。"""
         raw = self.session_secret.get_secret_value().strip()
         return raw or DEFAULT_DEV_SESSION_SECRET
+
+    @property
+    def effective_listen_database_url(self) -> str:
+        """返回 LISTEN 专用直连 DSN；未配置时回退至业务 DATABASE_URL。"""
+        return self.listen_database_url or self.database_url
+
+    @property
+    def connections_per_worker_peak(self) -> int:
+        """单 Worker 数据库连接峰值：业务池 + 溢出 + Checkpointer 池 + 常驻 LISTEN。"""
+        return (
+            self.db_pool_size
+            + self.db_max_overflow
+            + self.checkpointer_pool_max_size
+            + LISTEN_CONNECTIONS_PER_WORKER
+        )
+
+    @property
+    def total_connection_budget(self) -> int:
+        """按 APP_WORKERS 计算的多 Worker 合计峰值数据库连接预算。"""
+        return self.app_workers * self.connections_per_worker_peak
+
+    def validate_connection_pool_budget(self) -> int:
+        """校验连接池参数合法性与总连接预算，超限或非法配置时抛出 ConfigurationError。"""
+        invalid_details: dict[str, int] = {}
+        if self.app_workers < 1:
+            invalid_details["app_workers"] = self.app_workers
+        if self.db_pool_size < 1:
+            invalid_details["db_pool_size"] = self.db_pool_size
+        if self.db_max_overflow < 0:
+            invalid_details["db_max_overflow"] = self.db_max_overflow
+        if self.checkpointer_pool_max_size < 1:
+            invalid_details["checkpointer_pool_max_size"] = self.checkpointer_pool_max_size
+        if self.db_max_connections < 1:
+            invalid_details["db_max_connections"] = self.db_max_connections
+        if invalid_details:
+            raise ConfigurationError(
+                f"Invalid database connection pool configuration: {invalid_details}",
+                details=invalid_details,
+            )
+
+        total = self.total_connection_budget
+        if total > self.db_max_connections:
+            raise ConfigurationError(
+                "Database connection pool budget exceeded: "
+                f"app_workers={self.app_workers} * "
+                f"peak_per_worker={self.connections_per_worker_peak} = {total} "
+                f"> db_max_connections={self.db_max_connections}",
+                details={
+                    "app_workers": self.app_workers,
+                    "db_pool_size": self.db_pool_size,
+                    "db_max_overflow": self.db_max_overflow,
+                    "checkpointer_pool_max_size": self.checkpointer_pool_max_size,
+                    "listen_connections_per_worker": LISTEN_CONNECTIONS_PER_WORKER,
+                    "connections_per_worker_peak": self.connections_per_worker_peak,
+                    "total_connection_budget": total,
+                    "db_max_connections": self.db_max_connections,
+                },
+            )
+        return total
 
     def to_model_gateway_settings(self) -> ModelGatewaySettings:
         """基于 AppSettings 构建 ModelGatewaySettings，且不暴露原始密钥明文。"""

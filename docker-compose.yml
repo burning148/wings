@@ -2,6 +2,7 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: wings-postgres
+    command: ["postgres", "-c", "max_connections=${POSTGRES_MAX_CONNECTIONS:-200}"]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-wings}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-wings_dev_password_change_me}
@@ -23,6 +24,7 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: wings-app
+    stop_grace_period: 35s
     depends_on:
       postgres:
         condition: service_healthy
@@ -30,7 +32,14 @@ services:
       APP_ENV: ${APP_ENV:-local}
       APP_HOST: 0.0.0.0
       APP_PORT: 8000
+      # 多 Worker 联调可直接设置 APP_WORKERS=2（ADR-0016 推荐生产基线 2-4）
       APP_WORKERS: ${APP_WORKERS:-1}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-6}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-4}
+      CHECKPOINTER_POOL_MAX_SIZE: ${CHECKPOINTER_POOL_MAX_SIZE:-4}
+      DB_MAX_CONNECTIONS: ${DB_MAX_CONNECTIONS:-200}
+      LISTEN_DATABASE_URL: ${LISTEN_DATABASE_URL:-}
+      REQUIRE_PGVECTOR: ${REQUIRE_PGVECTOR:-false}
       DEMO_ACCESS_TOKEN: ${DEMO_ACCESS_TOKEN:-}
       ALLOW_SANDBOX_RESET: ${ALLOW_SANDBOX_RESET:-false}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-wings}:${POSTGRES_PASSWORD:-wings_dev_password_change_me}@postgres:5432/wings_demo

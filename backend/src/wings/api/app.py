@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
+import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -10,6 +12,10 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from psycopg import AsyncConnection
+from psycopg.rows import DictRow
+from psycopg_pool import AsyncConnectionPool
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -17,6 +23,10 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 from sqlalchemy.pool import NullPool
+
+if sys.platform == "win32":
+    # psycopg3 异步模式在 Windows（Python 3.12）上需要 SelectorEventLoop。
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())  # pyright: ignore[reportDeprecated]
 
 from wings.api.auth import build_staff_auth_dependencies
 from wings.api.config import DEFAULT_DEV_SESSION_SECRET, AppSettings
@@ -31,7 +41,12 @@ from wings.api.registry import (
 from wings.api.routes.ag_ui import build_ag_ui_router
 from wings.api.routes.approvals import build_hitl_router
 from wings.api.routes.sandbox import build_sandbox_router
-from wings.api.schemas import HealthzResponse, ReadyzResponse, SystemInfoResponse
+from wings.api.schemas import (
+    HealthzResponse,
+    ReadinessCheckResult,
+    ReadyzResponse,
+    SystemInfoResponse,
+)
 from wings.api.workspace import (
     build_auth_router,
     build_copilot_router,
@@ -56,6 +71,7 @@ from wings.platform.agent_runtime import (
     DEFAULT_KEEPALIVE_SECONDS,
     PromptRegistry,
     WorkflowDependencies,
+    create_checkpointer_pool,
     resolve_git_sha,
 )
 from wings.platform.hitl import HitlApprovalService
@@ -164,6 +180,7 @@ def create_app(
 ) -> FastAPI:
     """创建并装配 Wings FastAPI 组合根。"""
     effective_settings = settings or AppSettings()
+    effective_settings.validate_connection_pool_budget()
 
     if effective_settings.app_env != "local" and not effective_settings.auth_required:
         raise ConfigurationError(
@@ -201,12 +218,6 @@ def create_app(
     else:
         resolved_telemetry = NoOpTelemetryExporter()
 
-    probe: ReadinessProbe = readiness_probe or DatabaseReadinessProbe(
-        database_url=effective_settings.database_url,
-        config_dir=effective_settings.config_dir,
-        model_gateway_settings=gateway_settings,
-    )
-
     work_item_registry = build_default_work_item_registry()
     tool_registry = build_default_tool_registry()
     tool_policy_gate = build_default_policy_gate(tool_registry)
@@ -215,6 +226,8 @@ def create_app(
         str,
         AsyncEngine
         | async_sessionmaker[AsyncSession]
+        | AsyncConnectionPool[AsyncConnection[DictRow]]
+        | AsyncPostgresSaver
         | WorkflowDependencies
         | ThreadTitleService
         | ActiveThreadRunManager
@@ -222,20 +235,39 @@ def create_app(
     ] = {
         "engine": None,
         "session_factory": None,
+        "checkpointer_pool": None,
+        "checkpointer": None,
         "workflow_deps": None,
         "title_service": None,
         "run_manager": None,
     }
+    draining_state = {"draining": False}
+
+    def get_engine() -> AsyncEngine:
+        existing_engine = lifespan_state["engine"]
+        if isinstance(existing_engine, AsyncEngine):
+            return existing_engine
+        engine = create_async_engine(effective_settings.database_url, poolclass=NullPool)
+        lifespan_state["engine"] = engine
+        lifespan_state["session_factory"] = async_sessionmaker(engine, expire_on_commit=False)
+        return engine
 
     def get_session_factory() -> async_sessionmaker[AsyncSession]:
         factory = lifespan_state["session_factory"]
         if isinstance(factory, async_sessionmaker):
             return factory
-        engine = create_async_engine(effective_settings.database_url, poolclass=NullPool)
+        engine = get_engine()
         new_factory = async_sessionmaker(engine, expire_on_commit=False)
-        lifespan_state["engine"] = engine
         lifespan_state["session_factory"] = new_factory
         return new_factory
+
+    probe: ReadinessProbe = readiness_probe or DatabaseReadinessProbe(
+        config_dir=effective_settings.config_dir,
+        model_gateway_settings=gateway_settings,
+        engine_provider=get_engine,
+        require_pgvector=effective_settings.require_pgvector,
+        is_draining=lambda: draining_state["draining"],
+    )
 
     def get_workflow_deps() -> WorkflowDependencies:
         existing = lifespan_state["workflow_deps"]
@@ -257,6 +289,7 @@ def create_app(
             git_sha=git_sha,
             tool_registry=tool_registry,
             policy_gate=tool_policy_gate,
+            checkpointer=lifespan_state["checkpointer"],
         )
         lifespan_state["workflow_deps"] = deps
         return deps
@@ -360,16 +393,38 @@ def create_app(
         return existing if isinstance(existing, ActiveThreadRunManager) else None
 
     @asynccontextmanager
-    async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
-        engine = create_async_engine(effective_settings.database_url, pool_pre_ping=True)
+    async def lifespan(current_app: FastAPI) -> AsyncGenerator[None, None]:
+        engine = create_async_engine(
+            effective_settings.database_url,
+            pool_size=effective_settings.db_pool_size,
+            max_overflow=effective_settings.db_max_overflow,
+            pool_pre_ping=True,
+        )
+        checkpointer_pool = create_checkpointer_pool(
+            effective_settings.database_url,
+            max_size=effective_settings.checkpointer_pool_max_size,
+            min_size=1,
+            schema="langgraph",
+        )
+        await checkpointer_pool.open(wait=False)
+        checkpointer = AsyncPostgresSaver(conn=checkpointer_pool)
         lifespan_state["engine"] = engine
         lifespan_state["session_factory"] = async_sessionmaker(engine, expire_on_commit=False)
+        lifespan_state["checkpointer_pool"] = checkpointer_pool
+        lifespan_state["checkpointer"] = checkpointer
         lifespan_state["workflow_deps"] = None
         lifespan_state["title_service"] = None
         lifespan_state["run_manager"] = None
+        current_app.state.draining = False
+        draining_state["draining"] = False
+        current_app.state.db_engine = engine
+        current_app.state.checkpointer_pool = checkpointer_pool
+        current_app.state.checkpointer = checkpointer
         try:
             yield
         finally:
+            current_app.state.draining = True
+            draining_state["draining"] = True
             active_run_manager = _pop_run_manager()
             if active_run_manager is not None:
                 await active_run_manager.drain_or_cancel()
@@ -377,8 +432,13 @@ def create_app(
             if active_title_service is not None:
                 await active_title_service.drain_or_cancel()
             lifespan_state["workflow_deps"] = None
+            lifespan_state["checkpointer"] = None
+            lifespan_state["checkpointer_pool"] = None
             lifespan_state["session_factory"] = None
             lifespan_state["engine"] = None
+            current_app.state.checkpointer = None
+            current_app.state.db_engine = None
+            await checkpointer_pool.close()
             await engine.dispose()
 
     app = FastAPI(
@@ -391,6 +451,10 @@ def create_app(
     app.state.work_item_registry = work_item_registry
     app.state.tool_registry = tool_registry
     app.state.tool_policy_gate = tool_policy_gate
+    app.state.draining = False
+    app.state.db_engine = None
+    app.state.checkpointer_pool = None
+    app.state.checkpointer = None
 
     verify_token = _build_token_dependency(effective_settings)
     get_optional_staff, require_staff = build_staff_auth_dependencies(
@@ -420,6 +484,17 @@ def create_app(
         tags=["system"],
     )
     async def readyz(response: Response) -> ReadyzResponse:
+        if app.state.draining:
+            response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+            return ReadyzResponse(
+                status="not_ready",
+                checks={
+                    "lifecycle": ReadinessCheckResult(
+                        ok=False,
+                        detail="draining",
+                    )
+                },
+            )
         report = await probe.check()
         if not report.ready:
             response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
