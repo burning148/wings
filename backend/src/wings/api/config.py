@@ -48,6 +48,14 @@ class AppSettings(BaseSettings):
     db_max_overflow: int = 4
     checkpointer_pool_max_size: int = 4
     db_max_connections: int = 200
+    # 跨 Worker 运行态协调与过载背压参数（ADR-0016）
+    max_concurrent_runs_per_staff: int = Field(default=3, ge=1, le=50)
+    max_active_sse_per_worker: int = Field(default=64, ge=1, le=2000)
+    run_reserved_ttl_seconds: float = Field(default=30.0, gt=0.0, le=300.0)
+    run_delta_flush_interval_ms: int = Field(default=200, ge=20, le=5000)
+    run_delta_flush_min_chars: int = Field(default=128, ge=1, le=4096)
+    run_heartbeat_interval_seconds: float = Field(default=10.0, gt=0.5, le=120.0)
+    listen_poll_interval_seconds: float = Field(default=0.5, gt=0.05, le=10.0)
     # Phase 3 预留开关：默认关闭，不阻塞 postgres:16-alpine 就绪探针
     require_pgvector: bool = False
     # 后台作业队列、单活周期调度与 CPU 子进程池配置（ADR-0016）

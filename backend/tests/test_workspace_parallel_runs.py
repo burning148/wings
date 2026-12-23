@@ -41,6 +41,8 @@ from wings.model_gateway import (
 from wings.model_gateway.demo_fake import build_deterministic_demo_fake_handler
 from wings.platform.hitl import ApprovalRequest, DispositionPlan
 from wings.platform.workspace import (
+    ActiveThreadRunRecord,
+    RunStreamEventRecord,
     StaffAccount,
     StaffThreadState,
     WorkThread,
@@ -305,6 +307,8 @@ async def parallel_db() -> AsyncIterator[tuple[str, async_sessionmaker[AsyncSess
     factory = async_sessionmaker(engine, expire_on_commit=False)
     try:
         async with factory() as session, session.begin():
+            await session.execute(delete(RunStreamEventRecord))
+            await session.execute(delete(ActiveThreadRunRecord))
             await session.execute(delete(StaffThreadState))
             await session.execute(delete(WorkThreadMessage))
             await session.execute(delete(WorkThread))

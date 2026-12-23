@@ -11,9 +11,12 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
+    PrimaryKeyConstraint,
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -166,3 +169,62 @@ class StaffThreadState(WingsOrmBase):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ActiveThreadRunRecord(WingsOrmBase):
+    """跨 Worker 工作会话运行租约表（`public.active_thread_runs`，ADR-0016）。"""
+
+    __tablename__ = "active_thread_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('reserved', 'running', 'cancelling', 'completed', "
+            "'stopped', 'interrupted_by_restart', 'worker_crashed', 'failed')",
+            name="ck_active_thread_runs_status",
+        ),
+        Index(
+            "uq_active_thread_runs_active_thread",
+            "thread_id",
+            unique=True,
+            postgresql_where=text("status IN ('reserved', 'running', 'cancelling')"),
+        ),
+        Index("ix_active_thread_runs_staff_status", "staff_id", "status"),
+        Index("ix_active_thread_runs_heartbeat_at", "heartbeat_at"),
+        Index("ix_active_thread_runs_finished_at", "finished_at"),
+        Index("ix_active_thread_runs_thread_created", "thread_id", "created_at"),
+    )
+
+    run_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    thread_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    staff_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    user_message_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    worker_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    metadata_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB_VARIANT, nullable=True)
+    heartbeat_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    reserved_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class RunStreamEventRecord(WingsOrmBase):
+    """跨 Worker 持久化运行事件表（`public.run_stream_events`，ADR-0016）。"""
+
+    __tablename__ = "run_stream_events"
+    __table_args__ = (
+        PrimaryKeyConstraint("run_id", "seq", name="pk_run_stream_events"),
+        CheckConstraint(
+            "event_type IN ('thread_created', 'progress', 'interrupt', 'delta', 'done', 'error')",
+            name="ck_run_stream_events_event_type",
+        ),
+        Index("ix_run_stream_events_thread_created", "thread_id", "created_at"),
+        Index("ix_run_stream_events_created_at", "created_at"),
+    )
+
+    run_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    thread_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JSONB_VARIANT, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
