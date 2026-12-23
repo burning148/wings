@@ -129,7 +129,7 @@ class SingleLeaderPeriodicScheduler:
             logger.info("periodic_scheduler_leader_acquired lock_id=%d", self._lock_id)
             return True
 
-        # 未抢到主锁时主动释放空闲连接，避免备用 Worker 长期空占数据库连接
+        # 未抢到主锁时主动释放空闲连接，确保主节点全集群仅额外常驻 1 条咨询锁连接
         await self._release_connection_locked()
         return False
 

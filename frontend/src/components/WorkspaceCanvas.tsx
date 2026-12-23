@@ -18,6 +18,7 @@ import {
   type WorkThreadMessageView,
   type WorkspaceActionConfirm,
 } from "../api/workspace";
+import { getTraceFinishReasonMeta } from "../utils/traceFinishReason";
 import { ActionConfirmCard } from "./ActionConfirmCard";
 import { AgentProcessTrace } from "./AgentProcessTrace";
 import { CopilotEmptyState } from "./CopilotEmptyState";
@@ -287,18 +288,13 @@ export function WorkspaceCanvas({
                             : null;
                       const isLastAiMessage =
                         msg.sender === "ai" && msgIdx === messages.length - 1;
-                      const isInterruptedReason =
-                        displayTrace?.finishReason === "interrupted_by_restart" ||
-                        displayTrace?.finishReason === "worker_crashed";
+                      const reasonMeta = getTraceFinishReasonMeta(displayTrace?.finishReason);
                       const showRetryBanner =
                         isLastAiMessage &&
-                        isInterruptedReason &&
+                        reasonMeta.isInterrupted &&
                         !isReadOnly &&
                         !sendingMessage;
-                      const interruptedBannerText =
-                        displayTrace?.finishReason === "interrupted_by_restart"
-                          ? "服务更新重启，本次回复已暂停，已保留当前进度。"
-                          : "后台处理意外中断，已保留当前进度，可直接继续。";
+                      const interruptedBannerText = reasonMeta.bannerText;
                       const handleRetryContinue = () => {
                         let retryText = "请继续完成刚才未完成的回复";
                         for (let i = msgIdx - 1; i >= 0; i -= 1) {

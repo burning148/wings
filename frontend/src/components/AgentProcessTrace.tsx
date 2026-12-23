@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import type { AgentTraceStep } from "../api/sse";
 import type { TraceFinishReason } from "../api/workspace";
+import { getTraceFinishReasonMeta } from "../utils/traceFinishReason";
 
 interface AgentProcessTraceProps {
   steps: AgentTraceStep[];
@@ -33,10 +34,11 @@ export function AgentProcessTrace({
     return null;
   }
 
-  const isStopped = !isRunning && finishReason === "stopped";
+  const reasonMeta = getTraceFinishReasonMeta(finishReason);
+  const isStopped = !isRunning && reasonMeta.isStopped;
   const isRestartInterrupted = !isRunning && finishReason === "interrupted_by_restart";
   const isWorkerCrashed = !isRunning && finishReason === "worker_crashed";
-  const isInterrupted = isRestartInterrupted || isWorkerCrashed;
+  const isInterrupted = !isRunning && reasonMeta.isInterrupted;
   const resolvedDefault = defaultExpanded ?? isRunning;
   const expanded = manualExpanded !== null ? manualExpanded : resolvedDefault;
   const runningStep = [...steps].reverse().find((s) => s.status === "running");
@@ -45,22 +47,12 @@ export function AgentProcessTrace({
 
   const summaryText = isRunning
     ? (runningStep?.label ?? "正在核查业务事实与合规边界…")
-    : isStopped
-      ? `已停止生成 · 已执行 ${stepCount} 步`
-      : isRestartInterrupted
-        ? `服务更新已暂停 · 已执行 ${stepCount} 步`
-        : isWorkerCrashed
-          ? `处理意外中断 · 已执行 ${stepCount} 步`
-          : `已完成 ${stepCount} 步核查`;
+    : reasonMeta.buildSummaryText(stepCount);
 
   const durationText =
     elapsedSeconds > 0 ? ` · ${elapsedSeconds.toFixed(1)}s` : "";
 
-  const interruptedNoteText = isRestartInterrupted
-    ? "服务更新重启，本次回复已暂停，可点击「重试 / 继续」恢复推进对话。"
-    : isWorkerCrashed
-      ? "后台处理意外中断，已保留当前进度，可点击「重试 / 继续」恢复推进对话。"
-      : null;
+  const interruptedNoteText = isInterrupted ? reasonMeta.traceNoteText : null;
 
   const wrapStateClass = isRunning
     ? "is-running"
@@ -135,9 +127,9 @@ export function AgentProcessTrace({
               </div>
             );
           })}
-          {isStopped && (
+          {isStopped && reasonMeta.traceNoteText && (
             <div className="ws-trace-stopped-note" data-testid="agent-process-trace-stopped-note">
-              已停止生成
+              {reasonMeta.traceNoteText}
             </div>
           )}
           {interruptedNoteText && (

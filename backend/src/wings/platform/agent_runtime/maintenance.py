@@ -193,7 +193,8 @@ def _load_protection_set(conn: psycopg.Connection[Any]) -> _CheckpointProtection
             ).fetchall():
                 protected_thread_ids.add(str(wt_id))
 
-    # 2. 未终结服务工单处置记录（Turn 级别保护）
+    # 2. 未终结服务工单处置记录（Turn 级别保护）：
+    # 只读查询、不依赖正则解析，用于兜底保护尚无审批单的 processing 记录。
     if _table_exists(conn, "public", "tickets"):
         for tid, turn_no, thread_id in conn.execute(
             """
@@ -208,7 +209,8 @@ def _load_protection_set(conn: psycopg.Connection[Any]) -> _CheckpointProtection
             protected_entity_turns.add(("ticket", tid_str, int(turn_no)))
             protected_entities.add(("ticket", tid_str))
 
-    # 3. 未终结合规预审单处置记录（不可变单记录，实体级别保护）
+    # 3. 未终结合规预审单处置记录（不可变单记录，实体级别保护）：
+    # 同上，不依赖正则，兜底保护尚无 ApprovalRequest 的 processing 记录。
     if _table_exists(conn, "public", "compliance_reviews"):
         has_cr_thread_id = _column_exists(conn, "public", "compliance_reviews", "thread_id")
         if has_cr_thread_id:

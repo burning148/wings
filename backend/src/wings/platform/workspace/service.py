@@ -749,7 +749,7 @@ class WorkspaceService:
             subscription = await run_runtime.subscribe(
                 thread_id=detail.id,
                 staff_id=staff.id,
-                after_seq=after_seq or 0,
+                after_seq=after_seq,
                 last_event_id=last_event_id,
                 include_terminal=True,
             )

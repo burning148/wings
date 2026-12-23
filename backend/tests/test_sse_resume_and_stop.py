@@ -472,6 +472,24 @@ async def test_cross_worker_last_event_id_resume_zero_duplication_and_terminal_d
         await asyncio.wait_for(task_q, timeout=5.0)
         assert [eid for eid, _ in q_events] == [done_id]
 
+        # 4b) 刚结束运行显式传入 ?after_seq=0（区别于未带游标）：从 seq=1 全量增量返回至 done
+        q_zero, st_zero, task_zero, disc_zero, eof_zero = await _open_raw_sse(
+            app_b,
+            method="GET",
+            path=f"/api/v1/workspace/threads/{tid}/run/stream",
+            cookie_header=cookie_b,
+            query_string="after_seq=0",
+        )
+        assert await asyncio.wait_for(st_zero, timeout=5.0) == 200
+        await asyncio.wait_for(eof_zero.wait(), timeout=5.0)
+        zero_events = [q_zero.get_nowait() for _ in range(q_zero.qsize())]
+        disc_zero.set()
+        await asyncio.wait_for(task_zero, timeout=5.0)
+        zero_seqs = [int(eid.rsplit(":", 1)[1]) for eid, _ in zero_events if eid is not None]
+        assert zero_seqs == list(range(1, done_seq + 1))
+        assert zero_events[-1][0] == done_id
+        assert zero_events[-1][1]["type"] == "done"
+
         # 5) 刚结束运行携带旧 run_id 的 Last-Event-ID -> 忽略旧游标并返回终态 done
         q_old, st_old, task_old, disc_old, eof_old = await _open_raw_sse(
             app_b,

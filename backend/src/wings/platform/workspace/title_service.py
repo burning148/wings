@@ -125,6 +125,7 @@ class ThreadTitleService:
                 "first_user_message": redacted[:_MAX_INPUT_CHARS],
             },
             idempotency_key=f"{JOB_TYPE_AUTO_TITLE}:{thread_id}",
+            # 标题提炼显式 max_attempts=1，用于异常时静默回退占位标题而不反复重试
             max_attempts=1,
         )
 

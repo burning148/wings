@@ -97,12 +97,13 @@ def test_serialized_alembic_upgrade_and_schema_isolation_on_real_wings_eval() ->
         ).fetchone()
         assert sentinel is not None and sentinel[0] == "_t1_sentinel"
 
-        # 4. 迁移完成后 Advisory Lock 已被干净释放
+        # 4. 迁移完成后当前库的 Advisory Lock 已被干净释放（按 database 过滤避免多库并行误报）
         lock_held = conn.execute(
             """
             SELECT count(*)
             FROM pg_locks
             WHERE locktype = 'advisory'
+              AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
               AND ((classid::bigint << 32) | objid::bigint) = %s
             """,
             (ALEMBIC_MIGRATION_LOCK_ID,),

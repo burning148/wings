@@ -330,10 +330,13 @@ async def test_disconnect_keeps_background_run_alive_and_persists_completed_repl
     adapter = GatedFakeAdapter(handler=build_deterministic_demo_fake_handler())
     app = _make_app(db_url, adapter)
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
-        base_url="http://test",
-    ) as client:
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as client,
+    ):
         cookie = await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
         create_resp = await client.post("/api/v1/workspace/threads", json={"title": "断连续跑测试"})
         assert create_resp.status_code == 201
@@ -418,10 +421,13 @@ async def test_reconnect_replays_steps_and_partial_text_then_streams_live_comple
     adapter = GatedFakeAdapter(handler=build_deterministic_demo_fake_handler())
     app = _make_app(db_url, adapter)
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
-        base_url="http://test",
-    ) as client:
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as client,
+    ):
         cookie = await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
         create_resp = await client.post("/api/v1/workspace/threads", json={"title": "重连回放测试"})
         thread_id = str(create_resp.json()["id"])
@@ -508,10 +514,13 @@ async def test_single_thread_mutex_and_staff_concurrency_limit(
     adapter = GatedFakeAdapter(handler=build_deterministic_demo_fake_handler())
     app = _make_app(db_url, adapter)
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
-        base_url="http://test",
-    ) as client:
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as client,
+    ):
         cookie = await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
 
         thread_ids: list[str] = []
@@ -588,9 +597,15 @@ async def test_single_thread_mutex_and_staff_concurrency_limit(
         )
         await asyncio.wait_for(p4.wait(), timeout=5.0)
 
-        # 清理全部剩余任务
+        # 清理全部剩余任务并等待后台 run 完整收尾，避免跨文件锁阻塞
         for rel in (releases[1], releases[2], r4):
             rel.set()
+        for tid in (thread_ids[1], thread_ids[2], thread_ids[3]):
+            for _ in range(60):
+                detail = (await client.get(f"/api/v1/workspace/threads/{tid}")).json()
+                if not detail["is_running"]:
+                    break
+                await asyncio.sleep(0.05)
         for disc in (*discs, d4):
             disc.set()
         await asyncio.gather(*tasks, t4, return_exceptions=True)
@@ -604,10 +619,13 @@ async def test_explicit_stop_persists_user_message_partial_reply_and_stopped_tra
     adapter = GatedFakeAdapter(handler=build_deterministic_demo_fake_handler())
     app = _make_app(db_url, adapter)
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
-        base_url="http://test",
-    ) as client:
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as client,
+    ):
         cookie = await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
         create_resp = await client.post("/api/v1/workspace/threads", json={"title": "显式停止测试"})
         thread_id = str(create_resp.json()["id"])
@@ -760,13 +778,17 @@ async def test_thread_command_stop_and_cross_account_isolation(
     adapter = GatedFakeAdapter(handler=build_deterministic_demo_fake_handler())
     app = _make_app(db_url, adapter)
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
-        base_url="http://test",
-    ) as client_cs, httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
-        base_url="http://test",
-    ) as client_cr:
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as client_cs,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as client_cr,
+    ):
         cookie_cs = await _login(
             client_cs, account="lin.xiao@wings-hr.cn", password="wings-staff-123"
         )
@@ -904,13 +926,17 @@ async def test_same_role_peer_sees_is_running_false_on_shared_thread(
     app = _make_app(db_url, adapter)
 
     try:
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
-            base_url="http://test",
-        ) as client_a, httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
-            base_url="http://test",
-        ) as client_b:
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://test",
+            ) as client_a,
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://test",
+            ) as client_b,
+        ):
             cookie_a = await _login(
                 client_a, account="lin.xiao@wings-hr.cn", password="wings-staff-123"
             )
@@ -1005,10 +1031,13 @@ async def test_concurrent_lazy_stream_requests_prevent_toctou_and_orphans(
         await asyncio.wait_for(headers_done.wait(), timeout=5.0)
         return status_holder["code"], disconnected, task
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
-        base_url="http://test",
-    ) as client:
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as client,
+    ):
         cookie = await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
 
         results = await asyncio.gather(
@@ -1047,6 +1076,12 @@ async def test_concurrent_lazy_stream_requests_prevent_toctou_and_orphans(
             assert len(user_msgs) == 3
 
         release.set()
+        for thread in threads:
+            for _ in range(60):
+                detail = (await client.get(f"/api/v1/workspace/threads/{thread.id}")).json()
+                if not detail["is_running"]:
+                    break
+                await asyncio.sleep(0.05)
         for _, disc, _ in results:
             disc.set()
         await asyncio.gather(*(task for _, _, task in results), return_exceptions=True)

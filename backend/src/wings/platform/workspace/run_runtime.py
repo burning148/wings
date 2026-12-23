@@ -618,7 +618,7 @@ class ThreadRunRuntime(Protocol):
         *,
         thread_id: str,
         staff_id: str,
-        after_seq: int = 0,
+        after_seq: int | None = None,
         last_event_id: str | None = None,
         include_terminal: bool = False,
     ) -> RunSubscription: ...
@@ -979,7 +979,7 @@ class InMemoryThreadRunRuntime:
         *,
         thread_id: str,
         staff_id: str,
-        after_seq: int = 0,
+        after_seq: int | None = None,
         last_event_id: str | None = None,
         include_terminal: bool = False,
     ) -> RunSubscription:
@@ -1011,7 +1011,7 @@ class InMemoryThreadRunRuntime:
         cursor, has_explicit = _resolve_cursor_state(
             target_run_id=fin_state.handle.run_id,
             last_event_id=last_event_id,
-            after_seq_param=after_seq if after_seq > 0 else None,
+            after_seq_param=after_seq,
         )
         if has_explicit:
             pending = [env for env in fin_state.events if env.seq > cursor]
@@ -1979,7 +1979,7 @@ class PostgresThreadRunRuntime:
         *,
         thread_id: str,
         staff_id: str,
-        after_seq: int = 0,
+        after_seq: int | None = None,
         last_event_id: str | None = None,
         include_terminal: bool = False,
     ) -> RunSubscription:
@@ -2061,7 +2061,7 @@ class PostgresThreadRunRuntime:
         cursor, has_explicit = _resolve_cursor_state(
             target_run_id=latest_row.run_id,
             last_event_id=last_event_id,
-            after_seq_param=after_seq if after_seq > 0 else None,
+            after_seq_param=after_seq,
         )
         if has_explicit:
             pending = [env for env in all_envelopes if env.seq > cursor]
@@ -2115,6 +2115,64 @@ class PostgresThreadRunRuntime:
         """按序号增量读取指定运行的持久化脱敏事件（供 T3 `Last-Event-ID` 复用）。"""
         envelopes, _ = await self._fetch_events_after(run_id=run_id, after_seq=after_seq)
         return envelopes
+
+    async def _persist_ai_message_if_missing(
+        self,
+        session: AsyncSession,
+        *,
+        thread_id: str,
+        user_message_id: str | None,
+        content: str,
+        trace_json: dict[str, Any],
+        now: datetime,
+    ) -> WorkThread | None:
+        """在会话行锁下幂等补写缺失的 AI 消息，并返回锁定的 WorkThread。"""
+        wt = (
+            await session.execute(
+                select(WorkThread).where(WorkThread.id == thread_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if wt is None:
+            return None
+        already_replied = False
+        if user_message_id:
+            user_msg_ts = (
+                await session.execute(
+                    select(WorkThreadMessage.created_at).where(
+                        WorkThreadMessage.id == user_message_id
+                    )
+                )
+            ).scalar_one_or_none()
+            if user_msg_ts is not None:
+                existing_ai = (
+                    await session.execute(
+                        select(WorkThreadMessage.id)
+                        .where(
+                            WorkThreadMessage.thread_id == thread_id,
+                            WorkThreadMessage.sender_type == "ai",
+                            WorkThreadMessage.created_at >= user_msg_ts,
+                        )
+                        .limit(1)
+                    )
+                ).first()
+                already_replied = existing_ai is not None
+        if not already_replied:
+            wt.updated_at = now
+            session.add(
+                WorkThreadMessage(
+                    id=f"WTM-{uuid.uuid4().hex[:12]}",
+                    thread_id=thread_id,
+                    sender_type="ai",
+                    sender_name="Wings 助手",
+                    content=content,
+                    fact_card_json=None,
+                    evidence_json=None,
+                    action_confirm_json=None,
+                    trace_json=trace_json,
+                    created_at=now,
+                )
+            )
+        return wt
 
     async def _reclaim_dead_run(
         self,
@@ -2194,65 +2252,23 @@ class PostgresThreadRunRuntime:
                 known_names=known_names,
             )
 
-            wt = (
-                await session.execute(
-                    select(WorkThread).where(WorkThread.id == thread_id).with_for_update()
-                )
-            ).scalar_one_or_none()
-            if wt is not None:
-                already_replied = False
-                if row.user_message_id:
-                    user_msg = (
-                        await session.execute(
-                            select(WorkThreadMessage.created_at).where(
-                                WorkThreadMessage.id == row.user_message_id
-                            )
-                        )
-                    ).scalar_one_or_none()
-                    if user_msg is not None:
-                        existing_ai = (
-                            await session.execute(
-                                select(WorkThreadMessage.id)
-                                .where(
-                                    WorkThreadMessage.thread_id == thread_id,
-                                    WorkThreadMessage.sender_type == "ai",
-                                    WorkThreadMessage.created_at >= user_msg,
-                                )
-                                .limit(1)
-                            )
-                        ).first()
-                        already_replied = existing_ai is not None
-                if not already_replied:
-                    wt.updated_at = now
-                    session.add(
-                        WorkThreadMessage(
-                            id=f"WTM-{uuid.uuid4().hex[:12]}",
-                            thread_id=thread_id,
-                            sender_type="ai",
-                            sender_name="Wings 助手",
-                            content=partial_text,
-                            fact_card_json=None,
-                            evidence_json=None,
-                            action_confirm_json=None,
-                            trace_json=trace_json,
-                            created_at=now,
-                        )
-                    )
+            wt = await self._persist_ai_message_if_missing(
+                session,
+                thread_id=thread_id,
+                user_message_id=row.user_message_id,
+                content=partial_text,
+                trace_json=trace_json,
+                now=now,
+            )
 
             # 仅崩溃中断（非人工显式停止）追加不可变审计事件留痕，且与租约回收同事务幂等落盘
             if final_reason == "worker_crashed":
-                audit_entity_type = (
-                    wt.entity_type
-                    if wt is not None and wt.entity_type in ("Ticket", "ComplianceReview")
-                    else "WorkThread"
-                )
-                audit_entity_id = (
-                    wt.entity_id
-                    if wt is not None
-                    and wt.entity_type in ("Ticket", "ComplianceReview")
-                    and wt.entity_id
-                    else thread_id
-                )
+                if wt is not None and wt.entity_type and wt.entity_id:
+                    audit_entity_type = wt.entity_type
+                    audit_entity_id = wt.entity_id
+                else:
+                    audit_entity_type = "WorkThread"
+                    audit_entity_id = wt.id if wt is not None else thread_id
                 step_count = len((trace_json or {}).get("steps") or [])
                 await DeliveryAuditRepository().append_audit_event(
                     session,
@@ -2312,22 +2328,6 @@ class PostgresThreadRunRuntime:
             )
         self._waiters.notify(run_id)
         return final_reason
-
-    async def _reclaim_dead_run_as_stopped(
-        self,
-        *,
-        run_id: str,
-        thread_id: str,
-        on_orphan_reclaimed: Callable[[str], Awaitable[dict[str, Any] | None]] | None = None,
-    ) -> bool:
-        """在宿主心跳超时判定死亡时，原子认领租约并就地提取脱敏进度固化为 `stopped`。"""
-        outcome = await self._reclaim_dead_run(
-            run_id=run_id,
-            thread_id=thread_id,
-            force_stopped=True,
-            on_orphan_reclaimed=on_orphan_reclaimed,
-        )
-        return outcome is not None
 
     async def reclaim_orphan_runs(self) -> OrphanSweepReport:
         """扫描过期 `reserved` 行与心跳超时的活跃租约，原子回收并记录审计事件。"""
@@ -2469,14 +2469,13 @@ class PostgresThreadRunRuntime:
                 )
 
         if is_dead_host:
-            reclaimed = await self._reclaim_dead_run_as_stopped(
+            await self._reclaim_dead_run(
                 run_id=run_id,
                 thread_id=thread_id,
+                force_stopped=True,
                 on_orphan_reclaimed=on_orphan_reclaimed,
             )
-            if reclaimed:
-                return True
-            # 若被其他并发 stop / 巡检抢先回收，则直接视为已终结返回
+            # 若被其他并发 stop / 巡检抢先回收，同样视为已终结返回
             return True
 
         local_handle = self._local_runs_by_id.get(run_id)
@@ -2515,9 +2514,10 @@ class PostgresThreadRunRuntime:
                     return True
                 check_cutoff = self._clock() - timedelta(seconds=self._heartbeat_timeout_seconds)
                 if state_row[1] <= check_cutoff:
-                    await self._reclaim_dead_run_as_stopped(
+                    await self._reclaim_dead_run(
                         run_id=run_id,
                         thread_id=thread_id,
+                        force_stopped=True,
                         on_orphan_reclaimed=on_orphan_reclaimed,
                     )
                     return True
@@ -2594,52 +2594,14 @@ class PostgresThreadRunRuntime:
                 )
                 if not partial_text:
                     partial_text = placeholder_for_finish_reason(finish_reason)
-                wt = (
-                    await session.execute(
-                        select(WorkThread)
-                        .where(WorkThread.id == handle.thread_id)
-                        .with_for_update()
-                    )
-                ).scalar_one_or_none()
-                if wt is not None:
-                    already_replied = False
-                    if handle.user_message_id:
-                        user_msg_ts = (
-                            await session.execute(
-                                select(WorkThreadMessage.created_at).where(
-                                    WorkThreadMessage.id == handle.user_message_id
-                                )
-                            )
-                        ).scalar_one_or_none()
-                        if user_msg_ts is not None:
-                            existing_ai = (
-                                await session.execute(
-                                    select(WorkThreadMessage.id)
-                                    .where(
-                                        WorkThreadMessage.thread_id == handle.thread_id,
-                                        WorkThreadMessage.sender_type == "ai",
-                                        WorkThreadMessage.created_at >= user_msg_ts,
-                                    )
-                                    .limit(1)
-                                )
-                            ).first()
-                            already_replied = existing_ai is not None
-                    if not already_replied:
-                        wt.updated_at = now
-                        session.add(
-                            WorkThreadMessage(
-                                id=f"WTM-{uuid.uuid4().hex[:12]}",
-                                thread_id=handle.thread_id,
-                                sender_type="ai",
-                                sender_name="Wings 助手",
-                                content=partial_text,
-                                fact_card_json=None,
-                                evidence_json=None,
-                                action_confirm_json=None,
-                                trace_json=trace_json,
-                                created_at=now,
-                            )
-                        )
+                await self._persist_ai_message_if_missing(
+                    session,
+                    thread_id=handle.thread_id,
+                    user_message_id=handle.user_message_id,
+                    content=partial_text,
+                    trace_json=trace_json,
+                    now=now,
+                )
                 done_payload: dict[str, Any] = {
                     "type": "done",
                     "stopped": finish_reason == "stopped",
