@@ -14,6 +14,7 @@ from wings.model_gateway.config import DEFAULT_ARK_BASE_URL
 from wings.shared import ConfigurationError
 
 AppEnv = Literal["local", "demo", "staging", "production"]
+AppRole = Literal["all", "web", "worker"]
 
 DEFAULT_CONFIG_DIR = Path(__file__).resolve().parents[4] / "config"
 DEFAULT_FRONTEND_DIST_DIR = Path(__file__).resolve().parents[4] / "frontend" / "dist"
@@ -31,6 +32,7 @@ class AppSettings(BaseSettings):
     )
 
     app_env: AppEnv = "local"
+    app_role: AppRole = "all"
     app_version: str = "0.1.0"
     app_host: str = "0.0.0.0"
     app_port: int = 8000
@@ -48,6 +50,17 @@ class AppSettings(BaseSettings):
     db_max_connections: int = 200
     # Phase 3 预留开关：默认关闭，不阻塞 postgres:16-alpine 就绪探针
     require_pgvector: bool = False
+    # 后台作业队列、单活周期调度与 CPU 子进程池配置（ADR-0016）
+    job_poll_interval_seconds: float = Field(default=0.5, gt=0.0)
+    job_lease_seconds: float = Field(default=60.0, gt=0.0)
+    job_heartbeat_interval_seconds: float = Field(default=15.0, gt=0.0)
+    job_max_attempts: int = Field(default=3, ge=1)
+    job_backoff_base_seconds: float = Field(default=5.0, ge=0.0)
+    job_backoff_max_seconds: float = Field(default=300.0, ge=0.0)
+    job_worker_concurrency: int = Field(default=4, ge=1)
+    job_cpu_pool_max_workers: int = Field(default=2, ge=1)
+    job_shutdown_grace_seconds: float = Field(default=25.0, ge=0.0)
+    scheduler_poll_interval_seconds: float = Field(default=5.0, gt=0.0)
     demo_access_token: SecretStr | None = None
     session_secret: SecretStr = Field(
         default=SecretStr(DEFAULT_DEV_SESSION_SECRET)

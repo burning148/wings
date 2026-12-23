@@ -34,6 +34,8 @@ services:
       APP_PORT: 8000
       # 多 Worker 联调可直接设置 APP_WORKERS=2（ADR-0016 推荐生产基线 2-4）
       APP_WORKERS: ${APP_WORKERS:-1}
+      # 同镜像角色开关：all（默认）/ web / worker（ADR-0016）
+      APP_ROLE: ${APP_ROLE:-all}
       DB_POOL_SIZE: ${DB_POOL_SIZE:-6}
       DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-4}
       CHECKPOINTER_POOL_MAX_SIZE: ${CHECKPOINTER_POOL_MAX_SIZE:-4}

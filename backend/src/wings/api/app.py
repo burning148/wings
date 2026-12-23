@@ -75,6 +75,11 @@ from wings.platform.agent_runtime import (
     resolve_git_sha,
 )
 from wings.platform.hitl import HitlApprovalService
+from wings.platform.jobs import (
+    BackgroundJobQueue,
+    CpuSubprocessPool,
+    SingleLeaderPeriodicScheduler,
+)
 from wings.platform.workspace import (
     DEFAULT_MAX_CONCURRENT_RUNS_PER_STAFF,
     ActiveThreadRunManager,
@@ -231,6 +236,9 @@ def create_app(
         | WorkflowDependencies
         | ThreadTitleService
         | ActiveThreadRunManager
+        | BackgroundJobQueue
+        | SingleLeaderPeriodicScheduler
+        | CpuSubprocessPool
         | None,
     ] = {
         "engine": None,
@@ -240,6 +248,9 @@ def create_app(
         "workflow_deps": None,
         "title_service": None,
         "run_manager": None,
+        "job_queue": None,
+        "periodic_scheduler": None,
+        "cpu_pool": None,
     }
     draining_state = {"draining": False}
 
@@ -330,13 +341,35 @@ def create_app(
             keepalive_seconds=ag_ui_keepalive_seconds,
         )
 
+    def _build_job_queue(
+        session_factory: async_sessionmaker[AsyncSession],
+    ) -> BackgroundJobQueue:
+        return BackgroundJobQueue(
+            session_factory=session_factory,
+            lease_seconds=effective_settings.job_lease_seconds,
+            heartbeat_interval_seconds=effective_settings.job_heartbeat_interval_seconds,
+            default_max_attempts=effective_settings.job_max_attempts,
+            backoff_base_seconds=effective_settings.job_backoff_base_seconds,
+            backoff_max_seconds=effective_settings.job_backoff_max_seconds,
+            poll_interval_seconds=effective_settings.job_poll_interval_seconds,
+            concurrency=effective_settings.job_worker_concurrency,
+        )
+
     def get_title_service() -> ThreadTitleService:
         existing = lifespan_state["title_service"]
         if isinstance(existing, ThreadTitleService):
             return existing
+        existing_queue = lifespan_state["job_queue"]
+        queue_for_title: BackgroundJobQueue | None = (
+            existing_queue if isinstance(existing_queue, BackgroundJobQueue) else None
+        )
+        if queue_for_title is None and effective_settings.app_role == "web":
+            queue_for_title = _build_job_queue(get_session_factory())
+            lifespan_state["job_queue"] = queue_for_title
         service = ThreadTitleService(
             session_factory=get_session_factory(),
             get_workflow_deps=get_workflow_deps,
+            job_queue=queue_for_title,
         )
         lifespan_state["title_service"] = service
         return service
@@ -408,18 +441,45 @@ def create_app(
         )
         await checkpointer_pool.open(wait=False)
         checkpointer = AsyncPostgresSaver(conn=checkpointer_pool)
+        session_factory = async_sessionmaker(engine, expire_on_commit=False)
         lifespan_state["engine"] = engine
-        lifespan_state["session_factory"] = async_sessionmaker(engine, expire_on_commit=False)
+        lifespan_state["session_factory"] = session_factory
         lifespan_state["checkpointer_pool"] = checkpointer_pool
         lifespan_state["checkpointer"] = checkpointer
         lifespan_state["workflow_deps"] = None
         lifespan_state["title_service"] = None
         lifespan_state["run_manager"] = None
+        job_queue = _build_job_queue(session_factory)
+        lifespan_state["job_queue"] = job_queue
+        title_service = ThreadTitleService(
+            session_factory=session_factory,
+            get_workflow_deps=get_workflow_deps,
+            job_queue=job_queue,
+        )
+        lifespan_state["title_service"] = title_service
+
+        periodic_scheduler: SingleLeaderPeriodicScheduler | None = None
+        cpu_pool: CpuSubprocessPool | None = None
+        if effective_settings.app_role == "all":
+            title_service.register_handler(job_queue)
+            cpu_pool = CpuSubprocessPool(max_workers=effective_settings.job_cpu_pool_max_workers)
+            periodic_scheduler = SingleLeaderPeriodicScheduler(
+                database_url=effective_settings.effective_listen_database_url,
+                poll_interval_seconds=effective_settings.scheduler_poll_interval_seconds,
+            )
+            await job_queue.start()
+            await periodic_scheduler.start()
+
+        lifespan_state["periodic_scheduler"] = periodic_scheduler
+        lifespan_state["cpu_pool"] = cpu_pool
         current_app.state.draining = False
         draining_state["draining"] = False
         current_app.state.db_engine = engine
         current_app.state.checkpointer_pool = checkpointer_pool
         current_app.state.checkpointer = checkpointer
+        current_app.state.job_queue = job_queue
+        current_app.state.periodic_scheduler = periodic_scheduler
+        current_app.state.cpu_pool = cpu_pool
         try:
             yield
         finally:
@@ -431,12 +491,24 @@ def create_app(
             active_title_service = _pop_title_service()
             if active_title_service is not None:
                 await active_title_service.drain_or_cancel()
+            if periodic_scheduler is not None:
+                await periodic_scheduler.stop()
+            if effective_settings.app_role == "all":
+                await job_queue.stop(grace_seconds=effective_settings.job_shutdown_grace_seconds)
+            if cpu_pool is not None:
+                await cpu_pool.aclose()
             lifespan_state["workflow_deps"] = None
             lifespan_state["checkpointer"] = None
             lifespan_state["checkpointer_pool"] = None
+            lifespan_state["job_queue"] = None
+            lifespan_state["periodic_scheduler"] = None
+            lifespan_state["cpu_pool"] = None
             lifespan_state["session_factory"] = None
             lifespan_state["engine"] = None
             current_app.state.checkpointer = None
+            current_app.state.job_queue = None
+            current_app.state.periodic_scheduler = None
+            current_app.state.cpu_pool = None
             current_app.state.db_engine = None
             await checkpointer_pool.close()
             await engine.dispose()
@@ -451,10 +523,14 @@ def create_app(
     app.state.work_item_registry = work_item_registry
     app.state.tool_registry = tool_registry
     app.state.tool_policy_gate = tool_policy_gate
+    app.state.app_role = effective_settings.app_role
     app.state.draining = False
     app.state.db_engine = None
     app.state.checkpointer_pool = None
     app.state.checkpointer = None
+    app.state.job_queue = None
+    app.state.periodic_scheduler = None
+    app.state.cpu_pool = None
 
     verify_token = _build_token_dependency(effective_settings)
     get_optional_staff, require_staff = build_staff_auth_dependencies(

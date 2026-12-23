@@ -17,7 +17,8 @@ from alembic import command
 from alembic.config import Config
 
 from wings.api.app import create_app
-from wings.api.config import AppSettings
+from wings.api.config import AppRole, AppSettings
+from wings.api.worker import run_worker_runtime
 from wings.compliance_knowledge import sync_compliance_rules_sync
 from wings.platform.agent_runtime import ensure_langgraph_checkpointer_setup_sync
 from wings.platform.workspace import ensure_default_staff_accounts_sync
@@ -140,21 +141,37 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Run Alembic upgrade head under PostgreSQL Advisory Lock and exit.",
     )
+    parser.add_argument(
+        "--role",
+        choices=("all", "web", "worker"),
+        default=None,
+        help="Runtime role: all (web+worker), web (HTTP/SSE only), or worker (jobs/scheduler).",
+    )
     args = parser.parse_args(argv)
 
     settings = AppSettings()
+    if args.role is not None:
+        role_value: AppRole = args.role
+        settings = settings.model_copy(update={"app_role": role_value})
+        # 确保 uvicorn 派生的子进程继承同一角色配置
+        os.environ["APP_ROLE"] = role_value
+
     run_serialized_migrations(settings.database_url, config_dir=settings.config_dir)
 
     if args.migrate_only:
         return 0
 
-    # 在派生 uvicorn 工作进程前对运行时配置执行快速失败校验
-    create_app(settings)
-
     if sys.platform == "win32":
         # psycopg3 异步模式在 Windows（Python 3.12）上需要 SelectorEventLoop；
         # 设置 loop="none" 可防止 uvicorn 的 asyncio_setup 将其重置为 ProactorEventLoop。
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())  # pyright: ignore[reportDeprecated]
+
+    if settings.app_role == "worker":
+        asyncio.run(run_worker_runtime(settings))
+        return 0
+
+    # 在派生 uvicorn 工作进程前对运行时配置执行快速失败校验
+    create_app(settings)
 
     uvicorn.run(
         "wings.api.app:create_app",
