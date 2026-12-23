@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 from dataclasses import dataclass, field
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -47,3 +48,5 @@ class WorkflowDependencies:
     audit_repo: DeliveryAuditRepository = field(default_factory=DeliveryAuditRepository)
     tool_registry: ToolRegistry | None = None
     policy_gate: ToolPolicyGate | None = None
+    # 进程级共享 LangGraph Checkpointer（由 lifespan 注入，避免按次临时建连）
+    checkpointer: Any | None = None

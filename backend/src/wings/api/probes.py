@@ -1,13 +1,14 @@
-"""可插拔就绪探针（PostgreSQL、Alembic、pg_trgm、路由/定价配置与模型网关）。"""
+"""可插拔就绪探针（PostgreSQL、Alembic、pg_trgm、pgvector、路由/定价配置与模型网关）。"""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from wings.api.schemas import ReadinessCheckResult
 from wings.model_gateway import (
@@ -60,36 +61,63 @@ def validate_model_gateway_readiness(settings: ModelGatewaySettings) -> Readines
 
 
 class DatabaseReadinessProbe:
-    """生产环境就绪探针，检查 PostgreSQL、Alembic、pg_trgm 与 model_gateway。
+    """生产环境就绪探针，复用共享 SQLAlchemy AsyncEngine 检查数据库与模型网关。
 
-    绝不发起任何真实 LLM 供应商调用。
+    严禁在每次 /readyz 请求时临时创建或销毁 AsyncEngine，绝不发起真实 LLM 供应商调用。
     """
 
     def __init__(
         self,
         *,
-        database_url: str,
         config_dir: Path,
         model_gateway_settings: ModelGatewaySettings | None = None,
+        engine: AsyncEngine | None = None,
+        engine_provider: Callable[[], AsyncEngine] | None = None,
+        require_pgvector: bool = False,
+        is_draining: Callable[[], bool] | None = None,
     ) -> None:
-        self._database_url = database_url
+        if engine is None and engine_provider is None:
+            raise ValueError("DatabaseReadinessProbe requires either engine or engine_provider")
         self._config_dir = config_dir
         self._model_gateway_settings = model_gateway_settings
+        self._engine = engine
+        self._engine_provider = engine_provider
+        self._require_pgvector = require_pgvector
+        self._is_draining = is_draining
+
+    def _get_engine(self) -> AsyncEngine:
+        if self._engine is not None:
+            return self._engine
+        assert self._engine_provider is not None
+        return self._engine_provider()
 
     async def check(self) -> ReadinessReport:
+        if self._is_draining is not None and self._is_draining():
+            return ReadinessReport(
+                ready=False,
+                checks={
+                    "lifecycle": ReadinessCheckResult(
+                        ok=False,
+                        detail="draining",
+                    )
+                },
+            )
+
         checks: dict[str, ReadinessCheckResult] = {}
 
         checks["config"] = validate_routing_and_pricing_configs(self._config_dir)
         if self._model_gateway_settings is not None:
             checks["model_gateway"] = validate_model_gateway_readiness(self._model_gateway_settings)
-        checks["database"] = await self._check_database()
+        db_result, pgvector_result = await self._check_database()
+        checks["database"] = db_result
+        checks["pgvector"] = pgvector_result
 
         overall = all(item.ok for item in checks.values())
         return ReadinessReport(ready=overall, checks=checks)
 
-    async def _check_database(self) -> ReadinessCheckResult:
-        engine = create_async_engine(self._database_url, pool_pre_ping=True)
+    async def _check_database(self) -> tuple[ReadinessCheckResult, ReadinessCheckResult]:
         try:
+            engine = self._get_engine()
             async with engine.connect() as conn:
                 await conn.execute(text("SELECT 1"))
 
@@ -97,7 +125,10 @@ class DatabaseReadinessProbe:
                     await conn.execute(text("SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'"))
                 ).first()
                 if trgm_row is None:
-                    return ReadinessCheckResult(ok=False, detail="pg_trgm extension not enabled")
+                    return (
+                        ReadinessCheckResult(ok=False, detail="pg_trgm extension not enabled"),
+                        self._disabled_pgvector_result(),
+                    )
 
                 langgraph_row = (
                     await conn.execute(
@@ -108,16 +139,47 @@ class DatabaseReadinessProbe:
                     )
                 ).first()
                 if langgraph_row is None:
-                    return ReadinessCheckResult(ok=False, detail="langgraph schema not initialized")
+                    return (
+                        ReadinessCheckResult(ok=False, detail="langgraph schema not initialized"),
+                        self._disabled_pgvector_result(),
+                    )
 
                 alembic_row = (
                     await conn.execute(text("SELECT version_num FROM public.alembic_version"))
                 ).first()
                 if alembic_row is None or not alembic_row[0]:
-                    return ReadinessCheckResult(ok=False, detail="alembic_version empty")
+                    return (
+                        ReadinessCheckResult(ok=False, detail="alembic_version empty"),
+                        self._disabled_pgvector_result(),
+                    )
 
-                return ReadinessCheckResult(ok=True, detail=f"alembic_revision={alembic_row[0]}")
+                if self._require_pgvector:
+                    vector_row = (
+                        await conn.execute(
+                            text("SELECT 1 FROM pg_extension WHERE extname = 'vector'")
+                        )
+                    ).first()
+                    if vector_row is None:
+                        pgvector_result = ReadinessCheckResult(
+                            ok=False,
+                            detail="pgvector extension not enabled (REQUIRE_PGVECTOR=true)",
+                        )
+                    else:
+                        pgvector_result = ReadinessCheckResult(ok=True, detail="enabled")
+                else:
+                    pgvector_result = self._disabled_pgvector_result()
+
+                return (
+                    ReadinessCheckResult(ok=True, detail=f"alembic_revision={alembic_row[0]}"),
+                    pgvector_result,
+                )
         except Exception as exc:
-            return ReadinessCheckResult(ok=False, detail=f"database check failed: {exc}")
-        finally:
-            await engine.dispose()
+            return (
+                ReadinessCheckResult(ok=False, detail=f"database check failed: {exc}"),
+                self._disabled_pgvector_result(),
+            )
+
+    def _disabled_pgvector_result(self) -> ReadinessCheckResult:
+        if self._require_pgvector:
+            return ReadinessCheckResult(ok=False, detail="pgvector check skipped due to db error")
+        return ReadinessCheckResult(ok=True, detail="optional (REQUIRE_PGVECTOR=false)")
