@@ -16,3 +16,5 @@ status: accepted
 
 - `model_gateway` 成为多模型容错与成本控制的唯一局部性（Locality）收口点：统一承载跨厂商自动 Fallback、切换前剥离源厂商加密思考签名（防止目标厂商 `400` 拒单）、豆包 `reasoning_content` 与 `stream_usage=True` 补齐、结构化输出三级降级、以及对齐单 `Ticket` ≤ ¥0.10 红线的步数与费用硬熔断。
 - 一期可仅凭豆包与 Gemini 两家 API 完整跑通三档路由与跨厂商主备演练；后续补齐 OpenAI / Claude / DeepSeek API Key 时仅需调整配置，业务层零改动。
+
+> **演进注记**：单轮/单 `Ticket` 细粒度费用硬熔断红线已由 [ADR-0017](./0017-rbac-data-scope-permission-system-provider-resilience-and-coarse-budget.md) 正式取消，改为「防死循环步数上限 + 可开关全局粗粒度日/月总预算安全阀 + 后台纯记账（含 `Embedding`）」；同时在 `ModelGateway` 补齐供应商健康熔断器（`Closed → Open → Half-Open`）。

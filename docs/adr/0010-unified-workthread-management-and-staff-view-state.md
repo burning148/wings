@@ -18,3 +18,5 @@ status: accepted
 - **数据库与运行时演进**：需新增 Alembic 迁移落地 `staff_thread_states` 表、`work_thread_messages.trace_json` 字段及 `pg_trgm` 检索索引；在 [ADR-0001](./0001-python-modular-monolith-single-postgres.md) 单进程架构下，进程内后台任务管理器需施加单账号并发上限并继续受全局预算熔断保护（未来多 Worker 水平扩展时可平滑替换为外部事件通道）。
 - **前后端契约与零漂移约束**：新增会话视图变更（重命名/置顶/归档/软删除/撤销）、游标分页、全文搜索与显式停止/重连流式接口后，需同步执行 `backend/scripts/export_openapi.py` 与前端 `npm run api:generate`。
 - **业务与合规底线无损**：所有写工具审批门控（[ADR-0009](./0009-unified-langgraph-runtime-and-policy-gated-write-tools.md)）与底层业务/审计实表不可变性完全保留，且前后端无须破坏现有垂直插件隔离边界。
+
+> **演进说明**：面向 `APP_WORKERS > 1` 的跨进程运行态协调（`ThreadRunRuntime` 深模块切缝与 `PostgresThreadRunRuntime`）、`Last-Event-ID` 断点续传、跨进程显式停止、优雅停机排水与 `TraceFinishReason` 四态模型已由 [ADR-0016](./0016-multi-worker-postgres-runtime-event-bus-background-jobs-and-graceful-recovery.md) 正式定案。

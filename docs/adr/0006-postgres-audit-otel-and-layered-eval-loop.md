@@ -24,3 +24,5 @@ status: accepted
 - **合规红线与主业务数据严格零明文泄露**：`agent_run_traces`、`audit_events`、OTel Span 与导出回流的回归用例草稿均统一仅落脱敏文本，与 ADR-0004 的双侧脱敏与合成假 PII 机械断言保持 100% 一致。
 
 > **演进注记**：前端工作台的只读 Prompt 溯源与回归用例导出界面已由 [ADR-0007](./0007-ai-native-internal-workspace-and-copilot-boundary.md) 正式下线；后端同库 PostgreSQL 审计存证、OTel Span 导出以及 CLI 评测回流链路保持为唯一工程接口，继续全量有效。
+
+> **演进注记**：[ADR-0017](./0017-rbac-data-scope-permission-system-provider-resilience-and-coarse-budget.md) 正式取消单 `Ticket` ≤ ¥0.10 费用硬门禁，并将不可变 `AuditEvent` 覆盖范围扩展至权限/账号变更 Diff、批量明细查询、查看加密原件与越权拦截；新能力离线 Eval 扩充、自动化安全红队与线上失败自动聚类晋升流暂划出本轮演进路线图，既有一期 `evals/` 套件原样保留。

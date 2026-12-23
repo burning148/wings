@@ -18,3 +18,5 @@ status: accepted
 - **后续实现需补齐真实鉴权与内部只读 Copilot 接口**：上线前需落地 `StaffAccount` 账号登录、岗位鉴权中间件以及面向内部只读查证的 `WorkThread` 对话编排接口。
 
 > **演进注记**：内部员工 `WorkThread` 副驾驶已由 [ADR-0008](./0008-platform-core-and-vertical-workitem-plugins.md) 与 [ADR-0009](./0009-unified-langgraph-runtime-and-policy-gated-write-tools.md) 统一纳入单一 LangGraph 运行时与 `ToolPolicyGate` 分级写工具策略（低风险写工具可确定性直通，中高风险与关键变更仍强制经 `ActionProposal` 确认卡片显式批准）；前端采用后端驱动的通用 `WorkItem` 与 `ActionProposal` 投影。
+
+> **演进注记**：[ADR-0017](./0017-rbac-data-scope-permission-system-provider-resilience-and-coarse-budget.md) 保持一线业务员的纯净 AI 工作空间不变，同时为具备管理权限的账号（含新增内置角色`系统管理员（SystemAdmin）`）开放独立路由的「权限与组织管理」中心，并将固定双角色鉴权升级为「功能权限点 + 权限角色 + 三级数据域范围」完备权限模型。

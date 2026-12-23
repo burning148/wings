@@ -19,3 +19,5 @@ status: accepted
 - **法条引证 100% 零幻觉与未覆盖城市 Fail-Closed**：前置快筛命中规则可直接预注入当轮上下文及其 `evidence_index`，后置护栏以“前轮已核验白名单 ∪ 当轮工具返回 `evidence_index`”校验 `rule_code@version` 与关键数值；遇到非上海/深圳等未覆盖城市或检索空结果时显式返回 `unsupported_jurisdiction` / `no_matching_rule` 并转 `ApprovalRequest`，杜绝模型凭记忆编造地方口径。
 - **单轮近似纯函数、天然支持单轮回放与分层熔断**：`AsyncPostgresSaver` 仅承担单轮内 `ApprovalRequest` 挂起/恢复的短期检查点并可按 TTL 清理；单轮执行强制受限于超长原文先全量快筛再转人工（> 2,000 / 4,000 字符）、≤ 4 次工具调用、≤ 5 步推理、单轮 ¥0.04 / 单工单累计 ¥0.08 费用硬熔断以及第 4 次追问前置零 Token 熔断。
 - **合规预审复审串联最小豁免**：虽关闭跨工单长期记忆，但针对携带 `previous_review_id` 的 `ComplianceReview` 复审单，允许确定性注入上一单已落盘的违规项清单与裁决摘要，支持逐项核验用工企业整改情况。
+
+> **演进说明**：面向百城政策与长文法规的 `pgvector` 混合检索、PostgreSQL 受控规则版本发布/回滚流、组织级 `历史判例（PrecedentCase）` 及静默 `Dreaming` 私有 `员工工作记忆（StaffMemory）` 演进方案已由 [ADR-0014](./0014-hybrid-compliance-knowledge-rule-governance-precedents-and-dreaming-memory.md) 正式定案；本 ADR 的结构化红线快筛、未覆盖城市 Fail-Closed 与单工单按轮重构原则继续保留。

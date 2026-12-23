@@ -21,3 +21,4 @@ status: accepted
 > **演进注记**：
 > - 一期法规知识库与多轮上下文方案已由 [ADR-0005](./0005-structured-compliance-rules-and-turn-rehydrated-context.md) 细化定稿——深模块由 6 个显式演进为 **7 个**（新增 `compliance_knowledge`），且一期法规检索确定采用结构化过滤 + PostgreSQL 原生 `pg_trgm`（一期不上 `pgvector`）。
 > - 进程内模块拓扑已由 [ADR-0008](./0008-platform-core-and-vertical-workitem-plugins.md) 演进为“四层平台内核（`shared` / `platform`） + 提纯 `domain_ledger` + 垂直 `WorkItemPlugin` 业务包 + 极薄 `api` 壳”结构，并明确坚持单一 PostgreSQL 自包含一体系统定位。
+> - 多 Worker 生产运行时、跨进程 SSE 事件总线、统一后台作业队列及 Redis 引入量化阈值已由 [ADR-0016](./0016-multi-worker-postgres-runtime-event-bus-background-jobs-and-graceful-recovery.md) 正式定案，继续在单一 PostgreSQL 内通过租约表、持久化事件表、`LISTEN/NOTIFY` 与 `SKIP LOCKED` 轻量任务表实现自包含高可用。
