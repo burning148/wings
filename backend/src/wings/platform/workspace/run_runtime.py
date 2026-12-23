@@ -27,8 +27,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from wings.platform.agent_runtime.ag_ui import DEFAULT_KEEPALIVE_SECONDS, format_sse_frame
 from wings.platform.agent_runtime.checkpointer import to_libpq_dsn
-from wings.platform.workspace.models import ActiveThreadRunRecord, RunStreamEventRecord
-from wings.platform.workspace.schemas import TraceFinishReason
+from wings.platform.workspace.models import (
+    ActiveThreadRunRecord,
+    RunStreamEventRecord,
+    WorkThread,
+    WorkThreadMessage,
+)
+from wings.platform.workspace.schemas import TraceFinishReason, WorkThreadRunStatus
 from wings.platform.workspace.trace_codec import (
     TraceStepCollector,
     sanitize_trace_for_persistence,
@@ -49,8 +54,12 @@ DEFAULT_RESERVED_TTL_SECONDS = 30.0
 DEFAULT_DELTA_FLUSH_INTERVAL_SECONDS = 0.2
 DEFAULT_DELTA_FLUSH_MIN_CHARS = 128
 DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 10.0
+DEFAULT_HEARTBEAT_TIMEOUT_SECONDS = 45.0
+DEFAULT_EVENT_RETENTION_SECONDS = 24 * 3600.0
+DEFAULT_STOP_WAIT_TIMEOUT_SECONDS = 10.0
 DEFAULT_LISTEN_POLL_INTERVAL_SECONDS = 0.5
 LISTEN_BACKOFF_SCHEDULE_SECONDS: tuple[float, ...] = (1.0, 2.0, 5.0, 10.0)
+STOPPED_EMPTY_PLACEHOLDER = "（已停止生成）"
 
 RUN_EVENTS_NOTIFY_CHANNEL = "wings_run_events"
 RUN_CANCEL_NOTIFY_CHANNEL = "wings_run_cancel"
@@ -111,6 +120,122 @@ def build_notify_payload(run_id: str, seq: int) -> str:
 def build_cancel_notify_payload(run_id: str) -> str:
     """构造小于 100B 的跨进程停止通知载荷。"""
     return json.dumps({"run_id": run_id}, separators=(",", ":"))
+
+
+def _derive_run_status(status: str, cancel_requested: bool) -> Literal["running", "stopping"]:
+    """将租约表状态与取消标记映射为面向前端的运行态枚举。"""
+    if status == "cancelling" or cancel_requested:
+        return "stopping"
+    return "running"
+
+
+def parse_sse_event_id(raw: str | None) -> tuple[str | None, int] | None:
+    """解析标准 SSE `Last-Event-ID`（`{run_id}:{seq}` 或纯非负整数序号）。
+
+    格式异常或序号为负时返回 `None`，调用方可安全兜底至 `?after_seq=` 或从头回放。
+    """
+    if raw is None:
+        return None
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    if ":" in cleaned:
+        run_id, seq_text = cleaned.rsplit(":", 1)
+        run_id = run_id.strip()
+        seq_text = seq_text.strip()
+        if not run_id or not seq_text.isdigit():
+            return None
+        return run_id, int(seq_text)
+    if cleaned.isdigit():
+        return None, int(cleaned)
+    return None
+
+
+def _resolve_cursor_state(
+    *,
+    target_run_id: str,
+    last_event_id: str | None = None,
+    after_seq_param: int | None = None,
+) -> tuple[int, bool]:
+    """返回 `(after_seq, has_explicit_cursor)`，保证 `Last-Event-ID` 优先且跨 `run_id` 归零。"""
+    parsed = parse_sse_event_id(last_event_id)
+    if parsed is not None:
+        cursor_run_id, cursor_seq = parsed
+        if cursor_run_id is not None and cursor_run_id != target_run_id:
+            return 0, False
+        return max(0, cursor_seq), True
+    if after_seq_param is not None and after_seq_param >= 0:
+        return after_seq_param, True
+    return 0, False
+
+
+def resolve_run_stream_after_seq(
+    *,
+    target_run_id: str,
+    last_event_id: str | None = None,
+    after_seq_param: int | None = None,
+) -> int:
+    """解析 `GET /run/stream` 有效起始游标序号（`Last-Event-ID` 优先于 `?after_seq=`）。"""
+    cursor, _has_explicit = _resolve_cursor_state(
+        target_run_id=target_run_id,
+        last_event_id=last_event_id,
+        after_seq_param=after_seq_param,
+    )
+    return cursor
+
+
+def extract_progress_from_events(
+    envelopes: list[RunStreamEnvelope],
+    *,
+    started_at: datetime,
+    finished_at: datetime,
+    finish_reason: TraceFinishReason = "stopped",
+    redactor: PiiRedactor | None = None,
+    known_names: tuple[str, ...] | list[str] = (),
+) -> tuple[str, dict[str, Any]]:
+    """从持久化事件流提取脱敏半截文本与可落盘轨迹（供死宿主回收与 T5 巡检复用）。"""
+    active_redactor = redactor or PiiRedactor()
+    collector = TraceStepCollector()
+    delta_parts: list[str] = []
+
+    for env in envelopes:
+        payload = env.payload
+        if env.event_type == "delta":
+            text_chunk = payload.get("text")
+            if isinstance(text_chunk, str) and text_chunk:
+                delta_parts.append(text_chunk)
+        elif env.event_type == "progress":
+            collector.record(payload)
+
+    raw_text = "".join(delta_parts).strip()
+    redacted_text = (
+        active_redactor.redact_text(raw_text, known_names=tuple(known_names)).strip()
+        if raw_text
+        else ""
+    )
+    if not redacted_text and finish_reason == "stopped":
+        redacted_text = STOPPED_EMPTY_PLACEHOLDER
+
+    steps = collector.steps
+    if finish_reason == "stopped" and not steps:
+        steps = [
+            {
+                "id": "stopped",
+                "label": "已停止生成",
+                "status": "done",
+                "kind": "thinking",
+                "detail": None,
+            }
+        ]
+    duration = max(0.0, (finished_at - started_at).total_seconds())
+    trace_json = sanitize_trace_for_persistence(
+        steps,
+        duration_seconds=duration,
+        finish_reason=finish_reason,
+        redactor=active_redactor,
+        known_names=tuple(known_names),
+    )
+    return redacted_text, trace_json
 
 
 @dataclass(frozen=True)
@@ -418,6 +543,14 @@ class ThreadRunRuntime(Protocol):
 
     async def running_thread_ids(self, staff_id: str | None = None) -> set[str]: ...
 
+    async def running_thread_statuses(
+        self, staff_id: str | None = None
+    ) -> dict[str, Literal["running", "stopping"]]: ...
+
+    async def get_run_status(
+        self, thread_id: str, staff_id: str | None = None
+    ) -> WorkThreadRunStatus: ...
+
     async def reserve_slot(self, *, thread_id: str, staff_id: str) -> None: ...
 
     async def release_slot(self, *, thread_id: str, staff_id: str) -> None: ...
@@ -439,6 +572,8 @@ class ThreadRunRuntime(Protocol):
         thread_id: str,
         staff_id: str,
         after_seq: int = 0,
+        last_event_id: str | None = None,
+        include_terminal: bool = False,
     ) -> RunSubscription: ...
 
     async def request_stop(
@@ -446,7 +581,8 @@ class ThreadRunRuntime(Protocol):
         *,
         thread_id: str,
         staff_id: str,
-        timeout_seconds: float = 10.0,
+        timeout_seconds: float | None = None,
+        on_orphan_reclaimed: Callable[[str], Awaitable[dict[str, Any] | None]] | None = None,
     ) -> bool: ...
 
     async def drain_or_cancel(self, *, timeout_seconds: float = 5.0) -> None: ...
@@ -498,6 +634,8 @@ class InMemoryThreadRunRuntime:
         reserved_ttl_seconds: float = DEFAULT_RESERVED_TTL_SECONDS,
         delta_flush_interval_seconds: float = DEFAULT_DELTA_FLUSH_INTERVAL_SECONDS,
         delta_flush_min_chars: int = DEFAULT_DELTA_FLUSH_MIN_CHARS,
+        event_retention_seconds: float = DEFAULT_EVENT_RETENTION_SECONDS,
+        stop_wait_timeout_seconds: float = DEFAULT_STOP_WAIT_TIMEOUT_SECONDS,
         clock: ClockFn = _utc_now,
     ) -> None:
         self._max_concurrent_per_staff = max(1, max_concurrent_per_staff)
@@ -505,10 +643,13 @@ class InMemoryThreadRunRuntime:
         self._reserved_ttl_seconds = max(0.1, reserved_ttl_seconds)
         self._delta_flush_interval_seconds = delta_flush_interval_seconds
         self._delta_flush_min_chars = max(1, delta_flush_min_chars)
+        self._event_retention_seconds = max(1.0, event_retention_seconds)
+        self._stop_wait_timeout_seconds = max(0.05, stop_wait_timeout_seconds)
         self._clock = clock
         self._active_sse_count = 0
         self._runs: dict[str, _InMemoryRunState] = {}
         self._runs_by_id: dict[str, _InMemoryRunState] = {}
+        self._latest_finished_by_thread: dict[str, tuple[_InMemoryRunState, datetime]] = {}
         self._reserved_slots: dict[str, tuple[str, datetime]] = {}
         self._waiters = _RunWaiters()
 
@@ -565,16 +706,29 @@ class InMemoryThreadRunRuntime:
         return False
 
     async def running_thread_ids(self, staff_id: str | None = None) -> set[str]:
+        statuses = await self.running_thread_statuses(staff_id=staff_id)
+        return set(statuses.keys())
+
+    async def running_thread_statuses(
+        self, staff_id: str | None = None
+    ) -> dict[str, Literal["running", "stopping"]]:
         self._cleanup_expired_reservations()
-        result: set[str] = {
-            tid
-            for tid, state in self._runs.items()
-            if not state.handle.finished and (staff_id is None or state.handle.staff_id == staff_id)
-        }
+        result: dict[str, Literal["running", "stopping"]] = {}
+        for tid, state in self._runs.items():
+            if not state.handle.finished and (
+                staff_id is None or state.handle.staff_id == staff_id
+            ):
+                result[tid] = "stopping" if state.handle.stop_requested else "running"
         for tid, (owner, _exp) in self._reserved_slots.items():
-            if staff_id is None or owner == staff_id:
-                result.add(tid)
+            if tid not in result and (staff_id is None or owner == staff_id):
+                result[tid] = "running"
         return result
+
+    async def get_run_status(
+        self, thread_id: str, staff_id: str | None = None
+    ) -> WorkThreadRunStatus:
+        statuses = await self.running_thread_statuses(staff_id=staff_id)
+        return statuses.get(thread_id, "idle")
 
     def _active_count_for_staff(self, staff_id: str) -> int:
         active_ids = {
@@ -748,8 +902,30 @@ class InMemoryThreadRunRuntime:
         current = self._runs.get(handle.thread_id)
         if current is not None and current.handle is handle:
             self._runs.pop(handle.thread_id, None)
+            self._latest_finished_by_thread[handle.thread_id] = (current, self._clock())
         handle.completed_event.set()
         self._waiters.notify(handle.run_id)
+
+    def _build_static_subscription(
+        self,
+        *,
+        run_id: str,
+        thread_id: str,
+        envelopes: list[RunStreamEnvelope],
+    ) -> RunSubscription:
+        async def _close() -> None:
+            return None
+
+        async def _iter() -> AsyncIterator[RunStreamEnvelope]:
+            for env in envelopes:
+                yield env
+
+        return RunSubscription(
+            run_id=run_id,
+            thread_id=thread_id,
+            stream=_iter(),
+            on_close=_close,
+        )
 
     async def subscribe(
         self,
@@ -757,21 +933,66 @@ class InMemoryThreadRunRuntime:
         thread_id: str,
         staff_id: str,
         after_seq: int = 0,
+        last_event_id: str | None = None,
+        include_terminal: bool = False,
     ) -> RunSubscription:
         state = self._runs.get(thread_id)
-        if state is None or state.handle.finished:
+        if state is not None and not state.handle.finished:
+            if state.handle.staff_id != staff_id:
+                raise AuthorizationError("无权订阅其他员工的后台运行任务")
+            cursor = resolve_run_stream_after_seq(
+                target_run_id=state.handle.run_id,
+                last_event_id=last_event_id,
+                after_seq_param=after_seq,
+            )
+            return self._build_subscription(state, after_seq=cursor)
+
+        if not include_terminal:
             raise EntityNotFoundError("当前会话没有正在运行的后台任务")
-        if state.handle.staff_id != staff_id:
+
+        latest = self._latest_finished_by_thread.get(thread_id)
+        if latest is None:
+            raise EntityNotFoundError("当前会话没有正在运行的后台任务")
+        fin_state, finished_at = latest
+        if fin_state.handle.staff_id != staff_id:
             raise AuthorizationError("无权订阅其他员工的后台运行任务")
-        return self._build_subscription(state, after_seq=after_seq)
+        if (self._clock() - finished_at).total_seconds() > self._event_retention_seconds:
+            raise EntityNotFoundError("当前会话没有正在运行的后台任务")
+        if not fin_state.events:
+            raise EntityNotFoundError("当前会话没有正在运行的后台任务")
+
+        cursor, has_explicit = _resolve_cursor_state(
+            target_run_id=fin_state.handle.run_id,
+            last_event_id=last_event_id,
+            after_seq_param=after_seq if after_seq > 0 else None,
+        )
+        if has_explicit:
+            pending = [env for env in fin_state.events if env.seq > cursor]
+            return self._build_static_subscription(
+                run_id=fin_state.handle.run_id,
+                thread_id=thread_id,
+                envelopes=pending,
+            )
+        terminals = [env for env in fin_state.events if env.event_type in TERMINAL_EVENT_TYPES]
+        selected = [terminals[-1]] if terminals else list(fin_state.events)
+        return self._build_static_subscription(
+            run_id=fin_state.handle.run_id,
+            thread_id=thread_id,
+            envelopes=selected,
+        )
 
     async def request_stop(
         self,
         *,
         thread_id: str,
         staff_id: str,
-        timeout_seconds: float = 10.0,
+        timeout_seconds: float | None = None,
+        on_orphan_reclaimed: Callable[[str], Awaitable[dict[str, Any] | None]] | None = None,
     ) -> bool:
+        del on_orphan_reclaimed
+        effective_timeout = (
+            self._stop_wait_timeout_seconds if timeout_seconds is None else timeout_seconds
+        )
         state = self._runs.get(thread_id)
         if state is None or state.handle.finished:
             return False
@@ -783,14 +1004,13 @@ class InMemoryThreadRunRuntime:
         if handle.task is not None and not handle.task.done():
             handle.task.cancel()
         try:
-            await asyncio.wait_for(handle.completed_event.wait(), timeout=timeout_seconds)
+            await asyncio.wait_for(handle.completed_event.wait(), timeout=effective_timeout)
         except TimeoutError:
             logger.warning(
                 "Timed out waiting %.1fs for stopped run %s to finish persisting",
-                timeout_seconds,
+                effective_timeout,
                 thread_id,
             )
-            self._finish_run(handle)
         return True
 
     async def drain_or_cancel(self, *, timeout_seconds: float = 5.0) -> None:
@@ -831,6 +1051,9 @@ class PostgresThreadRunRuntime:
         delta_flush_interval_seconds: float = DEFAULT_DELTA_FLUSH_INTERVAL_SECONDS,
         delta_flush_min_chars: int = DEFAULT_DELTA_FLUSH_MIN_CHARS,
         heartbeat_interval_seconds: float = DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+        heartbeat_timeout_seconds: float = DEFAULT_HEARTBEAT_TIMEOUT_SECONDS,
+        event_retention_seconds: float = DEFAULT_EVENT_RETENTION_SECONDS,
+        stop_wait_timeout_seconds: float = DEFAULT_STOP_WAIT_TIMEOUT_SECONDS,
         listen_poll_interval_seconds: float = DEFAULT_LISTEN_POLL_INTERVAL_SECONDS,
         listen_backoff_schedule: tuple[float, ...] = LISTEN_BACKOFF_SCHEDULE_SECONDS,
         clock: ClockFn = _utc_now,
@@ -844,6 +1067,9 @@ class PostgresThreadRunRuntime:
         self._delta_flush_interval_seconds = delta_flush_interval_seconds
         self._delta_flush_min_chars = max(1, delta_flush_min_chars)
         self._heartbeat_interval_seconds = max(0.2, heartbeat_interval_seconds)
+        self._heartbeat_timeout_seconds = max(1.0, heartbeat_timeout_seconds)
+        self._event_retention_seconds = max(1.0, event_retention_seconds)
+        self._stop_wait_timeout_seconds = max(0.05, stop_wait_timeout_seconds)
         self._listen_poll_interval_seconds = max(0.05, listen_poll_interval_seconds)
         self._listen_backoff_schedule = listen_backoff_schedule or LISTEN_BACKOFF_SCHEDULE_SECONDS
         self._clock = clock
@@ -1111,6 +1337,12 @@ class PostgresThreadRunRuntime:
             return row is not None
 
     async def running_thread_ids(self, staff_id: str | None = None) -> set[str]:
+        statuses = await self.running_thread_statuses(staff_id=staff_id)
+        return set(statuses.keys())
+
+    async def running_thread_statuses(
+        self, staff_id: str | None = None
+    ) -> dict[str, Literal["running", "stopping"]]:
         now = self._clock()
         conditions = [
             ActiveThreadRunRecord.status.in_(ACTIVE_RUN_STATUSES),
@@ -1125,10 +1357,47 @@ class PostgresThreadRunRuntime:
         async with self._session_factory() as session:
             rows = (
                 await session.execute(
-                    select(ActiveThreadRunRecord.thread_id).where(*conditions)
+                    select(
+                        ActiveThreadRunRecord.thread_id,
+                        ActiveThreadRunRecord.status,
+                        ActiveThreadRunRecord.cancel_requested,
+                    ).where(*conditions)
                 )
-            ).scalars()
-            return set(rows.all())
+            ).all()
+        return {
+            str(tid): _derive_run_status(str(status_val), bool(cancel_req))
+            for tid, status_val, cancel_req in rows
+        }
+
+    async def get_run_status(
+        self, thread_id: str, staff_id: str | None = None
+    ) -> WorkThreadRunStatus:
+        now = self._clock()
+        conditions = [
+            ActiveThreadRunRecord.thread_id == thread_id,
+            ActiveThreadRunRecord.status.in_(ACTIVE_RUN_STATUSES),
+            or_(
+                ActiveThreadRunRecord.status != "reserved",
+                ActiveThreadRunRecord.reserved_until.is_(None),
+                ActiveThreadRunRecord.reserved_until > now,
+            ),
+        ]
+        if staff_id is not None:
+            conditions.append(ActiveThreadRunRecord.staff_id == staff_id)
+        async with self._session_factory() as session:
+            row = (
+                await session.execute(
+                    select(
+                        ActiveThreadRunRecord.status,
+                        ActiveThreadRunRecord.cancel_requested,
+                    )
+                    .where(*conditions)
+                    .limit(1)
+                )
+            ).first()
+        if row is None:
+            return "idle"
+        return _derive_run_status(str(row[0]), bool(row[1]))
 
     async def reserve_slot(self, *, thread_id: str, staff_id: str) -> None:
         now = self._clock()
@@ -1621,16 +1890,39 @@ class PostgresThreadRunRuntime:
         handle.completed_event.set()
         self._waiters.notify(handle.run_id)
 
+    def _build_static_subscription(
+        self,
+        *,
+        run_id: str,
+        thread_id: str,
+        envelopes: list[RunStreamEnvelope],
+    ) -> RunSubscription:
+        async def _close() -> None:
+            return None
+
+        async def _iter() -> AsyncIterator[RunStreamEnvelope]:
+            for env in envelopes:
+                yield env
+
+        return RunSubscription(
+            run_id=run_id,
+            thread_id=thread_id,
+            stream=_iter(),
+            on_close=_close,
+        )
+
     async def subscribe(
         self,
         *,
         thread_id: str,
         staff_id: str,
         after_seq: int = 0,
+        last_event_id: str | None = None,
+        include_terminal: bool = False,
     ) -> RunSubscription:
         now = self._clock()
         async with self._session_factory() as session:
-            row = (
+            active_row = (
                 await session.execute(
                     select(ActiveThreadRunRecord)
                     .where(
@@ -1645,11 +1937,84 @@ class PostgresThreadRunRuntime:
                     .limit(1)
                 )
             ).scalar_one_or_none()
-        if row is None:
-            raise EntityNotFoundError("当前会话没有正在运行的后台任务")
-        if row.staff_id != staff_id:
-            raise AuthorizationError("无权订阅其他员工的后台运行任务")
-        return self._build_subscription(run_id=row.run_id, thread_id=thread_id, after_seq=after_seq)
+            if active_row is not None:
+                if active_row.staff_id != staff_id:
+                    raise AuthorizationError("无权订阅其他员工的后台运行任务")
+                cursor = resolve_run_stream_after_seq(
+                    target_run_id=active_row.run_id,
+                    last_event_id=last_event_id,
+                    after_seq_param=after_seq,
+                )
+                return self._build_subscription(
+                    run_id=active_row.run_id,
+                    thread_id=thread_id,
+                    after_seq=cursor,
+                )
+
+            if not include_terminal:
+                raise EntityNotFoundError("当前会话没有正在运行的后台任务")
+
+            latest_row = (
+                await session.execute(
+                    select(ActiveThreadRunRecord)
+                    .where(ActiveThreadRunRecord.thread_id == thread_id)
+                    .order_by(ActiveThreadRunRecord.created_at.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if latest_row is None:
+                raise EntityNotFoundError("当前会话没有正在运行的后台任务")
+            if latest_row.staff_id != staff_id:
+                raise AuthorizationError("无权订阅其他员工的后台运行任务")
+
+            finished_at = latest_row.finished_at or latest_row.updated_at
+            if (now - finished_at).total_seconds() > self._event_retention_seconds:
+                raise EntityNotFoundError("当前会话没有正在运行的后台任务")
+
+            all_rows = (
+                (
+                    await session.execute(
+                        select(RunStreamEventRecord)
+                        .where(RunStreamEventRecord.run_id == latest_row.run_id)
+                        .order_by(RunStreamEventRecord.seq.asc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if not all_rows:
+                raise EntityNotFoundError("当前会话没有正在运行的后台任务")
+
+            all_envelopes = [
+                RunStreamEnvelope(
+                    run_id=r.run_id,
+                    seq=r.seq,
+                    event_type=r.event_type,  # type: ignore[arg-type]
+                    payload=dict(r.payload_json),
+                )
+                for r in all_rows
+            ]
+
+        cursor, has_explicit = _resolve_cursor_state(
+            target_run_id=latest_row.run_id,
+            last_event_id=last_event_id,
+            after_seq_param=after_seq if after_seq > 0 else None,
+        )
+        if has_explicit:
+            pending = [env for env in all_envelopes if env.seq > cursor]
+            return self._build_static_subscription(
+                run_id=latest_row.run_id,
+                thread_id=thread_id,
+                envelopes=pending,
+            )
+
+        terminals = [env for env in all_envelopes if env.event_type in TERMINAL_EVENT_TYPES]
+        selected = [terminals[-1]] if terminals else all_envelopes
+        return self._build_static_subscription(
+            run_id=latest_row.run_id,
+            thread_id=thread_id,
+            envelopes=selected,
+        )
 
     async def get_latest_run_snapshot(self, *, thread_id: str) -> RunLeaseSnapshot | None:
         """查询指定会话最近一次运行租约快照（供 T3 保留期终态回放与 T5 巡检复用）。"""
@@ -1688,14 +2053,160 @@ class PostgresThreadRunRuntime:
         envelopes, _ = await self._fetch_events_after(run_id=run_id, after_seq=after_seq)
         return envelopes
 
+    async def _reclaim_dead_run_as_stopped(
+        self,
+        *,
+        run_id: str,
+        thread_id: str,
+        on_orphan_reclaimed: Callable[[str], Awaitable[dict[str, Any] | None]] | None = None,
+    ) -> bool:
+        """在宿主心跳超时判定死亡时，原子认领租约并就地提取脱敏进度固化为 `stopped`。"""
+        now = self._clock()
+        cutoff = now - timedelta(seconds=self._heartbeat_timeout_seconds)
+        reclaimed = False
+
+        async with self._session_factory() as session, session.begin():
+            row = (
+                await session.execute(
+                    select(ActiveThreadRunRecord)
+                    .where(
+                        ActiveThreadRunRecord.run_id == run_id,
+                        ActiveThreadRunRecord.status.in_(ACTIVE_RUN_STATUSES),
+                        ActiveThreadRunRecord.heartbeat_at <= cutoff,
+                    )
+                    .with_for_update()
+                )
+            ).scalar_one_or_none()
+            if row is None:
+                return False
+
+            reclaimed = True
+            row.status = "stopped"
+            row.cancel_requested = True
+            row.updated_at = now
+            row.finished_at = now
+
+            event_rows = (
+                (
+                    await session.execute(
+                        select(RunStreamEventRecord)
+                        .where(RunStreamEventRecord.run_id == run_id)
+                        .order_by(RunStreamEventRecord.seq.asc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            envelopes = [
+                RunStreamEnvelope(
+                    run_id=r.run_id,
+                    seq=r.seq,
+                    event_type=r.event_type,  # type: ignore[arg-type]
+                    payload=dict(r.payload_json),
+                )
+                for r in event_rows
+            ]
+            raw_known = (row.metadata_json or {}).get("known_names")
+            known_names = (
+                tuple(str(n) for n in raw_known if isinstance(n, str))
+                if isinstance(raw_known, list)
+                else ()
+            )
+            partial_text, trace_json = extract_progress_from_events(
+                envelopes,
+                started_at=row.created_at,
+                finished_at=now,
+                finish_reason="stopped",
+                known_names=known_names,
+            )
+
+            wt = (
+                await session.execute(
+                    select(WorkThread).where(WorkThread.id == thread_id).with_for_update()
+                )
+            ).scalar_one_or_none()
+            if wt is not None:
+                already_replied = False
+                if row.user_message_id:
+                    user_msg = (
+                        await session.execute(
+                            select(WorkThreadMessage.created_at).where(
+                                WorkThreadMessage.id == row.user_message_id
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    if user_msg is not None:
+                        existing_ai = (
+                            await session.execute(
+                                select(WorkThreadMessage.id)
+                                .where(
+                                    WorkThreadMessage.thread_id == thread_id,
+                                    WorkThreadMessage.sender_type == "ai",
+                                    WorkThreadMessage.created_at >= user_msg,
+                                )
+                                .limit(1)
+                            )
+                        ).first()
+                        already_replied = existing_ai is not None
+                if not already_replied:
+                    wt.updated_at = now
+                    session.add(
+                        WorkThreadMessage(
+                            id=f"WTM-{uuid.uuid4().hex[:12]}",
+                            thread_id=thread_id,
+                            sender_type="ai",
+                            sender_name="Wings 助手",
+                            content=partial_text,
+                            fact_card_json=None,
+                            evidence_json=None,
+                            action_confirm_json=None,
+                            trace_json=trace_json,
+                            created_at=now,
+                        )
+                    )
+
+        if not reclaimed:
+            return False
+
+        # 提交认领与消息固化后，追加完整终态 done 事件并门铃通知其他订阅者
+        done_payload: dict[str, Any] | None = None
+        if on_orphan_reclaimed is not None:
+            with contextlib.suppress(Exception):
+                done_payload = await on_orphan_reclaimed(run_id)
+        if done_payload is None:
+            done_payload = {
+                "type": "done",
+                "stopped": True,
+                "finish_reason": "stopped",
+                "thread_id": thread_id,
+            }
+        async with self._session_factory() as session, session.begin():
+            await self._insert_event_in_tx(
+                session,
+                run_id=run_id,
+                thread_id=thread_id,
+                event_type="done",
+                payload=done_payload,
+                now=now,
+            )
+        self._waiters.notify(run_id)
+        return True
+
     async def request_stop(
         self,
         *,
         thread_id: str,
         staff_id: str,
-        timeout_seconds: float = 10.0,
+        timeout_seconds: float | None = None,
+        on_orphan_reclaimed: Callable[[str], Awaitable[dict[str, Any] | None]] | None = None,
     ) -> bool:
+        effective_timeout = (
+            self._stop_wait_timeout_seconds if timeout_seconds is None else timeout_seconds
+        )
         now = self._clock()
+        heartbeat_cutoff = now - timedelta(seconds=self._heartbeat_timeout_seconds)
+        is_dead_host = False
+
         async with self._session_factory() as session, session.begin():
             row = (
                 await session.execute(
@@ -1713,30 +2224,47 @@ class PostgresThreadRunRuntime:
             if row.staff_id != staff_id:
                 raise AuthorizationError("无权停止其他员工的后台运行任务")
             run_id = row.run_id
-            await session.execute(
-                update(ActiveThreadRunRecord)
-                .where(
-                    and_(
-                        ActiveThreadRunRecord.run_id == run_id,
-                        ActiveThreadRunRecord.status.in_(ACTIVE_RUN_STATUSES),
+            local_handle = self._local_runs_by_id.get(run_id)
+            if (local_handle is None or local_handle.finished) and (
+                row.heartbeat_at <= heartbeat_cutoff
+            ):
+                is_dead_host = True
+            else:
+                await session.execute(
+                    update(ActiveThreadRunRecord)
+                    .where(
+                        and_(
+                            ActiveThreadRunRecord.run_id == run_id,
+                            ActiveThreadRunRecord.status.in_(ACTIVE_RUN_STATUSES),
+                        )
+                    )
+                    .values(
+                        cancel_requested=True,
+                        status=case(
+                            (ActiveThreadRunRecord.status == "running", "cancelling"),
+                            else_=ActiveThreadRunRecord.status,
+                        ),
+                        updated_at=now,
                     )
                 )
-                .values(
-                    cancel_requested=True,
-                    status=case(
-                        (ActiveThreadRunRecord.status == "running", "cancelling"),
-                        else_=ActiveThreadRunRecord.status,
-                    ),
-                    updated_at=now,
+                await session.execute(
+                    text("SELECT pg_notify(:channel, :payload)"),
+                    {
+                        "channel": RUN_CANCEL_NOTIFY_CHANNEL,
+                        "payload": build_cancel_notify_payload(run_id),
+                    },
                 )
+
+        if is_dead_host:
+            reclaimed = await self._reclaim_dead_run_as_stopped(
+                run_id=run_id,
+                thread_id=thread_id,
+                on_orphan_reclaimed=on_orphan_reclaimed,
             )
-            await session.execute(
-                text("SELECT pg_notify(:channel, :payload)"),
-                {
-                    "channel": RUN_CANCEL_NOTIFY_CHANNEL,
-                    "payload": build_cancel_notify_payload(run_id),
-                },
-            )
+            if reclaimed:
+                return True
+            # 若被其他并发 stop / 巡检抢先回收，则直接视为已终结返回
+            return True
 
         local_handle = self._local_runs_by_id.get(run_id)
         if local_handle is not None and not local_handle.finished:
@@ -1745,35 +2273,46 @@ class PostgresThreadRunRuntime:
             if local_handle.task is not None and not local_handle.task.done():
                 local_handle.task.cancel()
             try:
-                await asyncio.wait_for(local_handle.completed_event.wait(), timeout=timeout_seconds)
+                await asyncio.wait_for(
+                    local_handle.completed_event.wait(), timeout=effective_timeout
+                )
             except TimeoutError:
                 logger.warning(
                     "Timed out waiting %.1fs for local stopped run %s to finish persisting",
-                    timeout_seconds,
+                    effective_timeout,
                     thread_id,
                 )
             return True
 
         # 跨 Worker 等待宿主 Worker 完成取消落盘（LISTEN 唤醒 + 500ms 轮询兜底）
-        deadline = asyncio.get_running_loop().time() + timeout_seconds
+        deadline = asyncio.get_running_loop().time() + effective_timeout
         wait_evt = self._waiters.register(run_id)
         try:
             while True:
                 async with self._session_factory() as session:
-                    status_val = (
+                    state_row = (
                         await session.execute(
-                            select(ActiveThreadRunRecord.status).where(
-                                ActiveThreadRunRecord.run_id == run_id
-                            )
+                            select(
+                                ActiveThreadRunRecord.status,
+                                ActiveThreadRunRecord.heartbeat_at,
+                            ).where(ActiveThreadRunRecord.run_id == run_id)
                         )
-                    ).scalar_one_or_none()
-                if status_val is None or status_val not in ACTIVE_RUN_STATUSES:
+                    ).first()
+                if state_row is None or state_row[0] not in ACTIVE_RUN_STATUSES:
+                    return True
+                check_cutoff = self._clock() - timedelta(seconds=self._heartbeat_timeout_seconds)
+                if state_row[1] <= check_cutoff:
+                    await self._reclaim_dead_run_as_stopped(
+                        run_id=run_id,
+                        thread_id=thread_id,
+                        on_orphan_reclaimed=on_orphan_reclaimed,
+                    )
                     return True
                 remaining = deadline - asyncio.get_running_loop().time()
                 if remaining <= 0:
                     logger.warning(
                         "Timed out waiting %.1fs for remote stopped run %s (run_id=%s)",
-                        timeout_seconds,
+                        effective_timeout,
                         thread_id,
                         run_id,
                     )

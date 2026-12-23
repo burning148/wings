@@ -386,7 +386,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Reconnect to an active background run, replay steps/partial text, and continue SSE */
+        /** Reconnect to a background run with Last-Event-ID or after_seq resume, or receive terminal done frame within retention window */
         get: operations["reconnectWorkspaceThreadRunStream"];
         put?: never;
         post?: never;
@@ -1382,6 +1382,12 @@ export interface components {
              * @enum {string}
              */
             risk_level: "low" | "medium" | "high" | "neutral";
+            /**
+             * Run Status
+             * @default idle
+             * @enum {string}
+             */
+            run_status: "idle" | "running" | "stopping";
             /** Sent Messages */
             sent_messages?: string[];
             /** Sent Summary */
@@ -1501,6 +1507,12 @@ export interface components {
              * @enum {string}
              */
             risk_level: "low" | "medium" | "high" | "neutral";
+            /**
+             * Run Status
+             * @default idle
+             * @enum {string}
+             */
+            run_status: "idle" | "running" | "stopping";
             /**
              * Status
              * @enum {string}
@@ -2440,8 +2452,14 @@ export interface operations {
     };
     reconnectWorkspaceThreadRunStream: {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                /** @description Fallback resume cursor sequence when Last-Event-ID header is absent. */
+                after_seq?: number | null;
+            };
+            header?: {
+                /** @description Standard SSE resume cursor formatted as {run_id}:{seq} or seq. */
+                "Last-Event-ID"?: string | null;
+            };
             path: {
                 thread_id: string;
             };
@@ -2449,7 +2467,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Replayed progress steps and partial text followed by live delta and done frames. */
+            /** @description Standard SSE frames carrying id: {run_id}:{seq}. Resumes strictly after the given cursor, replays persisted events when omitted, or immediately returns terminal done/error frame within retention window. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2459,7 +2477,14 @@ export interface operations {
                     "text/event-stream": unknown;
                 };
             };
-            /** @description No active background run for the given WorkThread. */
+            /** @description Authenticated staff does not own this background run. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No active background run or retained run events for the given WorkThread. */
             404: {
                 headers: {
                     [name: string]: unknown;

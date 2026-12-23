@@ -55,6 +55,9 @@ class AppSettings(BaseSettings):
     run_delta_flush_interval_ms: int = Field(default=200, ge=20, le=5000)
     run_delta_flush_min_chars: int = Field(default=128, ge=1, le=4096)
     run_heartbeat_interval_seconds: float = Field(default=10.0, gt=0.5, le=120.0)
+    run_heartbeat_timeout_seconds: float = Field(default=45.0, gt=1.0, le=600.0)
+    run_stream_events_retention_hours: float = Field(default=24.0, gt=0.0, le=720.0)
+    run_stop_wait_timeout_seconds: float = Field(default=10.0, gt=0.05, le=120.0)
     listen_poll_interval_seconds: float = Field(default=0.5, gt=0.05, le=10.0)
     # Phase 3 预留开关：默认关闭，不阻塞 postgres:16-alpine 就绪探针
     require_pgvector: bool = False

@@ -33,6 +33,7 @@ interface WorkspaceSidebarProps {
   loadingMore: boolean;
   activeThreadId: string | null;
   runningThreadIds?: ReadonlySet<string>;
+  stoppingThreadIds?: ReadonlySet<string>;
   searchQuery: string;
   sidebarOpenMobile: boolean;
   sidebarCollapsedDesktop: boolean;
@@ -63,6 +64,7 @@ export function WorkspaceSidebar({
   loadingMore,
   activeThreadId,
   runningThreadIds,
+  stoppingThreadIds,
   searchQuery,
   sidebarOpenMobile,
   sidebarCollapsedDesktop,
@@ -183,7 +185,10 @@ export function WorkspaceSidebar({
     const isEditing = editingId === item.id;
     const isPinned = Boolean(item.is_pinned);
     const isArchived = Boolean(item.is_archived);
-    const isRunning = Boolean(item.is_running || runningThreadIds?.has(item.id));
+    const isStopping =
+      item.run_status === "stopping" || Boolean(stoppingThreadIds?.has(item.id));
+    const isRunning =
+      isStopping || Boolean(item.is_running || runningThreadIds?.has(item.id));
     const subtitleText =
       searchQuery.trim() && item.match_snippet ? item.match_snippet : item.subtitle;
 
@@ -234,12 +239,22 @@ export function WorkspaceSidebar({
                 )}
                 <span className="ws-thread-title">{item.title}</span>
                 {isRunning && (
-                  <span
-                    className="ws-thread-running-indicator"
-                    data-testid={`thread-running-indicator-${item.id}`}
-                    aria-label="正在后台运行"
-                    title="正在后台运行"
-                  />
+                  <>
+                    {isStopping && (
+                      <span
+                        className="ws-thread-stopping-label"
+                        data-testid={`thread-stopping-indicator-${item.id}`}
+                      >
+                        正在停止…
+                      </span>
+                    )}
+                    <span
+                      className={`ws-thread-running-indicator ${isStopping ? "is-stopping" : ""}`}
+                      data-testid={`thread-running-indicator-${item.id}`}
+                      aria-label={isStopping ? "正在停止…" : "正在后台运行"}
+                      title={isStopping ? "正在停止…" : "正在后台运行"}
+                    />
+                  </>
                 )}
               </span>
               <span className="ws-thread-sub">{subtitleText}</span>

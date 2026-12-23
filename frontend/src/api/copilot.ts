@@ -8,6 +8,7 @@ export type CopilotMessageResponse = components["schemas"]["CopilotMessageRespon
 type WorkThreadDetail = components["schemas"]["WorkThreadDetail"];
 
 export interface CopilotStreamHandlers {
+  onEventId?: (eventId: string) => void;
   onProgress?: (text: string, meta?: ProgressMeta) => void;
   onDelta?: (chunk: string) => void;
   onDone?: (thread: WorkThreadDetail, copilotDraft: CopilotDraftPayload | null) => void;
@@ -29,7 +30,10 @@ export async function streamCopilotMessage(
     signal: handlers.signal,
     onUnauthorized: handlers.onUnauthorized,
     onError: handlers.onError,
-    onEvent: (evt) => {
+    onEvent: (evt, eventId) => {
+      if (eventId) {
+        handlers.onEventId?.(eventId);
+      }
       if (evt.type === "progress" && typeof evt.text === "string") {
         handlers.onProgress?.(evt.text, extractProgressMeta(evt));
       } else if (evt.type === "delta" && typeof evt.text === "string") {
