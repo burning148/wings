@@ -555,6 +555,37 @@
   animation: wsRunningPulse 1.5s ease-in-out infinite;
 }
 
+.ws-thread-running-indicator.is-stopping {
+  background: #d97706;
+  box-shadow: 0 0 0 0 rgba(217, 119, 6, 0.4);
+  margin-left: 4px;
+}
+
+.ws-thread-stopping-label {
+  margin-left: auto;
+  font-size: 11px;
+  color: #b45309;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ws-stopping-banner {
+  margin: 0 auto 8px;
+  max-width: 780px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.ws-send-circle.is-stop.is-stopping {
+  opacity: 0.65;
+  cursor: wait;
+}
+
 @keyframes wsRunningPulse {
   0% {
     opacity: 0.9;

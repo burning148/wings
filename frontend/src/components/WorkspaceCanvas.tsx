@@ -39,6 +39,7 @@ interface WorkspaceCanvasProps {
   hasDeltaStarted?: boolean;
   completedTracesByMsgId?: Record<string, { steps: AgentTraceStep[]; elapsedSeconds: number }>;
   sendingMessage?: boolean;
+  isStopping?: boolean;
   pendingDraftMessage?: WorkThreadMessageView | null;
   onStopStreaming?: () => void;
   onOpenMobileSidebar: () => void;
@@ -70,6 +71,7 @@ export function WorkspaceCanvas({
   hasDeltaStarted = false,
   completedTracesByMsgId = {},
   sendingMessage = false,
+  isStopping = false,
   pendingDraftMessage = null,
   onStopStreaming,
   onOpenMobileSidebar,
@@ -146,6 +148,7 @@ export function WorkspaceCanvas({
     !pendingDraftMessage &&
     activeTraceSteps.length === 0 &&
     !streamingReplyText;
+  const effectiveStopping = Boolean(isStopping || activeThread?.run_status === "stopping");
   const isReadOnly = Boolean(activeThread?.read_only_reason);
 
   const handleCopyMessage = async (msgId: string, text: string) => {
@@ -524,6 +527,11 @@ export function WorkspaceCanvas({
           )}
 
           <div className="ws-composer-wrap">
+            {sendingMessage && effectiveStopping && (
+              <div className="ws-stopping-banner" data-testid="workspace-stopping-banner">
+                <span>正在停止…，正在等待后台收尾并保存当前进度</span>
+              </div>
+            )}
             <form ref={formRef} className="ws-composer-pill" onSubmit={handleSubmit}>
               <label htmlFor="workspace-composer-input" className="ws-sr-only">
                 输入工作指令或问题
@@ -556,10 +564,12 @@ export function WorkspaceCanvas({
               {sendingMessage && onStopStreaming ? (
                 <button
                   type="button"
-                  className="ws-send-circle is-stop"
+                  className={`ws-send-circle is-stop ${effectiveStopping ? "is-stopping" : ""}`}
                   data-testid="workspace-composer-stop"
                   onClick={onStopStreaming}
-                  aria-label="停止生成"
+                  disabled={effectiveStopping}
+                  aria-label={effectiveStopping ? "正在停止…" : "停止生成"}
+                  title={effectiveStopping ? "正在停止…" : "停止生成"}
                 >
                   <Square size={12} fill="currentColor" />
                 </button>

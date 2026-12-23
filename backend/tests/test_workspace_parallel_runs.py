@@ -487,8 +487,16 @@ async def test_reconnect_replays_steps_and_partial_text_then_streams_live_comple
         assert done_evt["thread"]["is_running"] is False
         assert len(all_delta) > len(replayed_delta)
 
-        # 已结束后再调重连接口返回 404
-        gone = await client.get(f"/api/v1/workspace/threads/{thread_id}/run/stream")
+        # 已结束后保留期内再调重连接口直接返回终态 done 帧而非 404
+        retained = await client.get(f"/api/v1/workspace/threads/{thread_id}/run/stream")
+        assert retained.status_code == 200
+        assert "id: " in retained.text
+        assert '"type": "done"' in retained.text
+
+        # 无任何运行记录的会话调用重连接口返回 404
+        empty_resp = await client.post("/api/v1/workspace/threads", json={"title": "无运行记录"})
+        empty_tid = str(empty_resp.json()["id"])
+        gone = await client.get(f"/api/v1/workspace/threads/{empty_tid}/run/stream")
         assert gone.status_code == 404
 
 

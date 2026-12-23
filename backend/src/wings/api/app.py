@@ -300,6 +300,9 @@ def create_app(
             delta_flush_interval_seconds=effective_settings.run_delta_flush_interval_ms / 1000.0,
             delta_flush_min_chars=effective_settings.run_delta_flush_min_chars,
             heartbeat_interval_seconds=effective_settings.run_heartbeat_interval_seconds,
+            heartbeat_timeout_seconds=effective_settings.run_heartbeat_timeout_seconds,
+            event_retention_seconds=effective_settings.run_stream_events_retention_hours * 3600.0,
+            stop_wait_timeout_seconds=effective_settings.run_stop_wait_timeout_seconds,
             listen_poll_interval_seconds=effective_poll_interval,
         )
 

@@ -45,9 +45,10 @@ export interface ConsumeSseOptions {
   url: string;
   method: "GET" | "POST";
   body?: unknown;
+  lastEventId?: string | null;
   signal?: AbortSignal;
   onUnauthorized?: () => void;
-  onEvent: (event: SseEventEnvelope) => void;
+  onEvent: (event: SseEventEnvelope, eventId?: string) => void;
   onError?: (message: string, status?: number) => void;
 }
 
@@ -55,6 +56,9 @@ export async function consumeSseStream(options: ConsumeSseOptions): Promise<bool
   const headers: Record<string, string> = {
     Accept: "text/event-stream",
   };
+  if (options.lastEventId) {
+    headers["Last-Event-ID"] = options.lastEventId;
+  }
   let serializedBody: string | undefined;
   if (options.method === "POST") {
     headers["Content-Type"] = "application/json";
@@ -100,21 +104,36 @@ export async function consumeSseStream(options: ConsumeSseOptions): Promise<bool
 
   const dispatchFrame = (frameText: string) => {
     const lines = frameText.split(/\r?\n/);
+    let frameId: string | undefined;
+    const dataParts: string[] = [];
     for (const rawLine of lines) {
       const line = rawLine.trim();
-      if (!line || line.startsWith(":") || !line.startsWith("data:")) {
+      if (!line || line.startsWith(":")) {
         continue;
       }
-      const jsonText = line.slice(5).trim();
-      if (!jsonText) {
+      if (line.startsWith("id:")) {
+        const candidate = line.slice(3).trim();
+        if (candidate && !candidate.includes("\0")) {
+          frameId = candidate;
+        }
         continue;
       }
-      try {
-        const evt = JSON.parse(jsonText) as SseEventEnvelope;
-        options.onEvent(evt);
-      } catch {
-        // 忽略不完整的 SSE 数据片段
+      if (line.startsWith("data:")) {
+        dataParts.push(line.slice(5).trim());
       }
+    }
+    if (dataParts.length === 0) {
+      return;
+    }
+    const jsonText = dataParts.join("\n");
+    if (!jsonText) {
+      return;
+    }
+    try {
+      const evt = JSON.parse(jsonText) as SseEventEnvelope;
+      options.onEvent(evt, frameId);
+    } catch {
+      // 忽略不完整的 SSE 数据片段
     }
   };
 

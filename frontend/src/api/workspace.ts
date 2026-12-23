@@ -8,6 +8,7 @@ import {
 } from "./sse";
 
 export type WorkThreadSummary = components["schemas"]["WorkThreadSummary"];
+export type WorkThreadRunStatus = WorkThreadSummary["run_status"];
 export type WorkThreadListResponse = components["schemas"]["WorkThreadListResponse"];
 export type WorkThreadDetail = components["schemas"]["WorkThreadDetail"];
 export type WorkThreadMessageView = components["schemas"]["WorkThreadMessageView"];
@@ -211,6 +212,7 @@ export async function confirmThreadAction(
 }
 
 export interface ThreadStreamHandlers {
+  onEventId?: (eventId: string) => void;
   onProgress?: (text: string, meta?: ProgressMeta) => void;
   onDelta?: (chunk: string) => void;
   onDone?: (thread: WorkThreadDetail) => void;
@@ -270,7 +272,10 @@ export async function streamThreadMessage(
     signal: handlers.signal,
     onUnauthorized: handlers.onUnauthorized,
     onError: handlers.onError,
-    onEvent: (evt) => {
+    onEvent: (evt, eventId) => {
+      if (eventId) {
+        handlers.onEventId?.(eventId);
+      }
       if (
         dispatchWorkspaceSseEvent(evt, {
           onProgress: handlers.onProgress,
@@ -287,6 +292,7 @@ export async function streamThreadMessage(
 }
 
 export interface NewThreadStreamHandlers {
+  onEventId?: (eventId: string) => void;
   onThreadCreated?: (info: { threadId: string; title: string }) => void;
   onProgress?: (text: string, meta?: ProgressMeta) => void;
   onDelta?: (chunk: string) => void;
@@ -308,7 +314,10 @@ export async function streamNewThreadMessage(
     signal: handlers.signal,
     onUnauthorized: handlers.onUnauthorized,
     onError: handlers.onError,
-    onEvent: (evt) => {
+    onEvent: (evt, eventId) => {
+      if (eventId) {
+        handlers.onEventId?.(eventId);
+      }
       if (
         evt.type === "thread_created" &&
         typeof evt.thread_id === "string" &&
@@ -357,6 +366,8 @@ export async function consumeThreadProgress(
 }
 
 export interface ReconnectRunStreamHandlers {
+  lastEventId?: string | null;
+  onEventId?: (eventId: string) => void;
   onProgress?: (text: string, meta?: ProgressMeta) => void;
   onDelta?: (chunk: string) => void;
   onDone?: (thread: WorkThreadDetail, copilotDraft: CopilotDraftPayload | null, stopped: boolean) => void;
@@ -373,10 +384,14 @@ export async function reconnectThreadRunStream(
   await consumeSseStream({
     url: `/api/v1/workspace/threads/${encodeURIComponent(threadId)}/run/stream`,
     method: "GET",
+    lastEventId: handlers.lastEventId,
     signal: handlers.signal,
     onUnauthorized: handlers.onUnauthorized,
     onError: (msg, status) => handlers.onError?.(msg, status),
-    onEvent: (evt) => {
+    onEvent: (evt, eventId) => {
+      if (eventId) {
+        handlers.onEventId?.(eventId);
+      }
       if (dispatchWorkspaceSseEvent(evt, handlers)) {
         receivedDone = true;
       }
