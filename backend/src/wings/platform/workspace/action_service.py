@@ -49,12 +49,14 @@ from wings.platform.workspace.run_runtime import (
     InMemoryThreadRunRuntime,
     ThreadRunHandle,
     ThreadRunRuntime,
+    placeholder_for_finish_reason,
     stream_run_envelopes_sse,
 )
 from wings.platform.workspace.schemas import (
     ConfirmWorkThreadRequest,
     SendThreadMessageRequest,
     ThreadCommandResult,
+    TraceFinishReason,
     WorkspaceThreadMutationResponse,
     WorkThreadDetail,
 )
@@ -704,17 +706,19 @@ class WorkspaceActionService:
         )
         return WorkspaceThreadMutationResponse(thread=refreshed)
 
-    async def _persist_thread_command_stopped_turn(
+    async def _persist_thread_command_interrupted_turn(
         self,
         *,
         staff: StaffPrincipal,
         prepared: _PreparedThreadCommand,
         run: ThreadRunHandle,
+        finish_reason: TraceFinishReason = "stopped",
     ) -> dict[str, Any]:
-        """显式停止业务事项指令时，以独立短事务落盘半截回复与 `stopped` 终态轨迹。"""
+        """停止或重启排水中断业务事项指令时，独立短事务落盘半截回复与终态轨迹。"""
         now = datetime.now(tz=UTC)
-        partial_text = run.redacted_partial_text() or _STOPPED_EMPTY_PLACEHOLDER
-        trace_json = run.build_trace_json(finish_reason="stopped")
+        placeholder = placeholder_for_finish_reason(finish_reason)
+        partial_text = run.redacted_partial_text() or placeholder
+        trace_json = run.build_trace_json(finish_reason=finish_reason)
 
         async with self._session_factory() as session, session.begin():
             wt = (
@@ -747,12 +751,16 @@ class WorkspaceActionService:
         refreshed = await self._workspace_service().get_thread_detail(
             staff=staff, thread_id=prepared.canonical_thread_id
         )
-        return {
+        is_stopped = finish_reason == "stopped"
+        event: dict[str, Any] = {
             "type": "done",
-            "stopped": True,
-            "finish_reason": "stopped",
+            "stopped": is_stopped,
+            "finish_reason": finish_reason,
             "thread": refreshed.model_dump(mode="json"),
         }
+        if not is_stopped:
+            event["interrupted"] = True
+        return event
 
     async def send_thread_message(
         self,
@@ -912,29 +920,35 @@ class WorkspaceActionService:
                         }
                     )
                 except asyncio.CancelledError:
-                    if run.stop_requested:
+                    if run.stop_requested or run.draining_cancelled:
+                        interrupt_reason: TraceFinishReason = (
+                            "stopped" if run.stop_requested else "interrupted_by_restart"
+                        )
+                        run.terminal_status = interrupt_reason
                         try:
                             await asyncio.shield(run.flush_deltas())
-                            stopped_evt = await asyncio.shield(
-                                self._persist_thread_command_stopped_turn(
+                            interrupted_evt = await asyncio.shield(
+                                self._persist_thread_command_interrupted_turn(
                                     staff=staff,
                                     prepared=prepared,
                                     run=run,
+                                    finish_reason=interrupt_reason,
                                 )
                             )
-                            await asyncio.shield(run.emit_event(stopped_evt))
+                            await asyncio.shield(run.emit_event(interrupted_evt))
                         except Exception:
                             logger.exception(
-                                "Failed to persist stopped command turn for thread %s",
+                                "Failed to persist %s command turn for thread %s",
+                                interrupt_reason,
                                 canonical_thread_id,
                             )
+                            err_msg = (
+                                "停止生成后保存进度失败，请刷新确认"
+                                if interrupt_reason == "stopped"
+                                else "服务更新重启时保存进度失败，请刷新确认"
+                            )
                             await asyncio.shield(
-                                run.emit_event(
-                                    {
-                                        "type": "error",
-                                        "message": "停止生成后保存进度失败，请刷新确认",
-                                    }
-                                )
+                                run.emit_event({"type": "error", "message": err_msg})
                             )
                     raise
                 except WingsError as exc:

@@ -1547,7 +1547,7 @@ export interface components {
              * @default completed
              * @enum {string}
              */
-            finish_reason: "completed" | "stopped";
+            finish_reason: "completed" | "stopped" | "interrupted_by_restart" | "worker_crashed";
             /** Steps */
             steps?: components["schemas"]["WorkThreadTraceStep"][];
         };

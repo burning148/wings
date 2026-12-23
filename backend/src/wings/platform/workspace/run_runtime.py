@@ -25,6 +25,7 @@ from sqlalchemy import and_, case, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from wings.delivery_and_audit import DeliveryAuditRepository
 from wings.platform.agent_runtime.ag_ui import DEFAULT_KEEPALIVE_SECONDS, format_sse_frame
 from wings.platform.agent_runtime.checkpointer import to_libpq_dsn
 from wings.platform.workspace.models import (
@@ -42,6 +43,7 @@ from wings.shared import (
     AuthorizationError,
     EntityNotFoundError,
     IdempotencyConflictError,
+    IdempotencyKey,
     PiiRedactor,
     TooManyRequestsError,
 )
@@ -55,11 +57,58 @@ DEFAULT_DELTA_FLUSH_INTERVAL_SECONDS = 0.2
 DEFAULT_DELTA_FLUSH_MIN_CHARS = 128
 DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 10.0
 DEFAULT_HEARTBEAT_TIMEOUT_SECONDS = 45.0
+DEFAULT_DRAIN_GRACE_SECONDS = 25.0
+DEFAULT_ORPHAN_SWEEP_INTERVAL_SECONDS = 15.0
 DEFAULT_EVENT_RETENTION_SECONDS = 24 * 3600.0
 DEFAULT_STOP_WAIT_TIMEOUT_SECONDS = 10.0
 DEFAULT_LISTEN_POLL_INTERVAL_SECONDS = 0.5
+_DRAIN_CANCEL_CLEANUP_SECONDS = 5.0
 LISTEN_BACKOFF_SCHEDULE_SECONDS: tuple[float, ...] = (1.0, 2.0, 5.0, 10.0)
 STOPPED_EMPTY_PLACEHOLDER = "（已停止生成）"
+RESTART_INTERRUPTED_EMPTY_PLACEHOLDER = (
+    "（服务更新重启，本次回复已暂停，可点击「重试 / 继续」恢复推进对话）"
+)
+WORKER_CRASHED_EMPTY_PLACEHOLDER = (
+    "（后台处理意外中断，已保留当前进度，可点击「重试 / 继续」恢复推进对话）"
+)
+
+
+def placeholder_for_finish_reason(finish_reason: TraceFinishReason) -> str:
+    """返回指定中断终态在无已输出正文时的柔和中文占位文案。"""
+    if finish_reason == "interrupted_by_restart":
+        return RESTART_INTERRUPTED_EMPTY_PLACEHOLDER
+    if finish_reason == "worker_crashed":
+        return WORKER_CRASHED_EMPTY_PLACEHOLDER
+    return STOPPED_EMPTY_PLACEHOLDER
+
+
+def fallback_step_for_finish_reason(finish_reason: TraceFinishReason) -> dict[str, Any] | None:
+    """返回中断终态尚无任何步骤记录时的业务可读兜底轨迹步骤。"""
+    if finish_reason == "stopped":
+        return {
+            "id": "stopped",
+            "label": "已停止生成",
+            "status": "done",
+            "kind": "thinking",
+            "detail": None,
+        }
+    if finish_reason == "interrupted_by_restart":
+        return {
+            "id": "interrupted_by_restart",
+            "label": "服务更新重启，已暂停生成",
+            "status": "done",
+            "kind": "thinking",
+            "detail": None,
+        }
+    if finish_reason == "worker_crashed":
+        return {
+            "id": "worker_crashed",
+            "label": "后台处理意外中断",
+            "status": "done",
+            "kind": "thinking",
+            "detail": None,
+        }
+    return None
 
 RUN_EVENTS_NOTIFY_CHANNEL = "wings_run_events"
 RUN_CANCEL_NOTIFY_CHANNEL = "wings_run_cancel"
@@ -213,20 +262,14 @@ def extract_progress_from_events(
         if raw_text
         else ""
     )
-    if not redacted_text and finish_reason == "stopped":
-        redacted_text = STOPPED_EMPTY_PLACEHOLDER
+    if not redacted_text and finish_reason != "completed":
+        redacted_text = placeholder_for_finish_reason(finish_reason)
 
     steps = collector.steps
-    if finish_reason == "stopped" and not steps:
-        steps = [
-            {
-                "id": "stopped",
-                "label": "已停止生成",
-                "status": "done",
-                "kind": "thinking",
-                "detail": None,
-            }
-        ]
+    if finish_reason != "completed" and not steps:
+        fallback_step = fallback_step_for_finish_reason(finish_reason)
+        if fallback_step is not None:
+            steps = [fallback_step]
     duration = max(0.0, (finished_at - started_at).total_seconds())
     trace_json = sanitize_trace_for_persistence(
         steps,
@@ -268,6 +311,16 @@ class RunLeaseSnapshot:
     created_at: datetime
     updated_at: datetime
     finished_at: datetime | None
+
+
+@dataclass(frozen=True)
+class OrphanSweepReport:
+    """单次孤儿运行巡检回收的统计报告。"""
+
+    expired_reserved: int
+    reclaimed_crashed: int
+    reclaimed_stopped: int
+    reclaimed_run_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -497,16 +550,10 @@ class ThreadRunHandle:
     ) -> dict[str, Any] | None:
         """将当前已采集步骤脱敏序列化为可落盘的 `trace_json`。"""
         steps = self.trace_collector.steps
-        if finish_reason == "stopped" and not steps:
-            steps = [
-                {
-                    "id": "stopped",
-                    "label": "已停止生成",
-                    "status": "done",
-                    "kind": "thinking",
-                    "detail": None,
-                }
-            ]
+        if finish_reason != "completed" and not steps:
+            fallback_step = fallback_step_for_finish_reason(finish_reason)
+            if fallback_step is not None:
+                steps = [fallback_step]
         return sanitize_trace_for_persistence(
             steps,
             duration_seconds=self.trace_collector.elapsed_seconds(),
@@ -1013,22 +1060,38 @@ class InMemoryThreadRunRuntime:
             )
         return True
 
-    async def drain_or_cancel(self, *, timeout_seconds: float = 5.0) -> None:
+    async def drain_or_cancel(
+        self, *, timeout_seconds: float = DEFAULT_DRAIN_GRACE_SECONDS
+    ) -> None:
         active_handles = [state.handle for state in list(self._runs.values())]
         if not active_handles:
             return
-        pending: list[asyncio.Task[None]] = []
-        for handle in active_handles:
-            handle.stop_requested = False
-            handle.draining_cancelled = True
-            if handle.task is not None and not handle.task.done():
-                handle.task.cancel()
-                pending.append(handle.task)
+        pending = {
+            handle.task
+            for handle in active_handles
+            if handle.task is not None and not handle.task.done()
+        }
+        # 阶段 1：宽限期内优先等待活跃运行自然完成
+        if pending and timeout_seconds > 0:
+            _done, pending = await asyncio.wait(pending, timeout=timeout_seconds)
+
+        # 阶段 2：宽限期届满仍未结束的本地运行执行协作取消
         if pending:
+            still_running_handles = [
+                handle
+                for handle in active_handles
+                if handle.task in pending and not handle.finished
+            ]
+            for handle in still_running_handles:
+                handle.stop_requested = False
+                handle.draining_cancelled = True
+                handle.terminal_status = "interrupted_by_restart"
+                if handle.task is not None and not handle.task.done():
+                    handle.task.cancel()
             try:
                 await asyncio.wait_for(
                     asyncio.gather(*pending, return_exceptions=True),
-                    timeout=timeout_seconds,
+                    timeout=_DRAIN_CANCEL_CLEANUP_SECONDS,
                 )
             except TimeoutError:
                 logger.warning("Timed out draining %d in-memory workspace runs", len(pending))
@@ -2053,17 +2116,18 @@ class PostgresThreadRunRuntime:
         envelopes, _ = await self._fetch_events_after(run_id=run_id, after_seq=after_seq)
         return envelopes
 
-    async def _reclaim_dead_run_as_stopped(
+    async def _reclaim_dead_run(
         self,
         *,
         run_id: str,
         thread_id: str,
+        force_stopped: bool = False,
         on_orphan_reclaimed: Callable[[str], Awaitable[dict[str, Any] | None]] | None = None,
-    ) -> bool:
-        """在宿主心跳超时判定死亡时，原子认领租约并就地提取脱敏进度固化为 `stopped`。"""
+    ) -> TraceFinishReason | None:
+        """在宿主心跳超时判定死亡时，原子认领租约并提取脱敏进度固化终态与审计事件。"""
         now = self._clock()
         cutoff = now - timedelta(seconds=self._heartbeat_timeout_seconds)
-        reclaimed = False
+        final_reason: TraceFinishReason | None = None
 
         async with self._session_factory() as session, session.begin():
             row = (
@@ -2078,11 +2142,17 @@ class PostgresThreadRunRuntime:
                 )
             ).scalar_one_or_none()
             if row is None:
-                return False
+                return None
 
-            reclaimed = True
-            row.status = "stopped"
-            row.cancel_requested = True
+            is_stopped = force_stopped or bool(row.cancel_requested)
+            final_reason = "stopped" if is_stopped else "worker_crashed"
+            dead_worker_id = row.worker_id
+            owner_staff_id = row.staff_id
+            original_heartbeat_at = row.heartbeat_at
+
+            row.status = final_reason
+            if is_stopped:
+                row.cancel_requested = True
             row.updated_at = now
             row.finished_at = now
 
@@ -2106,6 +2176,10 @@ class PostgresThreadRunRuntime:
                 )
                 for r in event_rows
             ]
+            has_partial_text = any(
+                env.event_type == "delta" and bool(str(env.payload.get("text") or "").strip())
+                for env in envelopes
+            )
             raw_known = (row.metadata_json or {}).get("known_names")
             known_names = (
                 tuple(str(n) for n in raw_known if isinstance(n, str))
@@ -2116,7 +2190,7 @@ class PostgresThreadRunRuntime:
                 envelopes,
                 started_at=row.created_at,
                 finished_at=now,
-                finish_reason="stopped",
+                finish_reason=final_reason,
                 known_names=known_names,
             )
 
@@ -2165,10 +2239,55 @@ class PostgresThreadRunRuntime:
                         )
                     )
 
-        if not reclaimed:
-            return False
+            # 仅崩溃中断（非人工显式停止）追加不可变审计事件留痕，且与租约回收同事务幂等落盘
+            if final_reason == "worker_crashed":
+                audit_entity_type = (
+                    wt.entity_type
+                    if wt is not None and wt.entity_type in ("Ticket", "ComplianceReview")
+                    else "WorkThread"
+                )
+                audit_entity_id = (
+                    wt.entity_id
+                    if wt is not None
+                    and wt.entity_type in ("Ticket", "ComplianceReview")
+                    and wt.entity_id
+                    else thread_id
+                )
+                step_count = len((trace_json or {}).get("steps") or [])
+                await DeliveryAuditRepository().append_audit_event(
+                    session,
+                    entity_type=audit_entity_type,
+                    entity_id=audit_entity_id,
+                    turn_no=0,
+                    event_type="run_worker_crashed",
+                    actor_role=None,
+                    high_signal_tag="worker_crashed",
+                    payload={
+                        "run_id": run_id,
+                        "thread_id": thread_id,
+                        "staff_id": owner_staff_id,
+                        "dead_worker_id": dead_worker_id,
+                        "finish_reason": "worker_crashed",
+                        "heartbeat_at": original_heartbeat_at.isoformat(),
+                        "reclaimed_at": now.isoformat(),
+                        "reclaimed_by_worker_id": self._worker_id,
+                        "has_partial_text": has_partial_text,
+                        "step_count": step_count,
+                    },
+                    idempotency_key=IdempotencyKey(
+                        entity_type=audit_entity_type,
+                        entity_id=audit_entity_id,
+                        turn_no=0,
+                        action_type=f"worker_crashed_{run_id}",
+                    ),
+                    known_names=known_names,
+                    created_at=now,
+                )
 
-        # 提交认领与消息固化后，追加完整终态 done 事件并门铃通知其他订阅者
+        if final_reason is None:
+            return None
+
+        # 提交认领、消息固化与审计事件后，追加完整终态 done 事件并门铃通知其他订阅者
         done_payload: dict[str, Any] | None = None
         if on_orphan_reclaimed is not None:
             with contextlib.suppress(Exception):
@@ -2176,10 +2295,12 @@ class PostgresThreadRunRuntime:
         if done_payload is None:
             done_payload = {
                 "type": "done",
-                "stopped": True,
-                "finish_reason": "stopped",
+                "stopped": final_reason == "stopped",
+                "finish_reason": final_reason,
                 "thread_id": thread_id,
             }
+            if final_reason != "stopped":
+                done_payload["interrupted"] = True
         async with self._session_factory() as session, session.begin():
             await self._insert_event_in_tx(
                 session,
@@ -2190,7 +2311,99 @@ class PostgresThreadRunRuntime:
                 now=now,
             )
         self._waiters.notify(run_id)
-        return True
+        return final_reason
+
+    async def _reclaim_dead_run_as_stopped(
+        self,
+        *,
+        run_id: str,
+        thread_id: str,
+        on_orphan_reclaimed: Callable[[str], Awaitable[dict[str, Any] | None]] | None = None,
+    ) -> bool:
+        """在宿主心跳超时判定死亡时，原子认领租约并就地提取脱敏进度固化为 `stopped`。"""
+        outcome = await self._reclaim_dead_run(
+            run_id=run_id,
+            thread_id=thread_id,
+            force_stopped=True,
+            on_orphan_reclaimed=on_orphan_reclaimed,
+        )
+        return outcome is not None
+
+    async def reclaim_orphan_runs(self) -> OrphanSweepReport:
+        """扫描过期 `reserved` 行与心跳超时的活跃租约，原子回收并记录审计事件。"""
+        now = self._clock()
+        cutoff = now - timedelta(seconds=self._heartbeat_timeout_seconds)
+
+        # 步骤 1：清理超时未启动的预占槽位（reserved -> failed）
+        expired_reserved = 0
+        async with self._session_factory() as session, session.begin():
+            expired_result = await session.execute(
+                update(ActiveThreadRunRecord)
+                .where(
+                    ActiveThreadRunRecord.status == "reserved",
+                    ActiveThreadRunRecord.reserved_until.is_not(None),
+                    ActiveThreadRunRecord.reserved_until <= now,
+                )
+                .values(status="failed", updated_at=now, finished_at=now)
+                .returning(ActiveThreadRunRecord.run_id)
+            )
+            expired_reserved = len(expired_result.all())
+
+        # 步骤 2：找出全部心跳超时的 running / cancelling 孤儿租约
+        async with self._session_factory() as session:
+            candidates = (
+                await session.execute(
+                    select(
+                        ActiveThreadRunRecord.run_id,
+                        ActiveThreadRunRecord.thread_id,
+                    )
+                    .where(
+                        ActiveThreadRunRecord.status.in_(("running", "cancelling")),
+                        ActiveThreadRunRecord.heartbeat_at <= cutoff,
+                    )
+                    .order_by(ActiveThreadRunRecord.heartbeat_at.asc())
+                )
+            ).all()
+
+        reclaimed_crashed = 0
+        reclaimed_stopped = 0
+        reclaimed_ids: list[str] = []
+        for run_id, thread_id in candidates:
+            try:
+                outcome = await self._reclaim_dead_run(
+                    run_id=str(run_id),
+                    thread_id=str(thread_id),
+                    force_stopped=False,
+                )
+            except Exception:
+                logger.exception(
+                    "Failed to reclaim orphan run run_id=%s thread_id=%s",
+                    run_id,
+                    thread_id,
+                )
+                continue
+            if outcome == "worker_crashed":
+                reclaimed_crashed += 1
+                reclaimed_ids.append(str(run_id))
+            elif outcome == "stopped":
+                reclaimed_stopped += 1
+                reclaimed_ids.append(str(run_id))
+
+        if expired_reserved or reclaimed_crashed or reclaimed_stopped:
+            logger.warning(
+                "orphan_run_sweep_completed expired_reserved=%d reclaimed_crashed=%d "
+                "reclaimed_stopped=%d worker=%s",
+                expired_reserved,
+                reclaimed_crashed,
+                reclaimed_stopped,
+                self._worker_id,
+            )
+        return OrphanSweepReport(
+            expired_reserved=expired_reserved,
+            reclaimed_crashed=reclaimed_crashed,
+            reclaimed_stopped=reclaimed_stopped,
+            reclaimed_run_ids=tuple(reclaimed_ids),
+        )
 
     async def request_stop(
         self,
@@ -2326,26 +2539,175 @@ class PostgresThreadRunRuntime:
         finally:
             self._waiters.unregister(run_id, wait_evt)
 
-    async def drain_or_cancel(self, *, timeout_seconds: float = 5.0) -> None:
+    async def _persist_missing_interrupted_message_and_done(
+        self,
+        *,
+        handle: ThreadRunHandle,
+        finish_reason: TraceFinishReason,
+    ) -> None:
+        """排水超窗但业务协程未完成自行收尾时，幂等固化脱敏进度与终态 `done` 事件。"""
+        now = self._clock()
+        should_emit_done = False
+        async with self._session_factory() as session, session.begin():
+            row = (
+                await session.execute(
+                    select(ActiveThreadRunRecord)
+                    .where(ActiveThreadRunRecord.run_id == handle.run_id)
+                    .with_for_update()
+                )
+            ).scalar_one_or_none()
+            if row is not None and row.status in ACTIVE_RUN_STATUSES:
+                row.status = finish_reason
+                row.updated_at = now
+                row.finished_at = now
+
+            event_rows = (
+                (
+                    await session.execute(
+                        select(RunStreamEventRecord)
+                        .where(RunStreamEventRecord.run_id == handle.run_id)
+                        .order_by(RunStreamEventRecord.seq.asc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            has_terminal = any(r.event_type in TERMINAL_EVENT_TYPES for r in event_rows)
+            if not has_terminal:
+                should_emit_done = True
+                envelopes = [
+                    RunStreamEnvelope(
+                        run_id=r.run_id,
+                        seq=r.seq,
+                        event_type=r.event_type,  # type: ignore[arg-type]
+                        payload=dict(r.payload_json),
+                    )
+                    for r in event_rows
+                ]
+                started_at = row.created_at if row is not None else handle.started_at
+                partial_text, trace_json = extract_progress_from_events(
+                    envelopes,
+                    started_at=started_at,
+                    finished_at=now,
+                    finish_reason=finish_reason,
+                    known_names=handle.known_names,
+                )
+                if not partial_text:
+                    partial_text = placeholder_for_finish_reason(finish_reason)
+                wt = (
+                    await session.execute(
+                        select(WorkThread)
+                        .where(WorkThread.id == handle.thread_id)
+                        .with_for_update()
+                    )
+                ).scalar_one_or_none()
+                if wt is not None:
+                    already_replied = False
+                    if handle.user_message_id:
+                        user_msg_ts = (
+                            await session.execute(
+                                select(WorkThreadMessage.created_at).where(
+                                    WorkThreadMessage.id == handle.user_message_id
+                                )
+                            )
+                        ).scalar_one_or_none()
+                        if user_msg_ts is not None:
+                            existing_ai = (
+                                await session.execute(
+                                    select(WorkThreadMessage.id)
+                                    .where(
+                                        WorkThreadMessage.thread_id == handle.thread_id,
+                                        WorkThreadMessage.sender_type == "ai",
+                                        WorkThreadMessage.created_at >= user_msg_ts,
+                                    )
+                                    .limit(1)
+                                )
+                            ).first()
+                            already_replied = existing_ai is not None
+                    if not already_replied:
+                        wt.updated_at = now
+                        session.add(
+                            WorkThreadMessage(
+                                id=f"WTM-{uuid.uuid4().hex[:12]}",
+                                thread_id=handle.thread_id,
+                                sender_type="ai",
+                                sender_name="Wings 助手",
+                                content=partial_text,
+                                fact_card_json=None,
+                                evidence_json=None,
+                                action_confirm_json=None,
+                                trace_json=trace_json,
+                                created_at=now,
+                            )
+                        )
+                done_payload: dict[str, Any] = {
+                    "type": "done",
+                    "stopped": finish_reason == "stopped",
+                    "finish_reason": finish_reason,
+                    "thread_id": handle.thread_id,
+                }
+                if finish_reason != "stopped":
+                    done_payload["interrupted"] = True
+                await self._insert_event_in_tx(
+                    session,
+                    run_id=handle.run_id,
+                    thread_id=handle.thread_id,
+                    event_type="done",
+                    payload=done_payload,
+                    now=now,
+                )
+        if should_emit_done:
+            self._waiters.notify(handle.run_id)
+
+    async def drain_or_cancel(
+        self, *, timeout_seconds: float = DEFAULT_DRAIN_GRACE_SECONDS
+    ) -> None:
         active_handles = list(self._local_runs.values())
         if not active_handles:
             return
-        pending: list[asyncio.Task[None]] = []
-        for handle in active_handles:
-            handle.stop_requested = False
-            handle.draining_cancelled = True
-            if handle.task is not None and not handle.task.done():
-                handle.task.cancel()
-                pending.append(handle.task)
+        pending = {
+            handle.task
+            for handle in active_handles
+            if handle.task is not None and not handle.task.done()
+        }
+        # 阶段 1：宽限期内优先等待本地活跃运行自然收尾并正常落盘 completed
+        if pending and timeout_seconds > 0:
+            _done, pending = await asyncio.wait(pending, timeout=timeout_seconds)
+
+        # 阶段 2：宽限期届满仍未结束的运行执行协作取消，等待落盘 interrupted_by_restart
+        cancelled_handles: list[ThreadRunHandle] = []
         if pending:
+            cancelled_handles = [
+                handle
+                for handle in active_handles
+                if handle.task in pending and not handle.finished
+            ]
+            for handle in cancelled_handles:
+                handle.stop_requested = False
+                handle.draining_cancelled = True
+                handle.terminal_status = "interrupted_by_restart"
+                if handle.task is not None and not handle.task.done():
+                    handle.task.cancel()
             try:
                 await asyncio.wait_for(
                     asyncio.gather(*pending, return_exceptions=True),
-                    timeout=timeout_seconds,
+                    timeout=_DRAIN_CANCEL_CLEANUP_SECONDS,
                 )
             except TimeoutError:
                 logger.warning("Timed out draining %d postgres workspace runs", len(pending))
-        for handle in active_handles:
+
+        for handle in cancelled_handles:
+            with contextlib.suppress(Exception):
+                await asyncio.shield(handle.flush_deltas())
             if not handle.finished:
-                await self._finalize_run_record(handle, "interrupted_by_restart")
+                await self._persist_missing_interrupted_message_and_done(
+                    handle=handle,
+                    finish_reason="interrupted_by_restart",
+                )
                 self._finish_local_handle(handle)
+            else:
+                # 若业务协程未自行写入终态 done 事件（如离线测试简易协程），在此兜底补齐
+                await self._persist_missing_interrupted_message_and_done(
+                    handle=handle,
+                    finish_reason="interrupted_by_restart",
+                )
