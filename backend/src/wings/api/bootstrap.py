@@ -6,9 +6,10 @@ import argparse
 import asyncio
 import os
 import sys
+import time
 from collections.abc import MutableMapping, Sequence
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import psycopg
 import uvicorn
@@ -16,8 +17,10 @@ from alembic import command
 from alembic.config import Config
 
 from wings.api.app import create_app
-from wings.api.config import AppSettings
+from wings.api.config import AppRole, AppSettings
+from wings.api.worker import run_worker_runtime
 from wings.compliance_knowledge import sync_compliance_rules_sync
+from wings.platform.agent_runtime import ensure_langgraph_checkpointer_setup_sync
 from wings.platform.workspace import ensure_default_staff_accounts_sync
 
 ALEMBIC_MIGRATION_LOCK_ID: int = 7_914_623_001
@@ -72,6 +75,32 @@ def to_sqlalchemy_psycopg_url(database_url: str) -> str:
     return database_url
 
 
+def _acquire_advisory_lock(
+    conn: psycopg.Connection[tuple[Any, ...]],
+    lock_id: int,
+    *,
+    timeout_seconds: float = 120.0,
+    poll_interval_seconds: float = 0.05,
+) -> None:
+    """使用非阻塞 pg_try_advisory_lock 轮询抢锁，避免等待方持有 virtualxid。
+
+    langgraph PostgresSaver.setup() 会执行 CREATE INDEX CONCURRENTLY，
+    若其他并发进程阻塞在 pg_advisory_lock() 上持有活跃事务 virtualxid，
+    会与建索引操作形成三方死锁。轮询并在 autocommit 下休眠可使等待连接保持 idle。
+    """
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        row = conn.execute("SELECT pg_try_advisory_lock(%s)", (lock_id,)).fetchone()
+        if row is not None and bool(row[0]):
+            return
+        if time.monotonic() >= deadline:
+            raise TimeoutError(
+                f"Timed out after {timeout_seconds:.1f}s waiting for "
+                f"migration advisory lock {lock_id}"
+            )
+        time.sleep(poll_interval_seconds)
+
+
 def run_serialized_migrations(
     database_url: str,
     *,
@@ -79,19 +108,23 @@ def run_serialized_migrations(
     config_dir: Path | None = None,
     sync_rules: bool = True,
     seed_staff: bool = True,
+    setup_checkpointer: bool = True,
     lock_id: int = ALEMBIC_MIGRATION_LOCK_ID,
+    lock_timeout_seconds: float = 120.0,
 ) -> None:
-    """获取 PostgreSQL 咨询锁，执行 `alembic upgrade head`、规则同步后释放锁。"""
+    """获取 PostgreSQL 咨询锁，执行 `alembic upgrade head`、规则同步与检查点建表后释放锁。"""
     ini_path = alembic_ini_path or resolve_alembic_ini_path()
     sync_dsn = to_sync_psycopg_dsn(database_url)
     alembic_url = to_sqlalchemy_psycopg_url(database_url)
 
     with psycopg.connect(sync_dsn, autocommit=True) as conn:
-        conn.execute("SELECT pg_advisory_lock(%s)", (lock_id,))
+        _acquire_advisory_lock(conn, lock_id, timeout_seconds=lock_timeout_seconds)
         try:
             alembic_cfg = Config(str(ini_path))
             alembic_cfg.set_main_option("sqlalchemy.url", alembic_url)
             command.upgrade(alembic_cfg, "head")
+            if setup_checkpointer:
+                ensure_langgraph_checkpointer_setup_sync(database_url)
             if sync_rules:
                 sync_compliance_rules_sync(alembic_url, config_dir=config_dir)
             if seed_staff:
@@ -108,21 +141,37 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Run Alembic upgrade head under PostgreSQL Advisory Lock and exit.",
     )
+    parser.add_argument(
+        "--role",
+        choices=("all", "web", "worker"),
+        default=None,
+        help="Runtime role: all (web+worker), web (HTTP/SSE only), or worker (jobs/scheduler).",
+    )
     args = parser.parse_args(argv)
 
     settings = AppSettings()
+    if args.role is not None:
+        role_value: AppRole = args.role
+        settings = settings.model_copy(update={"app_role": role_value})
+        # 确保 uvicorn 派生的子进程继承同一角色配置
+        os.environ["APP_ROLE"] = role_value
+
     run_serialized_migrations(settings.database_url, config_dir=settings.config_dir)
 
     if args.migrate_only:
         return 0
 
-    # 在派生 uvicorn 工作进程前对运行时配置执行快速失败校验
-    create_app(settings)
-
     if sys.platform == "win32":
         # psycopg3 异步模式在 Windows（Python 3.12）上需要 SelectorEventLoop；
         # 设置 loop="none" 可防止 uvicorn 的 asyncio_setup 将其重置为 ProactorEventLoop。
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())  # pyright: ignore[reportDeprecated]
+
+    if settings.app_role == "worker":
+        asyncio.run(run_worker_runtime(settings))
+        return 0
+
+    # 在派生 uvicorn 工作进程前对运行时配置执行快速失败校验
+    create_app(settings)
 
     uvicorn.run(
         "wings.api.app:create_app",

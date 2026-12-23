@@ -12,22 +12,26 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from wings.platform.agent_runtime.ag_ui import (
-    DEFAULT_KEEPALIVE_SECONDS,
-    stream_ag_ui_sse,
-)
+from wings.platform.agent_runtime.ag_ui import DEFAULT_KEEPALIVE_SECONDS
 from wings.platform.agent_runtime.deps import WorkflowDependencies
 from wings.platform.hitl.work_item import WorkItemRegistry
 from wings.platform.workspace.models import WorkThread, WorkThreadMessage
 from wings.platform.workspace.plugin import CopilotTurnRunner
 from wings.platform.workspace.principal import StaffPrincipal
 from wings.platform.workspace.projection import truncate_text
-from wings.platform.workspace.run_manager import ActiveThreadRun, ActiveThreadRunManager
+from wings.platform.workspace.run_runtime import (
+    InMemoryThreadRunRuntime,
+    ThreadRunHandle,
+    ThreadRunRuntime,
+    placeholder_for_finish_reason,
+    stream_run_envelopes_sse,
+)
 from wings.platform.workspace.schemas import (
     CopilotMessageRequest,
     CopilotMessageResponse,
     CopilotTurnResult,
     SendThreadMessageRequest,
+    TraceFinishReason,
 )
 from wings.platform.workspace.service import WorkspaceService
 from wings.platform.workspace.title_service import ThreadTitleService
@@ -66,7 +70,7 @@ class CopilotSessionService:
         get_workflow_deps: Callable[[], WorkflowDependencies],
         copilot_runner: CopilotTurnRunner,
         title_service: ThreadTitleService | None = None,
-        run_manager: ActiveThreadRunManager | None = None,
+        run_runtime: ThreadRunRuntime | None = None,
         keepalive_seconds: float = DEFAULT_KEEPALIVE_SECONDS,
     ) -> None:
         self._session_factory = session_factory
@@ -74,7 +78,7 @@ class CopilotSessionService:
         self._get_workflow_deps = get_workflow_deps
         self._copilot_runner = copilot_runner
         self._title_service = title_service
-        self._run_manager = run_manager or ActiveThreadRunManager()
+        self._run_runtime = run_runtime or InMemoryThreadRunRuntime()
         self._keepalive_seconds = keepalive_seconds
 
     async def _load_validated_copilot_history(
@@ -259,17 +263,19 @@ class CopilotSessionService:
             copilot_draft=turn_result.copilot_draft,
         )
 
-    async def _persist_copilot_stopped_turn(
+    async def _persist_copilot_interrupted_turn(
         self,
         *,
         thread_id: str,
         staff: StaffPrincipal,
-        run: ActiveThreadRun,
+        run: ThreadRunHandle,
+        finish_reason: TraceFinishReason = "stopped",
     ) -> dict[str, Any]:
-        """显式停止时以独立短事务持久化脱敏半截回复与 `stopped` 终态执行轨迹。"""
+        """停止或重启排水中断时以独立短事务持久化脱敏半截回复与终态执行轨迹。"""
         now = datetime.now(tz=UTC)
-        partial_text = run.redacted_partial_text() or _STOPPED_EMPTY_PLACEHOLDER
-        trace_json = run.build_trace_json(finish_reason="stopped")
+        placeholder = placeholder_for_finish_reason(finish_reason)
+        partial_text = run.redacted_partial_text() or placeholder
+        trace_json = run.build_trace_json(finish_reason=finish_reason)
 
         async with self._session_factory() as session, session.begin():
             locked_thread = (
@@ -298,12 +304,16 @@ class CopilotSessionService:
             session_factory=self._session_factory,
             work_item_registry=self._work_item_registry,
         ).get_thread_detail(staff=staff, thread_id=thread_id)
-        return {
+        is_stopped = finish_reason == "stopped"
+        event: dict[str, Any] = {
             "type": "done",
-            "stopped": True,
-            "finish_reason": "stopped",
+            "stopped": is_stopped,
+            "finish_reason": finish_reason,
             "thread": detail.model_dump(mode="json"),
         }
+        if not is_stopped:
+            event["interrupted"] = True
+        return event
 
     async def send_message(
         self,
@@ -343,7 +353,7 @@ class CopilotSessionService:
             trace_json=trace_json,
         )
 
-    def _build_copilot_stream_iterator(
+    async def _build_copilot_stream_iterator(
         self,
         *,
         thread_id: str,
@@ -354,16 +364,17 @@ class CopilotSessionService:
         user_message_id: str,
         initial_event: dict[str, Any] | None = None,
         skip_auto_title: bool = False,
+        sse_slot_held: bool = False,
     ) -> AsyncIterator[str]:
-        async def _runner(run: ActiveThreadRun) -> None:
+        async def _runner(run: ThreadRunHandle) -> None:
             async def _on_progress(text: str) -> None:
-                run.emit_progress(text)
+                await run.emit_progress(text)
 
             async def _on_step(event: dict[str, Any]) -> None:
-                run.emit_step(event)
+                await run.emit_step(event)
 
             async def _on_delta(text: str) -> None:
-                run.emit_delta(text)
+                await run.emit_delta(text)
 
             try:
                 turn_result = await self._copilot_runner(
@@ -387,7 +398,8 @@ class CopilotSessionService:
                     trace_json=trace_json,
                     existing_user_message_id=user_message_id,
                 )
-                run.broadcast(
+                run.terminal_status = "completed"
+                await run.emit_event(
                     {
                         "type": "done",
                         "thread": response_obj.thread.model_dump(mode="json"),
@@ -399,32 +411,44 @@ class CopilotSessionService:
                     }
                 )
             except asyncio.CancelledError:
-                if run.stop_requested:
+                if run.stop_requested or run.draining_cancelled:
+                    interrupt_reason: TraceFinishReason = (
+                        "stopped" if run.stop_requested else "interrupted_by_restart"
+                    )
+                    run.terminal_status = interrupt_reason
                     try:
-                        stopped_evt = await asyncio.shield(
-                            self._persist_copilot_stopped_turn(
+                        await asyncio.shield(run.flush_deltas())
+                        interrupted_evt = await asyncio.shield(
+                            self._persist_copilot_interrupted_turn(
                                 thread_id=thread_id,
                                 staff=staff,
                                 run=run,
+                                finish_reason=interrupt_reason,
                             )
                         )
-                        run.broadcast(stopped_evt)
+                        await asyncio.shield(run.emit_event(interrupted_evt))
                     except Exception:
                         logger.exception(
-                            "Failed to persist stopped Copilot turn for thread %s",
+                            "Failed to persist %s Copilot turn for thread %s",
+                            interrupt_reason,
                             thread_id,
                         )
-                        run.broadcast(
-                            {"type": "error", "message": "停止生成后保存进度失败，请刷新确认"}
+                        err_msg = (
+                            "停止生成后保存进度失败，请刷新确认"
+                            if interrupt_reason == "stopped"
+                            else "服务更新重启时保存进度失败，请刷新确认"
                         )
+                        await asyncio.shield(run.emit_event({"type": "error", "message": err_msg}))
                 raise
             except WingsError as exc:
-                run.broadcast({"type": "error", "message": exc.message})
+                run.terminal_status = "failed"
+                await run.emit_event({"type": "error", "message": exc.message})
             except Exception:
+                run.terminal_status = "failed"
                 logger.exception("Copilot background run failed for thread %s", thread_id)
-                run.broadcast({"type": "error", "message": "对话处理中断，请稍后重试"})
+                await run.emit_event({"type": "error", "message": "对话处理中断，请稍后重试"})
 
-        _run, initial_queue = self._run_manager.start_run(
+        _run, subscription = await self._run_runtime.start_run(
             thread_id=thread_id,
             staff_id=staff.id,
             user_message_id=user_message_id,
@@ -432,17 +456,11 @@ class CopilotSessionService:
             initial_event=initial_event,
         )
 
-        async def _event_stream() -> AsyncIterator[str]:
-            try:
-                async for chunk in stream_ag_ui_sse(
-                    initial_queue, keepalive_seconds=self._keepalive_seconds
-                ):
-                    yield chunk
-            finally:
-                # 断开 SSE 连接仅解除订阅，不取消后台运行任务
-                self._run_manager.unsubscribe(thread_id, initial_queue)
-
-        return _event_stream()
+        return stream_run_envelopes_sse(
+            subscription,
+            keepalive_seconds=self._keepalive_seconds,
+            on_close=self._run_runtime.release_sse_slot if sse_slot_held else None,
+        )
 
     async def prepare_message_stream(
         self,
@@ -457,24 +475,30 @@ class CopilotSessionService:
             raw_content=payload.content,
             staff=staff,
         )
-        self._run_manager.reserve_slot(thread_id=thread_id, staff_id=staff.id)
+        self._run_runtime.acquire_sse_slot()
+        slot_reserved = False
         try:
+            await self._run_runtime.reserve_slot(thread_id=thread_id, staff_id=staff.id)
+            slot_reserved = True
             user_message_id = await self._persist_user_message_for_run(
                 thread_id=thread_id,
                 staff=staff,
                 raw_content=cleaned_content,
             )
             deps = self._get_workflow_deps()
-            return self._build_copilot_stream_iterator(
+            return await self._build_copilot_stream_iterator(
                 thread_id=thread_id,
                 cleaned_content=cleaned_content,
                 history=history,
                 staff=staff,
                 deps=deps,
                 user_message_id=user_message_id,
+                sse_slot_held=True,
             )
         except BaseException:
-            self._run_manager.release_slot(thread_id=thread_id, staff_id=staff.id)
+            if slot_reserved:
+                await self._run_runtime.release_slot(thread_id=thread_id, staff_id=staff.id)
+            self._run_runtime.release_sse_slot()
             raise
 
     async def prepare_lazy_message_stream(
@@ -488,8 +512,11 @@ class CopilotSessionService:
         if not cleaned_content:
             raise DomainValidationError("消息内容不能为空")
         new_thread_id = f"WT-{uuid.uuid4().hex[:12]}"
-        self._run_manager.reserve_slot(thread_id=new_thread_id, staff_id=staff.id)
+        self._run_runtime.acquire_sse_slot()
+        slot_reserved = False
         try:
+            await self._run_runtime.reserve_slot(thread_id=new_thread_id, staff_id=staff.id)
+            slot_reserved = True
             placeholder_title = _build_placeholder_title(cleaned_content)
             now = datetime.now(tz=UTC)
             user_message_id = f"WTM-{uuid.uuid4().hex[:12]}"
@@ -528,7 +555,7 @@ class CopilotSessionService:
                 )
 
             deps = self._get_workflow_deps()
-            event_stream = self._build_copilot_stream_iterator(
+            event_stream = await self._build_copilot_stream_iterator(
                 thread_id=new_thread_id,
                 cleaned_content=cleaned_content,
                 history=[],
@@ -541,9 +568,12 @@ class CopilotSessionService:
                     "title": placeholder_title,
                 },
                 skip_auto_title=True,
+                sse_slot_held=True,
             )
         except BaseException:
-            self._run_manager.release_slot(thread_id=new_thread_id, staff_id=staff.id)
+            if slot_reserved:
+                await self._run_runtime.release_slot(thread_id=new_thread_id, staff_id=staff.id)
+            self._run_runtime.release_sse_slot()
             raise
 
         if self._title_service is not None:

@@ -45,11 +45,18 @@ from wings.platform.workspace.projection import (
     parse_entity_thread_id,
     truncate_text,
 )
-from wings.platform.workspace.run_manager import ActiveThreadRun, ActiveThreadRunManager
+from wings.platform.workspace.run_runtime import (
+    InMemoryThreadRunRuntime,
+    ThreadRunHandle,
+    ThreadRunRuntime,
+    placeholder_for_finish_reason,
+    stream_run_envelopes_sse,
+)
 from wings.platform.workspace.schemas import (
     ConfirmWorkThreadRequest,
     SendThreadMessageRequest,
     ThreadCommandResult,
+    TraceFinishReason,
     WorkspaceThreadMutationResponse,
     WorkThreadDetail,
 )
@@ -160,14 +167,14 @@ class WorkspaceActionService:
         work_item_registry: WorkItemRegistry,
         get_workflow_deps: Callable[[], WorkflowDependencies] | None = None,
         thread_command_runner: ThreadCommandRunner | None = None,
-        run_manager: ActiveThreadRunManager | None = None,
+        run_runtime: ThreadRunRuntime | None = None,
         keepalive_seconds: float = DEFAULT_KEEPALIVE_SECONDS,
     ) -> None:
         self._session_factory = session_factory
         self._work_item_registry = work_item_registry
         self._get_workflow_deps = get_workflow_deps
         self._thread_command_runner = thread_command_runner
-        self._run_manager = run_manager or ActiveThreadRunManager()
+        self._run_runtime = run_runtime or InMemoryThreadRunRuntime()
         self._keepalive_seconds = keepalive_seconds
 
     def _require_workspace_plugin(self, entity_type: str) -> WorkItemWorkspacePlugin:
@@ -699,17 +706,19 @@ class WorkspaceActionService:
         )
         return WorkspaceThreadMutationResponse(thread=refreshed)
 
-    async def _persist_thread_command_stopped_turn(
+    async def _persist_thread_command_interrupted_turn(
         self,
         *,
         staff: StaffPrincipal,
         prepared: _PreparedThreadCommand,
-        run: ActiveThreadRun,
+        run: ThreadRunHandle,
+        finish_reason: TraceFinishReason = "stopped",
     ) -> dict[str, Any]:
-        """显式停止业务事项指令时，以独立短事务落盘半截回复与 `stopped` 终态轨迹。"""
+        """停止或重启排水中断业务事项指令时，独立短事务落盘半截回复与终态轨迹。"""
         now = datetime.now(tz=UTC)
-        partial_text = run.redacted_partial_text() or _STOPPED_EMPTY_PLACEHOLDER
-        trace_json = run.build_trace_json(finish_reason="stopped")
+        placeholder = placeholder_for_finish_reason(finish_reason)
+        partial_text = run.redacted_partial_text() or placeholder
+        trace_json = run.build_trace_json(finish_reason=finish_reason)
 
         async with self._session_factory() as session, session.begin():
             wt = (
@@ -742,12 +751,16 @@ class WorkspaceActionService:
         refreshed = await self._workspace_service().get_thread_detail(
             staff=staff, thread_id=prepared.canonical_thread_id
         )
-        return {
+        is_stopped = finish_reason == "stopped"
+        event: dict[str, Any] = {
             "type": "done",
-            "stopped": True,
-            "finish_reason": "stopped",
+            "stopped": is_stopped,
+            "finish_reason": finish_reason,
             "thread": refreshed.model_dump(mode="json"),
         }
+        if not is_stopped:
+            event["interrupted"] = True
+        return event
 
     async def send_thread_message(
         self,
@@ -834,8 +847,11 @@ class WorkspaceActionService:
             raw_content=payload.content,
         )
         canonical_thread_id = prepared.canonical_thread_id
-        self._run_manager.reserve_slot(thread_id=canonical_thread_id, staff_id=staff.id)
+        self._run_runtime.acquire_sse_slot()
+        slot_reserved = False
         try:
+            await self._run_runtime.reserve_slot(thread_id=canonical_thread_id, staff_id=staff.id)
+            slot_reserved = True
             user_message_id = await self._ensure_wt_and_persist_command_user_msg(
                 staff=staff,
                 prepared=prepared,
@@ -847,15 +863,15 @@ class WorkspaceActionService:
             command_runner = self._thread_command_runner
             current_detail = prepared.current_detail
 
-            async def _runner(run: ActiveThreadRun) -> None:
+            async def _runner(run: ThreadRunHandle) -> None:
                 async def _on_progress(text: str) -> None:
-                    run.emit_progress(text)
+                    await run.emit_progress(text)
 
                 async def _on_step(event: dict[str, Any]) -> None:
-                    run.emit_step(event)
+                    await run.emit_step(event)
 
                 async def _on_delta(text: str) -> None:
-                    run.emit_delta(text)
+                    await run.emit_delta(text)
 
                 try:
                     cmd_result = await command_runner(
@@ -896,42 +912,57 @@ class WorkspaceActionService:
                         trace_json=trace_json,
                         existing_user_message_id=user_message_id,
                     )
-                    run.broadcast(
+                    run.terminal_status = "completed"
+                    await run.emit_event(
                         {
                             "type": "done",
                             "thread": resp.thread.model_dump(mode="json"),
                         }
                     )
                 except asyncio.CancelledError:
-                    if run.stop_requested:
+                    if run.stop_requested or run.draining_cancelled:
+                        interrupt_reason: TraceFinishReason = (
+                            "stopped" if run.stop_requested else "interrupted_by_restart"
+                        )
+                        run.terminal_status = interrupt_reason
                         try:
-                            stopped_evt = await asyncio.shield(
-                                self._persist_thread_command_stopped_turn(
+                            await asyncio.shield(run.flush_deltas())
+                            interrupted_evt = await asyncio.shield(
+                                self._persist_thread_command_interrupted_turn(
                                     staff=staff,
                                     prepared=prepared,
                                     run=run,
+                                    finish_reason=interrupt_reason,
                                 )
                             )
-                            run.broadcast(stopped_evt)
+                            await asyncio.shield(run.emit_event(interrupted_evt))
                         except Exception:
                             logger.exception(
-                                "Failed to persist stopped command turn for thread %s",
+                                "Failed to persist %s command turn for thread %s",
+                                interrupt_reason,
                                 canonical_thread_id,
                             )
-                            run.broadcast(
-                                {"type": "error", "message": "停止生成后保存进度失败，请刷新确认"}
+                            err_msg = (
+                                "停止生成后保存进度失败，请刷新确认"
+                                if interrupt_reason == "stopped"
+                                else "服务更新重启时保存进度失败，请刷新确认"
+                            )
+                            await asyncio.shield(
+                                run.emit_event({"type": "error", "message": err_msg})
                             )
                     raise
                 except WingsError as exc:
-                    run.broadcast({"type": "error", "message": exc.message})
+                    run.terminal_status = "failed"
+                    await run.emit_event({"type": "error", "message": exc.message})
                 except Exception:
+                    run.terminal_status = "failed"
                     logger.exception(
                         "ThreadCommand background run failed for thread %s",
                         canonical_thread_id,
                     )
-                    run.broadcast({"type": "error", "message": "处理指令中断，请稍后重试"})
+                    await run.emit_event({"type": "error", "message": "处理指令中断，请稍后重试"})
 
-            _run, initial_queue = self._run_manager.start_run(
+            _run, subscription = await self._run_runtime.start_run(
                 thread_id=canonical_thread_id,
                 staff_id=staff.id,
                 user_message_id=user_message_id,
@@ -939,20 +970,18 @@ class WorkspaceActionService:
                 known_names=tuple(prepared.cmd_ctx.known_names),
             )
         except BaseException:
-            self._run_manager.release_slot(thread_id=canonical_thread_id, staff_id=staff.id)
+            if slot_reserved:
+                await self._run_runtime.release_slot(
+                    thread_id=canonical_thread_id, staff_id=staff.id
+                )
+            self._run_runtime.release_sse_slot()
             raise
 
-        async def _event_stream() -> AsyncIterator[str]:
-            try:
-                async for chunk in stream_ag_ui_sse(
-                    initial_queue, keepalive_seconds=self._keepalive_seconds
-                ):
-                    yield chunk
-            finally:
-                # 断开 SSE 连接仅解除订阅，不取消后台运行任务
-                self._run_manager.unsubscribe(canonical_thread_id, initial_queue)
-
-        return _event_stream()
+        return stream_run_envelopes_sse(
+            subscription,
+            keepalive_seconds=self._keepalive_seconds,
+            on_close=self._run_runtime.release_sse_slot,
+        )
 
     async def confirm_thread_action(
         self,

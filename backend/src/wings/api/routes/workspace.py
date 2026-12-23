@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 
-from fastapi import APIRouter, Body, Depends, Query, Request, status
+from fastapi import APIRouter, Body, Depends, Header, Query, Request, status
 from fastapi.responses import StreamingResponse
 
 from wings.platform.agent_runtime import DEFAULT_KEEPALIVE_SECONDS
@@ -156,27 +156,45 @@ def build_workspace_router(
         "/threads/{thread_id}/run/stream",
         operation_id="reconnectWorkspaceThreadRunStream",
         summary=(
-            "Reconnect to an active background run, replay steps/partial text, "
-            "and continue SSE"
+            "Reconnect to a background run with Last-Event-ID or after_seq resume, "
+            "or receive terminal done frame within retention window"
         ),
         responses={
             200: {
                 "content": {"text/event-stream": {}},
                 "description": (
-                    "Replayed progress steps and partial text followed by "
-                    "live delta and done frames."
+                    "Standard SSE frames carrying id: {run_id}:{seq}. Resumes strictly after "
+                    "the given cursor, replays persisted events when omitted, or immediately "
+                    "returns terminal done/error frame within retention window."
                 ),
             },
-            404: {"description": "No active background run for the given WorkThread."},
+            403: {"description": "Authenticated staff does not own this background run."},
+            404: {
+                "description": (
+                    "No active background run or retained run events for the given WorkThread."
+                ),
+            },
         },
     )
     async def reconnect_workspace_thread_run_stream(
         thread_id: str,
+        last_event_id: str | None = Header(
+            default=None,
+            alias="Last-Event-ID",
+            description="Standard SSE resume cursor formatted as {run_id}:{seq} or seq.",
+        ),
+        after_seq: int | None = Query(
+            default=None,
+            ge=0,
+            description="Fallback resume cursor sequence when Last-Event-ID header is absent.",
+        ),
         staff: StaffPrincipal = Depends(require_staff),
     ) -> StreamingResponse:
         iterator = await get_workspace_service().prepare_run_reconnect_stream(
             staff=staff,
             thread_id=thread_id,
+            last_event_id=last_event_id,
+            after_seq=after_seq,
             keepalive_seconds=keepalive_seconds,
         )
         return StreamingResponse(

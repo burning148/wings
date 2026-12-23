@@ -2,6 +2,7 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: wings-postgres
+    command: ["postgres", "-c", "max_connections=${POSTGRES_MAX_CONNECTIONS:-200}"]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-wings}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-wings_dev_password_change_me}
@@ -23,6 +24,7 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: wings-app
+    stop_grace_period: 35s
     depends_on:
       postgres:
         condition: service_healthy
@@ -30,7 +32,26 @@ services:
       APP_ENV: ${APP_ENV:-local}
       APP_HOST: 0.0.0.0
       APP_PORT: 8000
+      # 多 Worker 联调可直接设置 APP_WORKERS=2（ADR-0016 推荐生产基线 2-4）
       APP_WORKERS: ${APP_WORKERS:-1}
+      # 同镜像角色开关：all（默认）/ web / worker（ADR-0016）
+      APP_ROLE: ${APP_ROLE:-all}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-6}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-4}
+      CHECKPOINTER_POOL_MAX_SIZE: ${CHECKPOINTER_POOL_MAX_SIZE:-4}
+      DB_MAX_CONNECTIONS: ${DB_MAX_CONNECTIONS:-200}
+      # 跨 Worker 运行态并发背压与 SSE 上限（ADR-0016）
+      MAX_CONCURRENT_RUNS_PER_STAFF: ${MAX_CONCURRENT_RUNS_PER_STAFF:-3}
+      MAX_ACTIVE_SSE_PER_WORKER: ${MAX_ACTIVE_SSE_PER_WORKER:-64}
+      # 分级 TTL 清理保留阈值与分片删除批大小（ADR-0016）
+      RUN_STREAM_EVENTS_RETENTION_HOURS: ${RUN_STREAM_EVENTS_RETENTION_HOURS:-24.0}
+      RUN_LEASES_RETENTION_DAYS: ${RUN_LEASES_RETENTION_DAYS:-7}
+      COMPLETED_JOBS_RETENTION_DAYS: ${COMPLETED_JOBS_RETENTION_DAYS:-7}
+      DEAD_LETTER_JOBS_RETENTION_DAYS: ${DEAD_LETTER_JOBS_RETENTION_DAYS:-30}
+      CHECKPOINTS_RETENTION_DAYS: ${CHECKPOINTS_RETENTION_DAYS:-7}
+      EVENTS_DELETE_BATCH_SIZE: ${EVENTS_DELETE_BATCH_SIZE:-5000}
+      LISTEN_DATABASE_URL: ${LISTEN_DATABASE_URL:-}
+      REQUIRE_PGVECTOR: ${REQUIRE_PGVECTOR:-false}
       DEMO_ACCESS_TOKEN: ${DEMO_ACCESS_TOKEN:-}
       ALLOW_SANDBOX_RESET: ${ALLOW_SANDBOX_RESET:-false}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-wings}:${POSTGRES_PASSWORD:-wings_dev_password_change_me}@postgres:5432/wings_demo

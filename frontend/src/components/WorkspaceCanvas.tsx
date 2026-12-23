@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  AlertCircle,
   ArrowDown,
   ArrowUp,
   Check,
   Copy,
   Info,
+  RotateCcw,
   ShieldCheck,
   Sparkles,
   Square,
@@ -16,6 +18,7 @@ import {
   type WorkThreadMessageView,
   type WorkspaceActionConfirm,
 } from "../api/workspace";
+import { getTraceFinishReasonMeta } from "../utils/traceFinishReason";
 import { ActionConfirmCard } from "./ActionConfirmCard";
 import { AgentProcessTrace } from "./AgentProcessTrace";
 import { CopilotEmptyState } from "./CopilotEmptyState";
@@ -39,6 +42,7 @@ interface WorkspaceCanvasProps {
   hasDeltaStarted?: boolean;
   completedTracesByMsgId?: Record<string, { steps: AgentTraceStep[]; elapsedSeconds: number }>;
   sendingMessage?: boolean;
+  isStopping?: boolean;
   pendingDraftMessage?: WorkThreadMessageView | null;
   onStopStreaming?: () => void;
   onOpenMobileSidebar: () => void;
@@ -70,6 +74,7 @@ export function WorkspaceCanvas({
   hasDeltaStarted = false,
   completedTracesByMsgId = {},
   sendingMessage = false,
+  isStopping = false,
   pendingDraftMessage = null,
   onStopStreaming,
   onOpenMobileSidebar,
@@ -146,6 +151,7 @@ export function WorkspaceCanvas({
     !pendingDraftMessage &&
     activeTraceSteps.length === 0 &&
     !streamingReplyText;
+  const effectiveStopping = Boolean(isStopping || activeThread?.run_status === "stopping");
   const isReadOnly = Boolean(activeThread?.read_only_reason);
 
   const handleCopyMessage = async (msgId: string, text: string) => {
@@ -256,7 +262,7 @@ export function WorkspaceCanvas({
                   )}
 
                   <div className="ws-msg-list">
-                    {messages.map((msg) => {
+                    {messages.map((msg, msgIdx) => {
                       const persistedTrace = msg.trace ?? null;
                       const persistedSteps = persistedTrace?.steps ?? [];
                       const memoryTrace = completedTracesByMsgId[msg.id];
@@ -280,6 +286,27 @@ export function WorkspaceCanvas({
                                 finishReason: "completed" as const,
                               }
                             : null;
+                      const isLastAiMessage =
+                        msg.sender === "ai" && msgIdx === messages.length - 1;
+                      const reasonMeta = getTraceFinishReasonMeta(displayTrace?.finishReason);
+                      const showRetryBanner =
+                        isLastAiMessage &&
+                        reasonMeta.isInterrupted &&
+                        !isReadOnly &&
+                        !sendingMessage;
+                      const interruptedBannerText = reasonMeta.bannerText;
+                      const handleRetryContinue = () => {
+                        let retryText = "请继续完成刚才未完成的回复";
+                        for (let i = msgIdx - 1; i >= 0; i -= 1) {
+                          if (messages[i]?.sender === "user" && messages[i].text.trim()) {
+                            retryText = messages[i].text.trim();
+                            break;
+                          }
+                        }
+                        isAtBottomRef.current = true;
+                        setShowScrollBottom(false);
+                        onSendMessage(activeThread.id, retryText);
+                      };
                       return (
                         <div key={msg.id} className={`ws-msg is-${msg.sender}`}>
                           {msg.sender === "system" ? (
@@ -310,6 +337,28 @@ export function WorkspaceCanvas({
                                 </div>
                               ) : (
                                 <div className="ws-msg-body">{msg.text}</div>
+                              )}
+
+                              {showRetryBanner && displayTrace && (
+                                <div
+                                  className="ws-interrupted-banner"
+                                  data-testid="thread-interrupted-banner"
+                                  data-finish-reason={displayTrace.finishReason}
+                                >
+                                  <span className="ws-interrupted-text">
+                                    <AlertCircle size={14} aria-hidden="true" />
+                                    <span>{interruptedBannerText}</span>
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="ws-retry-btn"
+                                    data-testid="thread-retry-continue-btn"
+                                    onClick={handleRetryContinue}
+                                  >
+                                    <RotateCcw size={13} aria-hidden="true" />
+                                    <span>重试 / 继续</span>
+                                  </button>
+                                </div>
                               )}
 
                               {msg.sender === "ai" && msg.text.trim() && (
@@ -524,6 +573,11 @@ export function WorkspaceCanvas({
           )}
 
           <div className="ws-composer-wrap">
+            {sendingMessage && effectiveStopping && (
+              <div className="ws-stopping-banner" data-testid="workspace-stopping-banner">
+                <span>正在停止…，正在等待后台收尾并保存当前进度</span>
+              </div>
+            )}
             <form ref={formRef} className="ws-composer-pill" onSubmit={handleSubmit}>
               <label htmlFor="workspace-composer-input" className="ws-sr-only">
                 输入工作指令或问题
@@ -556,10 +610,12 @@ export function WorkspaceCanvas({
               {sendingMessage && onStopStreaming ? (
                 <button
                   type="button"
-                  className="ws-send-circle is-stop"
+                  className={`ws-send-circle is-stop ${effectiveStopping ? "is-stopping" : ""}`}
                   data-testid="workspace-composer-stop"
                   onClick={onStopStreaming}
-                  aria-label="停止生成"
+                  disabled={effectiveStopping}
+                  aria-label={effectiveStopping ? "正在停止…" : "停止生成"}
+                  title={effectiveStopping ? "正在停止…" : "停止生成"}
                 >
                   <Square size={12} fill="currentColor" />
                 </button>

@@ -555,6 +555,37 @@
   animation: wsRunningPulse 1.5s ease-in-out infinite;
 }
 
+.ws-thread-running-indicator.is-stopping {
+  background: #d97706;
+  box-shadow: 0 0 0 0 rgba(217, 119, 6, 0.4);
+  margin-left: 4px;
+}
+
+.ws-thread-stopping-label {
+  margin-left: auto;
+  font-size: 11px;
+  color: #b45309;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ws-stopping-banner {
+  margin: 0 auto 8px;
+  max-width: 780px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.ws-send-circle.is-stop.is-stopping {
+  opacity: 0.65;
+  cursor: wait;
+}
+
 @keyframes wsRunningPulse {
   0% {
     opacity: 0.9;
@@ -1509,6 +1540,71 @@
   font-size: 12px;
   color: var(--ws-med);
   font-weight: 500;
+}
+
+.ws-trace-interrupted-icon {
+  color: var(--ws-med);
+}
+
+.ws-trace-wrap.is-interrupted .ws-trace-pill {
+  border-color: rgba(217, 119, 6, 0.3);
+  background: var(--ws-med-bg);
+}
+
+.ws-trace-step.is-interrupted .ws-trace-icon {
+  background: var(--ws-med-bg);
+  color: var(--ws-med);
+}
+
+.ws-trace-interrupted-note {
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ws-border);
+  font-size: 12px;
+  color: var(--ws-med);
+  font-weight: 500;
+}
+
+.ws-interrupted-banner {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--ws-radius);
+  border: 1px solid rgba(217, 119, 6, 0.28);
+  background: var(--ws-med-bg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ws-interrupted-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ws-med);
+}
+
+.ws-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(217, 119, 6, 0.42);
+  background: var(--ws-surface);
+  color: var(--ws-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+  flex-shrink: 0;
+}
+
+.ws-retry-btn:hover {
+  background: var(--ws-surface-soft);
+  border-color: var(--ws-med);
 }
 
 .ws-trace-step-label {

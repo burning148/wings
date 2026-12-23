@@ -23,7 +23,13 @@ ThreadRiskLevel = Literal["low", "medium", "high", "neutral"]
 ThreadMessageSender = Literal["user", "ai", "incoming", "system"]
 TraceStepStatus = Literal["running", "done"]
 TraceStepKind = Literal["thinking", "tool", "writing"]
-TraceFinishReason = Literal["completed", "stopped"]
+TraceFinishReason = Literal[
+    "completed",
+    "stopped",
+    "interrupted_by_restart",
+    "worker_crashed",
+]
+WorkThreadRunStatus = Literal["idle", "running", "stopping"]
 DraftKind = Literal["outbound_reply", "compliance_rewrite", "settlement_block"]
 ThreadCommandIntent = Literal[
     "rewrite_draft",
@@ -301,6 +307,7 @@ class WorkThreadSummary(BaseModel):
     is_archived: bool = False
     archived_at: datetime | None = None
     is_running: bool = False
+    run_status: WorkThreadRunStatus = "idle"
     match_snippet: str | None = None
 
 
@@ -350,6 +357,7 @@ class WorkThreadDetail(BaseModel):
     is_archived: bool = False
     archived_at: datetime | None = None
     is_running: bool = False
+    run_status: WorkThreadRunStatus = "idle"
 
 
 class CreateWorkThreadRequest(BaseModel):

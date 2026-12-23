@@ -2432,6 +2432,16 @@
             "title": "Risk Level",
             "type": "string"
           },
+          "run_status": {
+            "default": "idle",
+            "enum": [
+              "idle",
+              "running",
+              "stopping"
+            ],
+            "title": "Run Status",
+            "type": "string"
+          },
           "sent_messages": {
             "items": {
               "type": "string"
@@ -2754,6 +2764,16 @@
             "title": "Risk Level",
             "type": "string"
           },
+          "run_status": {
+            "default": "idle",
+            "enum": [
+              "idle",
+              "running",
+              "stopping"
+            ],
+            "title": "Run Status",
+            "type": "string"
+          },
           "status": {
             "enum": [
               "pending",
@@ -2816,7 +2836,9 @@
             "default": "completed",
             "enum": [
               "completed",
-              "stopped"
+              "stopped",
+              "interrupted_by_restart",
+              "worker_crashed"
             ],
             "title": "Finish Reason",
             "type": "string"
@@ -4258,6 +4280,43 @@
               "title": "Thread Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Fallback resume cursor sequence when Last-Event-ID header is absent.",
+            "in": "query",
+            "name": "after_seq",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Fallback resume cursor sequence when Last-Event-ID header is absent.",
+              "title": "After Seq"
+            }
+          },
+          {
+            "description": "Standard SSE resume cursor formatted as {run_id}:{seq} or seq.",
+            "in": "header",
+            "name": "Last-Event-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Standard SSE resume cursor formatted as {run_id}:{seq} or seq.",
+              "title": "Last-Event-Id"
+            }
           }
         ],
         "responses": {
@@ -4268,10 +4327,13 @@
               },
               "text/event-stream": {}
             },
-            "description": "Replayed progress steps and partial text followed by live delta and done frames."
+            "description": "Standard SSE frames carrying id: {run_id}:{seq}. Resumes strictly after the given cursor, replays persisted events when omitted, or immediately returns terminal done/error frame within retention window."
+          },
+          "403": {
+            "description": "Authenticated staff does not own this background run."
           },
           "404": {
-            "description": "No active background run for the given WorkThread."
+            "description": "No active background run or retained run events for the given WorkThread."
           },
           "422": {
             "content": {
@@ -4284,7 +4346,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Reconnect to an active background run, replay steps/partial text, and continue SSE",
+        "summary": "Reconnect to a background run with Last-Event-ID or after_seq resume, or receive terminal done frame within retention window",
         "tags": [
           "workspace"
         ]

@@ -131,9 +131,16 @@ def build_run_error_event(
     }
 
 
-def format_sse_frame(event: Mapping[str, Any]) -> str:
-    """将 AG-UI 事件字典格式化为标准 SSE 数据帧。"""
-    return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+def format_sse_frame(
+    event: Mapping[str, Any],
+    *,
+    event_id: str | None = None,
+) -> str:
+    """将 AG-UI 事件字典格式化为标准 SSE 数据帧，可选携带标准 `id:` 游标。"""
+    data_line = f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+    if event_id:
+        return f"id: {event_id}\n{data_line}"
+    return data_line
 
 
 async def stream_ag_ui_sse(

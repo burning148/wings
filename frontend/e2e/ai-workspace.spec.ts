@@ -1033,4 +1033,603 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
     await expect(reloadedStoppedTrace).toBeVisible();
     await expect(reloadedStoppedTrace).toContainText("已停止生成");
   });
+
+  test("11. Last-Event-ID zero-duplication resume across switch/reload and stopping transition state", async ({
+    page,
+  }) => {
+    await loginAsStaff(page, CASE_SPECIALIST_ACCOUNT, CASE_SPECIALIST_PASSWORD);
+    await expect(page.getByTestId("workspace-sidebar")).toBeVisible();
+
+    // 通过 API 创建一个真实 Copilot 会话
+    const createResp = await page.request.post("/api/v1/workspace/threads", {
+      data: { title: "游标续传与停止过渡测试" },
+    });
+    expect(createResp.status()).toBe(201);
+    const thread = (await createResp.json()) as {
+      id: string;
+      created_at: string;
+      updated_at: string;
+      title: string;
+      subtitle: string;
+    };
+
+    const capturedLastEventIds: Array<string | null> = [];
+    let releaseStoppingDone: (() => void) | null = null;
+
+    await page.route(`**/api/v1/workspace/threads/${thread.id}/run/stop`, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ...thread,
+          category: "Copilot",
+          entity_type: null,
+          entity_id: null,
+          owner_staff_id: "STAFF-CS-001",
+          assigned_role: "CaseSpecialist",
+          status: "chatting",
+          risk_level: "neutral",
+          risk_label: "自由对话",
+          updated_at_label: "刚刚",
+          is_running: true,
+          run_status: "stopping",
+          messages: [
+            {
+              id: "e2e-cur-u1",
+              sender: "user",
+              sender_name: "林晓",
+              timestamp: "刚刚",
+              text: "请核查这段文案并生成分析",
+              created_at: thread.created_at,
+            },
+          ],
+          evidence_summary: "",
+          evidence_items: [],
+          draft: null,
+          copilot_draft: null,
+          sent_messages: [],
+          sent_summary: null,
+          read_only_reason: null,
+        }),
+      });
+      if (releaseStoppingDone) {
+        releaseStoppingDone();
+      }
+    });
+
+    await page.addInitScript(
+      ({ targetId }) => {
+        const win = globalThis as unknown as {
+          fetch: typeof fetch;
+          location: { origin: string };
+          __wingsResumeHeaders?: Array<string | null>;
+          __wingsStopCount?: number;
+        };
+        const origFetch = win.fetch.bind(win);
+        const enc = new TextEncoder();
+        const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+        win.__wingsResumeHeaders = [];
+        win.__wingsStopCount = 0;
+
+        win.fetch = async (input, init) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          const method = (
+            init?.method ?? (typeof Request !== "undefined" && input instanceof Request ? input.method : "GET")
+          ).toUpperCase();
+          const pathname = new URL(url, win.location.origin).pathname;
+
+          if (method === "POST" && pathname === `/api/v1/workspace/copilot/${targetId}/messages/stream`) {
+            const stream = new ReadableStream({
+              async start(ctrl) {
+                ctrl.enqueue(
+                  enc.encode(
+                    `id: RUN-E2E-CUR:1\ndata: ${JSON.stringify({
+                      type: "progress",
+                      text: "正在检索考勤台账",
+                      step_id: "cur-1",
+                      status: "running",
+                      kind: "tool",
+                    })}\n\n`,
+                  ),
+                );
+                ctrl.enqueue(
+                  enc.encode(
+                    `id: RUN-E2E-CUR:2\ndata: ${JSON.stringify({
+                      type: "delta",
+                      text: "第一段唯一正文，",
+                    })}\n\n`,
+                  ),
+                );
+                await sleep(15000);
+                try {
+                  ctrl.close();
+                } catch {
+                  // 已切走
+                }
+              },
+            });
+            return new Response(stream, {
+              status: 200,
+              headers: { "Content-Type": "text/event-stream" },
+            });
+          }
+
+          if (method === "GET" && pathname === `/api/v1/workspace/threads/${targetId}/run/stream`) {
+            const reqHeaders = new Headers(
+              init?.headers ?? (typeof Request !== "undefined" && input instanceof Request ? input.headers : undefined),
+            );
+            const lastId = reqHeaders.get("Last-Event-ID");
+            win.__wingsResumeHeaders?.push(lastId);
+
+            const stream = new ReadableStream({
+              async start(ctrl) {
+                const nowIso = new Date().toISOString();
+                if ((win.__wingsStopCount ?? 0) > 0) {
+                  await sleep(220);
+                  ctrl.enqueue(
+                    enc.encode(
+                      `id: RUN-E2E-CUR:4\ndata: ${JSON.stringify({
+                        type: "done",
+                        stopped: true,
+                        finish_reason: "stopped",
+                        thread: {
+                          id: targetId,
+                          category: "Copilot",
+                          entity_type: null,
+                          entity_id: null,
+                          owner_staff_id: "STAFF-CS-001",
+                          assigned_role: "CaseSpecialist",
+                          title: "游标续传与停止过渡测试",
+                          subtitle: "已停止生成",
+                          status: "chatting",
+                          risk_level: "neutral",
+                          risk_label: "自由对话",
+                          created_at: nowIso,
+                          updated_at: nowIso,
+                          updated_at_label: "刚刚",
+                          is_running: false,
+                          run_status: "idle",
+                          messages: [
+                            {
+                              id: "e2e-cur-u1",
+                              sender: "user",
+                              sender_name: "林晓",
+                              timestamp: "刚刚",
+                              text: "请核查这段文案并生成分析",
+                              created_at: nowIso,
+                            },
+                            {
+                              id: "e2e-cur-a1",
+                              sender: "ai",
+                              sender_name: "Wings 助手",
+                              timestamp: "刚刚",
+                              text: "第一段唯一正文，第二段增量正文。",
+                              trace: {
+                                steps: [
+                                  {
+                                    id: "cur-1",
+                                    label: "已检索考勤台账",
+                                    status: "done",
+                                    kind: "tool",
+                                  },
+                                ],
+                                duration_seconds: 1.5,
+                                finish_reason: "stopped",
+                              },
+                              created_at: nowIso,
+                            },
+                          ],
+                        },
+                      })}\n\n`,
+                    ),
+                  );
+                  ctrl.close();
+                  return;
+                }
+                if (lastId === "RUN-E2E-CUR:2") {
+                  ctrl.enqueue(
+                    enc.encode(
+                      `id: RUN-E2E-CUR:3\ndata: ${JSON.stringify({
+                        type: "delta",
+                        text: "第二段增量正文。",
+                      })}\n\n`,
+                    ),
+                  );
+                  await sleep(15000);
+                  try {
+                    ctrl.close();
+                  } catch {
+                    // 已刷新或停止
+                  }
+                  return;
+                }
+                if (lastId === "RUN-E2E-CUR:3") {
+                  await sleep(15000);
+                  try {
+                    ctrl.close();
+                  } catch {
+                    // 已被停止中止
+                  }
+                  return;
+                }
+                ctrl.close();
+              },
+            });
+            return new Response(stream, {
+              status: 200,
+              headers: { "Content-Type": "text/event-stream" },
+            });
+          }
+
+          if (method === "POST" && pathname === `/api/v1/workspace/threads/${targetId}/run/stop`) {
+            win.__wingsStopCount = (win.__wingsStopCount ?? 0) + 1;
+          }
+
+          return origFetch(input, init);
+        };
+      },
+      { targetId: thread.id },
+    );
+
+    await page.reload();
+    await expect(page.getByTestId(`thread-row-${thread.id}`)).toBeVisible();
+    await page.getByTestId(`thread-row-${thread.id}`).click();
+    await expect(page.getByTestId("workspace-composer-input")).toBeVisible();
+
+    // 1) 发起流式提问，收到 id: RUN-E2E-CUR:2 的第一段正文
+    await page.getByTestId("workspace-composer-input").fill("请核查这段文案并生成分析");
+    await page.getByTestId("workspace-composer-send").click();
+    await expect(page.getByTestId("streaming-ai-message")).toContainText("第一段唯一正文，");
+
+    // 2) 切走再切回，服务端返回 is_running: true -> 携带 Last-Event-ID: RUN-E2E-CUR:2 续流且零重复
+    await page.getByTestId(`thread-row-tkt-${seeded.triageTicketId}`).click();
+    await expect(page.getByTestId("thread-detail-title")).toBeVisible();
+
+    await page.route(`**/api/v1/workspace/threads/${thread.id}`, async (route) => {
+      if (route.request().method() === "GET") {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ...thread,
+            category: "Copilot",
+            entity_type: null,
+            entity_id: null,
+            owner_staff_id: "STAFF-CS-001",
+            assigned_role: "CaseSpecialist",
+            status: "chatting",
+            risk_level: "neutral",
+            risk_label: "自由对话",
+            updated_at_label: "刚刚",
+            is_running: true,
+            run_status: "running",
+            messages: [
+              {
+                id: "e2e-cur-u1",
+                sender: "user",
+                sender_name: "林晓",
+                timestamp: "刚刚",
+                text: "请核查这段文案并生成分析",
+                created_at: thread.created_at,
+              },
+            ],
+            evidence_summary: "",
+            evidence_items: [],
+            draft: null,
+            copilot_draft: null,
+            sent_messages: [],
+            sent_summary: null,
+            read_only_reason: null,
+          }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.getByTestId(`thread-row-${thread.id}`).click();
+    await expect(page.getByTestId("streaming-ai-message")).toContainText(
+      "第一段唯一正文，第二段增量正文。",
+    );
+    const streamTextAfterSwitch =
+      (await page.getByTestId("streaming-ai-message").textContent()) ?? "";
+    expect(streamTextAfterSwitch.split("第一段唯一正文，").length - 1).toBe(1);
+
+    const headersAfterSwitch = await page.evaluate(() => {
+      const win = globalThis as unknown as { __wingsResumeHeaders?: Array<string | null> };
+      return win.__wingsResumeHeaders ?? [];
+    });
+    capturedLastEventIds.push(...headersAfterSwitch);
+    expect(capturedLastEventIds).toContain("RUN-E2E-CUR:2");
+
+    // 3) 刷新页面后仍恢复缓存快照并携带 Last-Event-ID: RUN-E2E-CUR:3 续流
+    await page.reload();
+    await expect(page.getByTestId("streaming-ai-message")).toContainText(
+      "第一段唯一正文，第二段增量正文。",
+    );
+    const headersAfterReload = await page.evaluate(() => {
+      const win = globalThis as unknown as { __wingsResumeHeaders?: Array<string | null> };
+      return win.__wingsResumeHeaders ?? [];
+    });
+    expect(headersAfterReload).toContain("RUN-E2E-CUR:3");
+
+    // 4) 点击停止：后端返回 run_status='stopping'，验证「正在停止…」过渡态出现并在 done 后消失
+    const donePromise = new Promise<void>((resolve) => {
+      releaseStoppingDone = resolve;
+    });
+    await page.getByTestId("workspace-composer-stop").click();
+    await donePromise;
+    await expect(page.getByTestId("workspace-stopping-banner")).toContainText("正在停止…");
+    await expect(page.getByTestId(`thread-stopping-indicator-${thread.id}`)).toContainText(
+      "正在停止…",
+    );
+    await expect(page.getByTestId("workspace-composer-stop")).toBeDisabled();
+
+    // 随后模拟终态 done 抵达，过渡态恢复并显示「已停止生成」
+    await expect(page.getByTestId("workspace-toast")).toContainText("已停止生成", {
+      timeout: 5000,
+    });
+    await expect(page.getByTestId("workspace-stopping-banner")).toHaveCount(0);
+    await expect(page.getByTestId(`thread-stopping-indicator-${thread.id}`)).toHaveCount(0);
+  });
+
+  test("12. Interrupted traces (interrupted_by_restart & worker_crashed) show soft hints and one-click retry/continue", async ({
+    page,
+  }) => {
+    await loginAsStaff(page, CASE_SPECIALIST_ACCOUNT, CASE_SPECIALIST_PASSWORD);
+    await expect(page.getByTestId("workspace-sidebar")).toBeVisible();
+
+    // 创建两条真实 Copilot 会话分别验证重启中断与崩溃中断
+    const restartResp = await page.request.post("/api/v1/workspace/threads", {
+      data: { title: "服务更新重启中断测试" },
+    });
+    expect(restartResp.status()).toBe(201);
+    const restartThread = (await restartResp.json()) as {
+      id: string;
+      created_at: string;
+      title: string;
+    };
+
+    const crashResp = await page.request.post("/api/v1/workspace/threads", {
+      data: { title: "后台处理意外中断测试" },
+    });
+    expect(crashResp.status()).toBe(201);
+    const crashThread = (await crashResp.json()) as {
+      id: string;
+      created_at: string;
+      title: string;
+    };
+
+    const buildInterruptedDetail = (
+      base: { id: string; created_at: string; title: string },
+      reason: "interrupted_by_restart" | "worker_crashed",
+      userText: string,
+      partialText: string,
+    ) => ({
+      id: base.id,
+      category: "Copilot",
+      entity_type: null,
+      entity_id: null,
+      owner_staff_id: "STAFF-CS-001",
+      assigned_role: "CaseSpecialist",
+      title: base.title,
+      subtitle: reason === "interrupted_by_restart" ? "服务更新已暂停" : "处理意外中断",
+      status: "chatting",
+      risk_level: "neutral",
+      risk_label: "自由对话",
+      created_at: base.created_at,
+      updated_at: base.created_at,
+      updated_at_label: "刚刚",
+      is_running: false,
+      run_status: "idle",
+      messages: [
+        {
+          id: `${base.id}-u1`,
+          sender: "user",
+          sender_name: "林晓",
+          timestamp: "刚刚",
+          text: userText,
+          created_at: base.created_at,
+        },
+        {
+          id: `${base.id}-a1`,
+          sender: "ai",
+          sender_name: "Wings 助手",
+          timestamp: "刚刚",
+          text: partialText,
+          trace: {
+            steps: [
+              {
+                id: "step-1",
+                label: "已检索考勤与结算台账",
+                status: "done",
+                kind: "tool",
+              },
+              {
+                id: "step-2",
+                label: "正在生成合规建议",
+                status: "running",
+                kind: "writing",
+              },
+            ],
+            duration_seconds: 2.3,
+            finish_reason: reason,
+          },
+          created_at: base.created_at,
+        },
+      ],
+      evidence_summary: "",
+      evidence_items: [],
+      draft: null,
+      copilot_draft: null,
+      sent_messages: [],
+      sent_summary: null,
+      read_only_reason: null,
+    });
+
+    const retriedPayloads: Array<{ threadId: string; content: string }> = [];
+
+    await page.route(`**/api/v1/workspace/threads/${restartThread.id}`, async (route) => {
+      if (route.request().method() === "GET") {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(
+            buildInterruptedDetail(
+              restartThread,
+              "interrupted_by_restart",
+              "帮我继续核查这份招聘文案的合规风险",
+              "已完成初步条款比对，正在整理修改建议。",
+            ),
+          ),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.route(`**/api/v1/workspace/threads/${crashThread.id}`, async (route) => {
+      if (route.request().method() === "GET") {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(
+            buildInterruptedDetail(
+              crashThread,
+              "worker_crashed",
+              "请核查张伟近 7 天考勤异常原因",
+              "已读取考勤打卡记录，后台处理意外中断前已保留上述摘要。",
+            ),
+          ),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.route("**/api/v1/workspace/copilot/*/messages/stream", async (route) => {
+      const url = new URL(route.request().url());
+      const parts = url.pathname.split("/");
+      const targetId = parts[parts.length - 3] ?? "";
+      const body = route.request().postDataJSON() as { content?: string };
+      retriedPayloads.push({ threadId: targetId, content: body.content ?? "" });
+      const nowIso = new Date().toISOString();
+      const donePayload = {
+        type: "done",
+        stopped: false,
+        finish_reason: "completed",
+        thread: {
+          id: targetId,
+          category: "Copilot",
+          entity_type: null,
+          entity_id: null,
+          owner_staff_id: "STAFF-CS-001",
+          assigned_role: "CaseSpecialist",
+          title: targetId === restartThread.id ? restartThread.title : crashThread.title,
+          subtitle: "已完成重试恢复",
+          status: "chatting",
+          risk_level: "neutral",
+          risk_label: "自由对话",
+          created_at: nowIso,
+          updated_at: nowIso,
+          updated_at_label: "刚刚",
+          is_running: false,
+          run_status: "idle",
+          messages: [
+            {
+              id: `${targetId}-u-retry`,
+              sender: "user",
+              sender_name: "林晓",
+              timestamp: "刚刚",
+              text: body.content ?? "",
+              created_at: nowIso,
+            },
+            {
+              id: `${targetId}-a-retry`,
+              sender: "ai",
+              sender_name: "Wings 助手",
+              timestamp: "刚刚",
+              text: "已恢复并完成全部核查分析。",
+              trace: {
+                steps: [
+                  {
+                    id: "retry-1",
+                    label: "已恢复核查并生成完整答复",
+                    status: "done",
+                    kind: "writing",
+                  },
+                ],
+                duration_seconds: 1.1,
+                finish_reason: "completed",
+              },
+              created_at: nowIso,
+            },
+          ],
+          evidence_summary: "",
+          evidence_items: [],
+          draft: null,
+          copilot_draft: null,
+          sent_messages: [],
+          sent_summary: null,
+          read_only_reason: null,
+        },
+      };
+      await route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        body: `id: RUN-RETRY-1:1\ndata: ${JSON.stringify(donePayload)}\n\n`,
+      });
+    });
+
+    await page.reload();
+
+    // 1) 验证 interrupted_by_restart 柔和提示、零原始堆栈与一键重试
+    await expect(page.getByTestId(`thread-row-${restartThread.id}`)).toBeVisible();
+    await page.getByTestId(`thread-row-${restartThread.id}`).click();
+    const restartTrace = page
+      .locator('[data-testid="agent-process-trace"][data-finish-reason="interrupted_by_restart"]')
+      .first();
+    await expect(restartTrace).toBeVisible();
+    await expect(restartTrace).toContainText("服务更新已暂停");
+    await restartTrace.getByRole("button").click();
+    await expect(page.getByTestId("agent-process-trace-interrupted-note")).toContainText(
+      "服务更新重启，本次回复已暂停",
+    );
+    const restartBanner = page.getByTestId("thread-interrupted-banner");
+    await expect(restartBanner).toBeVisible();
+    await expect(restartBanner).toHaveAttribute("data-finish-reason", "interrupted_by_restart");
+    await expect(page.getByTestId("workspace-canvas")).not.toContainText("Traceback");
+    await expect(page.getByTestId("workspace-canvas")).not.toContainText("worker_crashed");
+
+    await page.getByTestId("thread-retry-continue-btn").click();
+    await expect(page.getByTestId("workspace-canvas")).toContainText("已恢复并完成全部核查分析。");
+    expect(retriedPayloads[0]).toEqual({
+      threadId: restartThread.id,
+      content: "帮我继续核查这份招聘文案的合规风险",
+    });
+
+    // 2) 验证 worker_crashed 柔和提示、零原始堆栈与一键继续
+    await expect(page.getByTestId(`thread-row-${crashThread.id}`)).toBeVisible();
+    await page.getByTestId(`thread-row-${crashThread.id}`).click();
+    const crashTrace = page
+      .locator('[data-testid="agent-process-trace"][data-finish-reason="worker_crashed"]')
+      .first();
+    await expect(crashTrace).toBeVisible();
+    await expect(crashTrace).toContainText("处理意外中断");
+    await crashTrace.getByRole("button").click();
+    await expect(page.getByTestId("agent-process-trace-interrupted-note")).toContainText(
+      "后台处理意外中断，已保留当前进度",
+    );
+    const crashBanner = page.getByTestId("thread-interrupted-banner");
+    await expect(crashBanner).toBeVisible();
+    await expect(crashBanner).toHaveAttribute("data-finish-reason", "worker_crashed");
+    await expect(page.getByTestId("workspace-canvas")).not.toContainText("Traceback");
+
+    await page.getByTestId("thread-retry-continue-btn").click();
+    await expect(page.getByTestId("workspace-canvas")).toContainText("已恢复并完成全部核查分析。");
+    expect(retriedPayloads[1]).toEqual({
+      threadId: crashThread.id,
+      content: "请核查张伟近 7 天考勤异常原因",
+    });
+  });
 });

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
+import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -10,6 +12,10 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from psycopg import AsyncConnection
+from psycopg.rows import DictRow
+from psycopg_pool import AsyncConnectionPool
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -17,6 +23,10 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 from sqlalchemy.pool import NullPool
+
+if sys.platform == "win32":
+    # psycopg3 异步模式在 Windows（Python 3.12）上需要 SelectorEventLoop。
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())  # pyright: ignore[reportDeprecated]
 
 from wings.api.auth import build_staff_auth_dependencies
 from wings.api.config import DEFAULT_DEV_SESSION_SECRET, AppSettings
@@ -31,7 +41,12 @@ from wings.api.registry import (
 from wings.api.routes.ag_ui import build_ag_ui_router
 from wings.api.routes.approvals import build_hitl_router
 from wings.api.routes.sandbox import build_sandbox_router
-from wings.api.schemas import HealthzResponse, ReadyzResponse, SystemInfoResponse
+from wings.api.schemas import (
+    HealthzResponse,
+    ReadinessCheckResult,
+    ReadyzResponse,
+    SystemInfoResponse,
+)
 from wings.api.workspace import (
     build_auth_router,
     build_copilot_router,
@@ -56,15 +71,22 @@ from wings.platform.agent_runtime import (
     DEFAULT_KEEPALIVE_SECONDS,
     PromptRegistry,
     WorkflowDependencies,
+    create_checkpointer_pool,
     resolve_git_sha,
+    run_ttl_cleanup_async,
 )
 from wings.platform.hitl import HitlApprovalService
+from wings.platform.jobs import (
+    BackgroundJobQueue,
+    CpuSubprocessPool,
+    SingleLeaderPeriodicScheduler,
+)
 from wings.platform.workspace import (
-    DEFAULT_MAX_CONCURRENT_RUNS_PER_STAFF,
-    ActiveThreadRunManager,
     AgUiRunService,
     CopilotSessionService,
+    PostgresThreadRunRuntime,
     StaffAuthService,
+    ThreadRunRuntime,
     ThreadTitleService,
     WorkspaceActionService,
     WorkspaceService,
@@ -160,10 +182,29 @@ def create_app(
     spend_reader: SpendReader | None = None,
     telemetry_exporter: TelemetryExporter | None = None,
     ag_ui_keepalive_seconds: float = DEFAULT_KEEPALIVE_SECONDS,
-    max_concurrent_runs_per_staff: int = DEFAULT_MAX_CONCURRENT_RUNS_PER_STAFF,
+    max_concurrent_runs_per_staff: int | None = None,
+    max_active_sse_per_worker: int | None = None,
+    run_runtime: ThreadRunRuntime | None = None,
+    listen_poll_interval_seconds: float | None = None,
 ) -> FastAPI:
     """创建并装配 Wings FastAPI 组合根。"""
     effective_settings = settings or AppSettings()
+    effective_settings.validate_connection_pool_budget()
+    effective_max_runs = (
+        max_concurrent_runs_per_staff
+        if max_concurrent_runs_per_staff is not None
+        else effective_settings.max_concurrent_runs_per_staff
+    )
+    effective_max_sse = (
+        max_active_sse_per_worker
+        if max_active_sse_per_worker is not None
+        else effective_settings.max_active_sse_per_worker
+    )
+    effective_poll_interval = (
+        listen_poll_interval_seconds
+        if listen_poll_interval_seconds is not None
+        else effective_settings.listen_poll_interval_seconds
+    )
 
     if effective_settings.app_env != "local" and not effective_settings.auth_required:
         raise ConfigurationError(
@@ -201,12 +242,6 @@ def create_app(
     else:
         resolved_telemetry = NoOpTelemetryExporter()
 
-    probe: ReadinessProbe = readiness_probe or DatabaseReadinessProbe(
-        database_url=effective_settings.database_url,
-        config_dir=effective_settings.config_dir,
-        model_gateway_settings=gateway_settings,
-    )
-
     work_item_registry = build_default_work_item_registry()
     tool_registry = build_default_tool_registry()
     tool_policy_gate = build_default_policy_gate(tool_registry)
@@ -215,27 +250,79 @@ def create_app(
         str,
         AsyncEngine
         | async_sessionmaker[AsyncSession]
+        | AsyncConnectionPool[AsyncConnection[DictRow]]
+        | AsyncPostgresSaver
         | WorkflowDependencies
         | ThreadTitleService
-        | ActiveThreadRunManager
+        | ThreadRunRuntime
+        | BackgroundJobQueue
+        | SingleLeaderPeriodicScheduler
+        | CpuSubprocessPool
         | None,
     ] = {
         "engine": None,
         "session_factory": None,
+        "checkpointer_pool": None,
+        "checkpointer": None,
         "workflow_deps": None,
         "title_service": None,
-        "run_manager": None,
+        "run_runtime": run_runtime,
+        "job_queue": None,
+        "periodic_scheduler": None,
+        "cpu_pool": None,
     }
+    draining_state = {"draining": False}
+
+    def get_engine() -> AsyncEngine:
+        existing_engine = lifespan_state["engine"]
+        if isinstance(existing_engine, AsyncEngine):
+            return existing_engine
+        engine = create_async_engine(effective_settings.database_url, poolclass=NullPool)
+        lifespan_state["engine"] = engine
+        lifespan_state["session_factory"] = async_sessionmaker(engine, expire_on_commit=False)
+        return engine
 
     def get_session_factory() -> async_sessionmaker[AsyncSession]:
         factory = lifespan_state["session_factory"]
         if isinstance(factory, async_sessionmaker):
             return factory
-        engine = create_async_engine(effective_settings.database_url, poolclass=NullPool)
+        engine = get_engine()
         new_factory = async_sessionmaker(engine, expire_on_commit=False)
-        lifespan_state["engine"] = engine
         lifespan_state["session_factory"] = new_factory
         return new_factory
+
+    def _build_default_run_runtime() -> PostgresThreadRunRuntime:
+        return PostgresThreadRunRuntime(
+            session_factory=get_session_factory(),
+            listen_database_url=effective_settings.effective_listen_database_url,
+            max_concurrent_per_staff=effective_max_runs,
+            max_active_sse_per_worker=effective_max_sse,
+            reserved_ttl_seconds=effective_settings.run_reserved_ttl_seconds,
+            delta_flush_interval_seconds=effective_settings.run_delta_flush_interval_ms / 1000.0,
+            delta_flush_min_chars=effective_settings.run_delta_flush_min_chars,
+            heartbeat_interval_seconds=effective_settings.run_heartbeat_interval_seconds,
+            heartbeat_timeout_seconds=effective_settings.run_heartbeat_timeout_seconds,
+            event_retention_seconds=effective_settings.run_stream_events_retention_hours * 3600.0,
+            stop_wait_timeout_seconds=effective_settings.run_stop_wait_timeout_seconds,
+            listen_poll_interval_seconds=effective_poll_interval,
+        )
+
+    def get_run_runtime() -> ThreadRunRuntime:
+        existing = lifespan_state["run_runtime"]
+        if existing is not None and isinstance(existing, ThreadRunRuntime):
+            return existing
+        runtime = _build_default_run_runtime()
+        lifespan_state["run_runtime"] = runtime
+        return runtime
+
+    probe: ReadinessProbe = readiness_probe or DatabaseReadinessProbe(
+        config_dir=effective_settings.config_dir,
+        model_gateway_settings=gateway_settings,
+        engine_provider=get_engine,
+        require_pgvector=effective_settings.require_pgvector,
+        is_draining=lambda: draining_state["draining"],
+        event_bus_status_provider=lambda: get_run_runtime().event_bus_status(),
+    )
 
     def get_workflow_deps() -> WorkflowDependencies:
         existing = lifespan_state["workflow_deps"]
@@ -257,6 +344,7 @@ def create_app(
             git_sha=git_sha,
             tool_registry=tool_registry,
             policy_gate=tool_policy_gate,
+            checkpointer=lifespan_state["checkpointer"],
         )
         lifespan_state["workflow_deps"] = deps
         return deps
@@ -270,21 +358,11 @@ def create_app(
             work_item_registry=work_item_registry,
         )
 
-    def get_run_manager() -> ActiveThreadRunManager:
-        existing = lifespan_state["run_manager"]
-        if isinstance(existing, ActiveThreadRunManager):
-            return existing
-        manager = ActiveThreadRunManager(
-            max_concurrent_per_staff=max_concurrent_runs_per_staff,
-        )
-        lifespan_state["run_manager"] = manager
-        return manager
-
     def get_workspace_service() -> WorkspaceService:
         return WorkspaceService(
             session_factory=get_session_factory(),
             work_item_registry=work_item_registry,
-            run_manager=get_run_manager(),
+            run_runtime=get_run_runtime(),
         )
 
     def get_action_service() -> WorkspaceActionService:
@@ -293,17 +371,39 @@ def create_app(
             work_item_registry=work_item_registry,
             get_workflow_deps=get_workflow_deps,
             thread_command_runner=run_thread_command,
-            run_manager=get_run_manager(),
+            run_runtime=get_run_runtime(),
             keepalive_seconds=ag_ui_keepalive_seconds,
+        )
+
+    def _build_job_queue(
+        session_factory: async_sessionmaker[AsyncSession],
+    ) -> BackgroundJobQueue:
+        return BackgroundJobQueue(
+            session_factory=session_factory,
+            lease_seconds=effective_settings.job_lease_seconds,
+            heartbeat_interval_seconds=effective_settings.job_heartbeat_interval_seconds,
+            default_max_attempts=effective_settings.job_max_attempts,
+            backoff_base_seconds=effective_settings.job_backoff_base_seconds,
+            backoff_max_seconds=effective_settings.job_backoff_max_seconds,
+            poll_interval_seconds=effective_settings.job_poll_interval_seconds,
+            concurrency=effective_settings.job_worker_concurrency,
         )
 
     def get_title_service() -> ThreadTitleService:
         existing = lifespan_state["title_service"]
         if isinstance(existing, ThreadTitleService):
             return existing
+        existing_queue = lifespan_state["job_queue"]
+        queue_for_title: BackgroundJobQueue | None = (
+            existing_queue if isinstance(existing_queue, BackgroundJobQueue) else None
+        )
+        if queue_for_title is None and effective_settings.app_role == "web":
+            queue_for_title = _build_job_queue(get_session_factory())
+            lifespan_state["job_queue"] = queue_for_title
         service = ThreadTitleService(
             session_factory=get_session_factory(),
             get_workflow_deps=get_workflow_deps,
+            job_queue=queue_for_title,
         )
         lifespan_state["title_service"] = service
         return service
@@ -315,7 +415,7 @@ def create_app(
             get_workflow_deps=get_workflow_deps,
             copilot_runner=run_internal_copilot_turn,
             title_service=get_title_service(),
-            run_manager=get_run_manager(),
+            run_runtime=get_run_runtime(),
             keepalive_seconds=ag_ui_keepalive_seconds,
         )
 
@@ -354,31 +454,137 @@ def create_app(
         lifespan_state["title_service"] = None
         return existing if isinstance(existing, ThreadTitleService) else None
 
-    def _pop_run_manager() -> ActiveThreadRunManager | None:
-        existing = lifespan_state["run_manager"]
-        lifespan_state["run_manager"] = None
-        return existing if isinstance(existing, ActiveThreadRunManager) else None
+    def _pop_run_runtime() -> ThreadRunRuntime | None:
+        existing = lifespan_state["run_runtime"]
+        lifespan_state["run_runtime"] = None
+        return existing if isinstance(existing, ThreadRunRuntime) else None
 
     @asynccontextmanager
-    async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
-        engine = create_async_engine(effective_settings.database_url, pool_pre_ping=True)
+    async def lifespan(current_app: FastAPI) -> AsyncGenerator[None, None]:
+        engine = create_async_engine(
+            effective_settings.database_url,
+            pool_size=effective_settings.db_pool_size,
+            max_overflow=effective_settings.db_max_overflow,
+            pool_pre_ping=True,
+        )
+        checkpointer_pool = create_checkpointer_pool(
+            effective_settings.database_url,
+            max_size=effective_settings.checkpointer_pool_max_size,
+            min_size=1,
+            schema="langgraph",
+        )
+        await checkpointer_pool.open(wait=False)
+        checkpointer = AsyncPostgresSaver(conn=checkpointer_pool)
+        session_factory = async_sessionmaker(engine, expire_on_commit=False)
         lifespan_state["engine"] = engine
-        lifespan_state["session_factory"] = async_sessionmaker(engine, expire_on_commit=False)
+        lifespan_state["session_factory"] = session_factory
+        lifespan_state["checkpointer_pool"] = checkpointer_pool
+        lifespan_state["checkpointer"] = checkpointer
         lifespan_state["workflow_deps"] = None
         lifespan_state["title_service"] = None
-        lifespan_state["run_manager"] = None
+        active_runtime: ThreadRunRuntime = (
+            run_runtime if run_runtime is not None else _build_default_run_runtime()
+        )
+        lifespan_state["run_runtime"] = active_runtime
+        await active_runtime.start()
+        job_queue = _build_job_queue(session_factory)
+        lifespan_state["job_queue"] = job_queue
+        title_service = ThreadTitleService(
+            session_factory=session_factory,
+            get_workflow_deps=get_workflow_deps,
+            job_queue=job_queue,
+        )
+        lifespan_state["title_service"] = title_service
+
+        periodic_scheduler: SingleLeaderPeriodicScheduler | None = None
+        cpu_pool: CpuSubprocessPool | None = None
+        if effective_settings.app_role == "all":
+            title_service.register_handler(job_queue)
+            cpu_pool = CpuSubprocessPool(max_workers=effective_settings.job_cpu_pool_max_workers)
+            periodic_scheduler = SingleLeaderPeriodicScheduler(
+                database_url=effective_settings.effective_listen_database_url,
+                poll_interval_seconds=effective_settings.scheduler_poll_interval_seconds,
+            )
+            if isinstance(active_runtime, PostgresThreadRunRuntime):
+                periodic_scheduler.register(
+                    "orphan_run_sweep",
+                    interval_seconds=effective_settings.run_orphan_sweep_interval_seconds,
+                    handler=active_runtime.reclaim_orphan_runs,
+                    run_immediately=False,
+                )
+
+            async def _run_ttl_cleanup_task() -> object:
+                return await run_ttl_cleanup_async(
+                    effective_settings.database_url,
+                    run_leases_retention_days=effective_settings.run_leases_retention_days,
+                    run_stream_events_retention_hours=(
+                        effective_settings.run_stream_events_retention_hours
+                    ),
+                    completed_jobs_retention_days=(
+                        effective_settings.completed_jobs_retention_days
+                    ),
+                    dead_letter_jobs_retention_days=(
+                        effective_settings.dead_letter_jobs_retention_days
+                    ),
+                    checkpoints_retention_days=effective_settings.checkpoints_retention_days,
+                    events_delete_batch_size=effective_settings.events_delete_batch_size,
+                )
+
+            periodic_scheduler.register(
+                "ttl_cleanup",
+                interval_seconds=effective_settings.ttl_cleanup_interval_seconds,
+                handler=_run_ttl_cleanup_task,
+                run_immediately=False,
+            )
+            await job_queue.start()
+            await periodic_scheduler.start()
+
+        lifespan_state["periodic_scheduler"] = periodic_scheduler
+        lifespan_state["cpu_pool"] = cpu_pool
+        current_app.state.draining = False
+        draining_state["draining"] = False
+        current_app.state.db_engine = engine
+        current_app.state.checkpointer_pool = checkpointer_pool
+        current_app.state.checkpointer = checkpointer
+        current_app.state.run_runtime = active_runtime
+        current_app.state.job_queue = job_queue
+        current_app.state.periodic_scheduler = periodic_scheduler
+        current_app.state.cpu_pool = cpu_pool
         try:
             yield
         finally:
-            active_run_manager = _pop_run_manager()
-            if active_run_manager is not None:
-                await active_run_manager.drain_or_cancel()
+            current_app.state.draining = True
+            draining_state["draining"] = True
+            runtime_to_stop = _pop_run_runtime()
+            if runtime_to_stop is not None:
+                await runtime_to_stop.drain_or_cancel(
+                    timeout_seconds=effective_settings.run_drain_grace_seconds
+                )
+                await runtime_to_stop.stop()
             active_title_service = _pop_title_service()
             if active_title_service is not None:
                 await active_title_service.drain_or_cancel()
+            if periodic_scheduler is not None:
+                await periodic_scheduler.stop()
+            if effective_settings.app_role == "all":
+                await job_queue.stop(grace_seconds=effective_settings.job_shutdown_grace_seconds)
+            if cpu_pool is not None:
+                await cpu_pool.aclose()
             lifespan_state["workflow_deps"] = None
+            lifespan_state["checkpointer"] = None
+            lifespan_state["checkpointer_pool"] = None
+            lifespan_state["job_queue"] = None
+            lifespan_state["periodic_scheduler"] = None
+            lifespan_state["cpu_pool"] = None
             lifespan_state["session_factory"] = None
             lifespan_state["engine"] = None
+            current_app.state.run_runtime = None
+            current_app.state.checkpointer = None
+            current_app.state.job_queue = None
+            current_app.state.periodic_scheduler = None
+            current_app.state.cpu_pool = None
+            current_app.state.db_engine = None
+            await checkpointer_pool.close()
             await engine.dispose()
 
     app = FastAPI(
@@ -391,6 +597,15 @@ def create_app(
     app.state.work_item_registry = work_item_registry
     app.state.tool_registry = tool_registry
     app.state.tool_policy_gate = tool_policy_gate
+    app.state.app_role = effective_settings.app_role
+    app.state.draining = False
+    app.state.db_engine = None
+    app.state.checkpointer_pool = None
+    app.state.checkpointer = None
+    app.state.run_runtime = run_runtime
+    app.state.job_queue = None
+    app.state.periodic_scheduler = None
+    app.state.cpu_pool = None
 
     verify_token = _build_token_dependency(effective_settings)
     get_optional_staff, require_staff = build_staff_auth_dependencies(
@@ -420,6 +635,17 @@ def create_app(
         tags=["system"],
     )
     async def readyz(response: Response) -> ReadyzResponse:
+        if app.state.draining:
+            response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+            return ReadyzResponse(
+                status="not_ready",
+                checks={
+                    "lifecycle": ReadinessCheckResult(
+                        ok=False,
+                        detail="draining",
+                    )
+                },
+            )
         report = await probe.check()
         if not report.ready:
             response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
