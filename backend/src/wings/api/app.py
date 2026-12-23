@@ -73,6 +73,7 @@ from wings.platform.agent_runtime import (
     WorkflowDependencies,
     create_checkpointer_pool,
     resolve_git_sha,
+    run_ttl_cleanup_async,
 )
 from wings.platform.hitl import HitlApprovalService
 from wings.platform.jobs import (
@@ -511,6 +512,30 @@ def create_app(
                     handler=active_runtime.reclaim_orphan_runs,
                     run_immediately=False,
                 )
+
+            async def _run_ttl_cleanup_task() -> object:
+                return await run_ttl_cleanup_async(
+                    effective_settings.database_url,
+                    run_leases_retention_days=effective_settings.run_leases_retention_days,
+                    run_stream_events_retention_hours=(
+                        effective_settings.run_stream_events_retention_hours
+                    ),
+                    completed_jobs_retention_days=(
+                        effective_settings.completed_jobs_retention_days
+                    ),
+                    dead_letter_jobs_retention_days=(
+                        effective_settings.dead_letter_jobs_retention_days
+                    ),
+                    checkpoints_retention_days=effective_settings.checkpoints_retention_days,
+                    events_delete_batch_size=effective_settings.events_delete_batch_size,
+                )
+
+            periodic_scheduler.register(
+                "ttl_cleanup",
+                interval_seconds=effective_settings.ttl_cleanup_interval_seconds,
+                handler=_run_ttl_cleanup_task,
+                run_immediately=False,
+            )
             await job_queue.start()
             await periodic_scheduler.start()
 

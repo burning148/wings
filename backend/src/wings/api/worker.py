@@ -29,6 +29,7 @@ from wings.platform.agent_runtime import (
     PromptRegistry,
     WorkflowDependencies,
     resolve_git_sha,
+    run_ttl_cleanup_async,
 )
 from wings.platform.jobs import (
     BackgroundJobQueue,
@@ -164,6 +165,24 @@ async def run_worker_runtime(
         "orphan_run_sweep",
         interval_seconds=settings.run_orphan_sweep_interval_seconds,
         handler=orphan_sweeper.reclaim_orphan_runs,
+        run_immediately=False,
+    )
+
+    async def _run_ttl_cleanup_task() -> object:
+        return await run_ttl_cleanup_async(
+            settings.database_url,
+            run_leases_retention_days=settings.run_leases_retention_days,
+            run_stream_events_retention_hours=settings.run_stream_events_retention_hours,
+            completed_jobs_retention_days=settings.completed_jobs_retention_days,
+            dead_letter_jobs_retention_days=settings.dead_letter_jobs_retention_days,
+            checkpoints_retention_days=settings.checkpoints_retention_days,
+            events_delete_batch_size=settings.events_delete_batch_size,
+        )
+
+    periodic_scheduler.register(
+        "ttl_cleanup",
+        interval_seconds=settings.ttl_cleanup_interval_seconds,
+        handler=_run_ttl_cleanup_task,
         run_immediately=False,
     )
 

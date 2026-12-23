@@ -59,6 +59,12 @@ class AppSettings(BaseSettings):
     run_drain_grace_seconds: float = Field(default=25.0, ge=0.0, le=120.0)
     run_orphan_sweep_interval_seconds: float = Field(default=15.0, gt=0.1, le=300.0)
     run_stream_events_retention_hours: float = Field(default=24.0, gt=0.0, le=720.0)
+    run_leases_retention_days: int = Field(default=7, ge=0)
+    completed_jobs_retention_days: int = Field(default=7, ge=0)
+    dead_letter_jobs_retention_days: int = Field(default=30, ge=0)
+    checkpoints_retention_days: int = Field(default=7, ge=0)
+    events_delete_batch_size: int = Field(default=5000, ge=1, le=50000)
+    ttl_cleanup_interval_seconds: float = Field(default=3600.0, gt=0.0)
     run_stop_wait_timeout_seconds: float = Field(default=10.0, gt=0.05, le=120.0)
     listen_poll_interval_seconds: float = Field(default=0.5, gt=0.05, le=10.0)
     # Phase 3 预留开关：默认关闭，不阻塞 postgres:16-alpine 就绪探针
