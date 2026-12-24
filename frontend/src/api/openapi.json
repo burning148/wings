@@ -5209,7 +5209,7 @@
             }
           },
           {
-            "description": "Legacy operator role header; rejected with 403 if conflicting with StaffAccount session",
+            "description": "Optional role projection for an authenticated StaffAccount; this header cannot authenticate the request",
             "in": "header",
             "name": "X-Wings-Actor-Role",
             "required": false,
@@ -5222,7 +5222,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Legacy operator role header; rejected with 403 if conflicting with StaffAccount session",
+              "description": "Optional role projection for an authenticated StaffAccount; this header cannot authenticate the request",
               "title": "X-Wings-Actor-Role"
             }
           }
@@ -5412,7 +5412,7 @@
             }
           },
           {
-            "description": "Legacy operator role header; rejected with 403 if conflicting with StaffAccount session",
+            "description": "Optional role projection for an authenticated StaffAccount; this header cannot authenticate the request",
             "in": "header",
             "name": "X-Wings-Actor-Role",
             "required": false,
@@ -5425,7 +5425,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Legacy operator role header; rejected with 403 if conflicting with StaffAccount session",
+              "description": "Optional role projection for an authenticated StaffAccount; this header cannot authenticate the request",
               "title": "X-Wings-Actor-Role"
             }
           }
@@ -5491,7 +5491,7 @@
             }
           },
           {
-            "description": "Legacy operator role header; rejected with 403 if conflicting with StaffAccount session",
+            "description": "Optional role projection for an authenticated StaffAccount; this header cannot authenticate the request",
             "in": "header",
             "name": "X-Wings-Actor-Role",
             "required": false,
@@ -5504,7 +5504,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Legacy operator role header; rejected with 403 if conflicting with StaffAccount session",
+              "description": "Optional role projection for an authenticated StaffAccount; this header cannot authenticate the request",
               "title": "X-Wings-Actor-Role"
             }
           }

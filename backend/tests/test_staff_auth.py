@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +13,7 @@ import httpx
 import psycopg
 import pytest
 import pytest_asyncio
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -18,6 +21,12 @@ from wings.api.app import create_app
 from wings.api.bootstrap import run_serialized_migrations, to_sync_psycopg_dsn
 from wings.api.config import AppSettings
 from wings.model_gateway import FakeLLMProviderAdapter, ProviderName
+from wings.platform.workspace.auth import (
+    ensure_default_staff_accounts_sync,
+    load_staff_principal,
+)
+from wings.platform.workspace.models import StaffAccount, StaffDataScopeRecord
+from wings.shared import DataScope
 
 DEFAULT_TEST_DB_URL = (
     "postgresql+psycopg://wings:wings_dev_password_change_me@127.0.0.1:5432/wings_eval"
@@ -189,3 +198,77 @@ async def test_authenticated_staff_cannot_spoof_higher_role_header(
         )
         assert spoof_resp.status_code == 403
         assert "conflicts" in spoof_resp.json()["detail"]
+
+
+async def test_hitl_legacy_role_header_cannot_replace_staff_session(
+    auth_test_db: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    """仅有旧角色头时，审批、接管与重开接口都必须拒绝匿名请求。"""
+    db_url, _ = auth_test_db
+    app = _make_auth_test_app(db_url)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        for path, payload in (
+            ("/api/v1/approvals/APR-ANY/actions", {"action": "approve"}),
+            (
+                "/api/v1/entities/Ticket/TKT-ANY/takeover-reply",
+                {"content": "接管回复"},
+            ),
+            (
+                "/api/v1/entities/Ticket/TKT-ANY/reopen-amend",
+                {"reason": "重开原因", "amended_reply": "更正回复"},
+            ),
+        ):
+            resp = await client.post(
+                path,
+                headers={"X-Wings-Actor-Role": "ComplianceReviewer"},
+                json=payload,
+            )
+            assert resp.status_code == 401, f"{path}: {resp.text}"
+
+
+async def test_existing_staff_empty_data_scope_stays_empty_after_seed_sync(
+    auth_test_db: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    """启动种子重复执行不得把管理员清空的数据域恢复成全局视野。"""
+    db_url, session_factory = auth_test_db
+    staff_id = f"STAFF-EMPTY-SCOPE-{uuid.uuid4().hex[:8]}"
+    now = datetime.now(tz=UTC)
+
+    async with session_factory() as session, session.begin():
+        session.add(
+            StaffAccount(
+                id=staff_id,
+                email=f"{staff_id.lower()}@wings-hr.cn",
+                phone=None,
+                display_name="空授权员工",
+                role="CaseSpecialist",
+                password_hash="pbkdf2_sha256$1$aa$bb",
+                is_active=True,
+                auth_version=7,
+                must_change_password=False,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+
+    try:
+        ensure_default_staff_accounts_sync(db_url)
+        ensure_default_staff_accounts_sync(db_url)
+
+        async with session_factory() as session:
+            account = await session.scalar(select(StaffAccount).where(StaffAccount.id == staff_id))
+            assert account is not None
+            assert account.auth_version == 7
+            assert (
+                await session.scalar(
+                    select(StaffDataScopeRecord.id).where(StaffDataScopeRecord.staff_id == staff_id)
+                )
+            ) is None
+            principal = await load_staff_principal(session, account)
+            assert principal.data_scope == DataScope.empty()
+    finally:
+        async with session_factory() as session, session.begin():
+            await session.execute(delete(StaffAccount).where(StaffAccount.id == staff_id))

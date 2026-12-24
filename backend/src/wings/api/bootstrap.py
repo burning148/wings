@@ -26,6 +26,13 @@ from wings.platform.workspace import ensure_default_staff_accounts_sync
 ALEMBIC_MIGRATION_LOCK_ID: int = 7_914_623_001
 
 
+def resolve_staff_seed_enabled(*, requested: bool | None, app_env: str) -> bool:
+    """仅允许本地与演示环境写入默认员工账号，预发和生产环境强制禁用。"""
+    if app_env in ("staging", "production"):
+        return False
+    return True if requested is None else requested
+
+
 def resolve_alembic_ini_path() -> Path:
     """在容器运行时、当前工作目录及可编辑源码检出路径中定位 alembic.ini。"""
     env_override = os.environ.get("ALEMBIC_INI_PATH")
@@ -107,15 +114,21 @@ def run_serialized_migrations(
     alembic_ini_path: Path | None = None,
     config_dir: Path | None = None,
     sync_rules: bool = True,
-    seed_staff: bool = True,
+    seed_staff: bool | None = None,
+    app_env: str | None = None,
     setup_checkpointer: bool = True,
     lock_id: int = ALEMBIC_MIGRATION_LOCK_ID,
     lock_timeout_seconds: float = 120.0,
 ) -> None:
-    """获取 PostgreSQL 咨询锁，执行 `alembic upgrade head`、规则同步与检查点建表后释放锁。"""
+    """串行执行迁移，并按运行环境决定是否初始化本地与演示员工账号。"""
     ini_path = alembic_ini_path or resolve_alembic_ini_path()
     sync_dsn = to_sync_psycopg_dsn(database_url)
     alembic_url = to_sqlalchemy_psycopg_url(database_url)
+    effective_app_env = app_env or os.environ.get("APP_ENV", "local")
+    effective_seed_staff = resolve_staff_seed_enabled(
+        requested=seed_staff,
+        app_env=effective_app_env,
+    )
 
     with psycopg.connect(sync_dsn, autocommit=True) as conn:
         _acquire_advisory_lock(conn, lock_id, timeout_seconds=lock_timeout_seconds)
@@ -127,7 +140,7 @@ def run_serialized_migrations(
                 ensure_langgraph_checkpointer_setup_sync(database_url)
             if sync_rules:
                 sync_compliance_rules_sync(alembic_url, config_dir=config_dir)
-            if seed_staff:
+            if effective_seed_staff:
                 ensure_default_staff_accounts_sync(alembic_url)
         finally:
             conn.execute("SELECT pg_advisory_unlock(%s)", (lock_id,))
@@ -156,7 +169,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         # 确保 uvicorn 派生的子进程继承同一角色配置
         os.environ["APP_ROLE"] = role_value
 
-    run_serialized_migrations(settings.database_url, config_dir=settings.config_dir)
+    run_serialized_migrations(
+        settings.database_url,
+        config_dir=settings.config_dir,
+        app_env=settings.app_env,
+    )
 
     if args.migrate_only:
         return 0

@@ -34,6 +34,7 @@ from wings.shared import (
     OutboundOrigin,
     RiskLevel,
     TicketStatus,
+    resolve_required_permission_for_role,
 )
 from wings.verticals.tickets.workflow import TicketTurnInput, run_ticket_turn
 
@@ -327,6 +328,9 @@ class TicketIntakeService:
                     pending_approval.has_new_pending_message = True
                     pending_approval.risk_level = new_risk.value
                     pending_approval.assigned_role = new_role.value
+                    pending_approval.required_permission = (
+                        resolve_required_permission_for_role(new_role).value
+                    )
                     pending_approval.guardrail_reasons = _dedupe_str(
                         [
                             *(pending_approval.guardrail_reasons or []),

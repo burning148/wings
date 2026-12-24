@@ -848,9 +848,20 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
                 ).scalar_one()
                 row.created_at = datetime.now(tz=UTC) - timedelta(seconds=seconds_ago)
 
+        async def _switch_staff(account: str, password: str) -> None:
+            """切换真实员工会话，避免用角色头冒充另一岗位。"""
+            logout_resp = await client.post("/api/v1/auth/logout")
+            assert logout_resp.status_code == 200
+            login_resp = await client.post(
+                "/api/v1/auth/login",
+                json={"account": account, "password": password},
+            )
+            assert login_resp.status_code == 200, login_resp.text
+
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://ops-telemetry"
         ) as client:
+            await _switch_staff("lin.xiao@wings-hr.cn", "wings-staff-123")
             # 用例 1（服务工单中风险 -> 处置专员原样批准，直接采纳，AHT 约 40s）
             r1 = await client.post(
                 "/api/v1/events/ticket-messages",
@@ -941,6 +952,7 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
             assert r3.status_code == 200
             appr3 = str(r3.json()["approval_request_id"])
             await _backdate_approval(appr3, 120)
+            await _switch_staff("chen.mo@wings-hr.cn", "wings-risk-123")
             a3 = await client.post(
                 f"/api/v1/approvals/{appr3}/actions",
                 headers={"X-Wings-Actor-Role": "ComplianceReviewer"},
@@ -983,6 +995,7 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
             assert r4.status_code == 200
             appr4 = str(r4.json()["approval_request_id"])
             await _backdate_approval(appr4, 30)
+            await _switch_staff("lin.xiao@wings-hr.cn", "wings-staff-123")
             esc4 = await client.post(
                 f"/api/v1/approvals/{appr4}/actions",
                 headers={"X-Wings-Actor-Role": "CaseSpecialist"},
@@ -994,6 +1007,7 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
             )
             assert esc4.status_code == 200
             await _backdate_approval(appr4, 160)
+            await _switch_staff("chen.mo@wings-hr.cn", "wings-risk-123")
             a4 = await client.post(
                 f"/api/v1/approvals/{appr4}/actions",
                 headers={"X-Wings-Actor-Role": "ComplianceReviewer"},
@@ -1018,6 +1032,7 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
             assert r5.status_code == 200
             appr5 = str(r5.json()["approval_request_id"])
             await _backdate_approval(appr5, 200)
+            await _switch_staff("lin.xiao@wings-hr.cn", "wings-staff-123")
             a5 = await client.post(
                 f"/api/v1/approvals/{appr5}/actions",
                 headers={"X-Wings-Actor-Role": "CaseSpecialist"},

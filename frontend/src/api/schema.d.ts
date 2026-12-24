@@ -2885,7 +2885,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Legacy operator role header; rejected with 403 if conflicting with StaffAccount session */
+                /** @description Optional role projection for an authenticated StaffAccount; this header cannot authenticate the request */
                 "X-Wings-Actor-Role"?: components["schemas"]["ActorRole"] | null;
             };
             path: {
@@ -3029,7 +3029,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Legacy operator role header; rejected with 403 if conflicting with StaffAccount session */
+                /** @description Optional role projection for an authenticated StaffAccount; this header cannot authenticate the request */
                 "X-Wings-Actor-Role"?: components["schemas"]["ActorRole"] | null;
             };
             path: {
@@ -3068,7 +3068,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Legacy operator role header; rejected with 403 if conflicting with StaffAccount session */
+                /** @description Optional role projection for an authenticated StaffAccount; this header cannot authenticate the request */
                 "X-Wings-Actor-Role"?: components["schemas"]["ActorRole"] | null;
             };
             path: {

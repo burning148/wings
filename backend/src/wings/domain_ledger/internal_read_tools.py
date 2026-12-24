@@ -210,7 +210,8 @@ async def search_workers_read_only(
 
     worker_ids = [w.id for w, _ in matched]
     shifts_stmt = (
-        select(ShiftRecord)
+        select(ShiftRecord, Site)
+        .join(Site, Site.id == ShiftRecord.site_id)
         .where(ShiftRecord.worker_id.in_(worker_ids))
         .order_by(ShiftRecord.shift_date.desc())
     )
@@ -221,7 +222,9 @@ async def search_workers_read_only(
     )
     if shift_scope is not None:
         shifts_stmt = shifts_stmt.where(shift_scope)
-    shifts = list((await session.execute(shifts_stmt)).scalars().all())
+    shift_rows = (await session.execute(shifts_stmt)).all()
+    shifts = [shift for shift, _ in shift_rows]
+    sites_by_shift_id = {shift.id: site for shift, site in shift_rows}
 
     payouts_stmt = (
         select(PayoutItem)
@@ -267,6 +270,13 @@ async def search_workers_read_only(
         failed_count = sum(1 for p in w_payouts if p.payout_status == "failed")
         latest_shift = w_shifts[0] if w_shifts else None
         latest_payout = w_payouts[0] if w_payouts else None
+        latest_shift_site = (
+            sites_by_shift_id.get(latest_shift.id) if latest_shift is not None else None
+        )
+        latest_shift_site_visible = latest_shift_site is not None and (
+            data_scope is None
+            or data_scope.covers(latest_shift_site.client_id, latest_shift_site.id)
+        )
 
         primary_site_visible = site is not None and (
             data_scope is None or data_scope.covers(site.client_id, site.id)
@@ -302,7 +312,11 @@ async def search_workers_read_only(
                     record_id=latest_shift.id,
                     verified_facts={
                         "worker_code": worker.worker_code,
-                        "site_code": site.site_code if site else "",
+                        "site_code": (
+                            latest_shift_site.site_code
+                            if latest_shift_site and latest_shift_site_visible
+                            else ""
+                        ),
                         "shift_date": latest_shift.shift_date.isoformat(),
                         "scheduled_hours": dec_to_float(latest_shift.scheduled_hours),
                         "approved_hours": dec_to_float(latest_shift.approved_hours),

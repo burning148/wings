@@ -66,7 +66,7 @@ from wings.platform.workspace import (
     ensure_default_staff_accounts,
     hash_password,
 )
-from wings.shared import DataScope, PermissionCode
+from wings.shared import DataScope, EvidenceSourceType, PermissionCode
 
 DEFAULT_DB_URL = (
     "postgresql+psycopg://wings:wings_dev_password_change_me@127.0.0.1:5432/wings_spec1b_t4"
@@ -1036,6 +1036,17 @@ async def test_internal_ai_tools_sql_scope_partial_worker_and_bulk_audit(
         assert searched.data[0]["recent_shift_count"] == 1
         assert searched.data[0]["payout_count"] == 1
         assert searched.data[0]["failed_payout_count"] == 0
+        assert searched.data[0]["primary_site_code"] is None
+        shift_evidence = next(
+            item
+            for item in searched.evidence_index
+            if item.source_type == EvidenceSourceType.SHIFT_RECORD
+        )
+        assert shift_evidence.record_id == f"SHF-A-{t4_env['tag']}"
+        assert shift_evidence.verified_facts["site_code"] == f"ST-A1-{t4_env['tag']}"
+        searched_json = searched.model_dump_json()
+        assert f"ST-B1-{t4_env['tag']}" not in searched_json
+        assert "乙企业门店" not in searched_json
 
         # get_settlement_batch_summary 仅返回甲企业批次
         batches = await get_settlement_batch_summary(session, "", data_scope=scope_a)

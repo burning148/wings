@@ -16,6 +16,7 @@ from wings.api.bootstrap import (
     ALEMBIC_MIGRATION_LOCK_ID,
     alembic_include_name,
     resolve_alembic_ini_path,
+    resolve_staff_seed_enabled,
     run_serialized_migrations,
     to_sync_psycopg_dsn,
 )
@@ -24,6 +25,27 @@ from wings.api.config import AppSettings
 DEFAULT_EVAL_DB_URL = (
     "postgresql+psycopg://wings:wings_dev_password_change_me@127.0.0.1:5432/wings_eval"
 )
+
+
+@pytest.mark.parametrize(
+    ("requested", "app_env", "expected"),
+    [
+        (None, "local", True),
+        (False, "local", False),
+        (None, "demo", True),
+        (None, "staging", False),
+        (True, "staging", False),
+        (None, "production", False),
+        (True, "production", False),
+    ],
+)
+def test_default_staff_seed_is_forced_off_in_staging_and_production(
+    requested: bool | None,
+    app_env: str,
+    expected: bool,
+) -> None:
+    """预发与生产即使显式请求种子也不得创建固定密码员工。"""
+    assert resolve_staff_seed_enabled(requested=requested, app_env=app_env) is expected
 
 
 def _get_expected_alembic_head() -> str:

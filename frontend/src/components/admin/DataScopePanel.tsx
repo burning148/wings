@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AlertCircle, CheckCircle2, Globe, RefreshCw, Save, Search, Shield } from "lucide-react";
 import {
   fetchAdminOrgTree,
@@ -37,6 +37,7 @@ export function DataScopePanel({
     client_ids: [],
     site_ids: [],
   });
+  const [draftStaffId, setDraftStaffId] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [effectiveAccess, setEffectiveAccess] = useState<StaffEffectiveAccessResponse | null>(
     null,
@@ -46,12 +47,26 @@ export function DataScopePanel({
   const [loadingAccess, setLoadingAccess] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const accessRequestIdRef = useRef(0);
+  const selectedStaffIdRef = useRef(selectedStaffId);
+
+  const selectStaff = useCallback((staffId: string | null) => {
+    selectedStaffIdRef.current = staffId;
+    setSelectedStaffId(staffId);
+  }, []);
 
   const loadEffectiveAccess = useCallback(async (staffId: string) => {
+    const requestId = ++accessRequestIdRef.current;
     setLoadingAccess(true);
     setErrorText(null);
+    setEffectiveAccess(null);
+    setDraftScope({ is_all: false, client_ids: [], site_ids: [] });
+    setDraftStaffId(null);
     try {
       const res = await fetchAdminStaffEffectiveAccess(staffId);
+      if (requestId !== accessRequestIdRef.current || selectedStaffIdRef.current !== staffId) {
+        return;
+      }
       if (!res.ok || !res.data) {
         setErrorText(res.errorDetail ?? "加载生效权限总览失败");
         return;
@@ -62,8 +77,11 @@ export function DataScopePanel({
         client_ids: [...(res.data.data_scope.client_ids ?? [])],
         site_ids: [...(res.data.data_scope.site_ids ?? [])],
       });
+      setDraftStaffId(staffId);
     } finally {
-      setLoadingAccess(false);
+      if (requestId === accessRequestIdRef.current) {
+        setLoadingAccess(false);
+      }
     }
   }, []);
 
@@ -82,38 +100,31 @@ export function DataScopePanel({
         const staffRes = await fetchAdminStaffList({ limit: 200, offset: 0 });
         if (staffRes.ok && staffRes.data) {
           setStaffList(staffRes.data.items);
+          const currentSelectedStaffId = selectedStaffIdRef.current;
           const pickId =
             initialStaffId && staffRes.data.items.some((s) => s.id === initialStaffId)
               ? initialStaffId
-              : (selectedStaffId && staffRes.data.items.some((s) => s.id === selectedStaffId)
-                  ? selectedStaffId
+              : (currentSelectedStaffId &&
+                  staffRes.data.items.some((s) => s.id === currentSelectedStaffId)
+                  ? currentSelectedStaffId
                   : (staffRes.data.items[0]?.id ?? null));
           if (pickId) {
-            setSelectedStaffId(pickId);
+            selectStaff(pickId);
             await loadEffectiveAccess(pickId);
           }
         }
       } else if (initialStaffId) {
-        setSelectedStaffId(initialStaffId);
+        selectStaff(initialStaffId);
         await loadEffectiveAccess(initialStaffId);
       }
     } finally {
       setLoadingBase(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canListStaff, initialStaffId, loadEffectiveAccess]);
+  }, [canListStaff, initialStaffId, loadEffectiveAccess, selectStaff]);
 
   useEffect(() => {
     void loadBaseData();
   }, [loadBaseData]);
-
-  useEffect(() => {
-    if (initialStaffId && initialStaffId !== selectedStaffId) {
-      setSelectedStaffId(initialStaffId);
-      void loadEffectiveAccess(initialStaffId);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialStaffId]);
 
   const filteredStaff = useMemo(() => {
     const q = staffSearch.trim().toLowerCase();
@@ -127,18 +138,27 @@ export function DataScopePanel({
   }, [staffList, staffSearch]);
 
   const handleSelectStaff = (staffId: string) => {
-    setSelectedStaffId(staffId);
+    if (saving) return;
+    selectStaff(staffId);
     setReason("");
     void loadEffectiveAccess(staffId);
   };
 
   const handleSaveScope = async (e: FormEvent) => {
     e.preventDefault();
-    if (!selectedStaffId) return;
+    if (
+      !selectedStaffId ||
+      loadingAccess ||
+      saving ||
+      draftStaffId !== selectedStaffId
+    ) {
+      return;
+    }
+    const targetStaffId = selectedStaffId;
     setSaving(true);
     setErrorText(null);
     try {
-      const res = await updateAdminStaffDataScope(selectedStaffId, {
+      const res = await updateAdminStaffDataScope(targetStaffId, {
         is_all: draftScope.is_all,
         client_ids: draftScope.is_all ? [] : (draftScope.client_ids ?? []),
         site_ids: draftScope.is_all ? [] : (draftScope.site_ids ?? []),
@@ -150,7 +170,9 @@ export function DataScopePanel({
       }
       setReason("");
       onNotify("已保存数据域授权，下次请求即时生效", "ok");
-      await loadEffectiveAccess(selectedStaffId);
+      if (selectedStaffIdRef.current === targetStaffId) {
+        await loadEffectiveAccess(targetStaffId);
+      }
       if (canListStaff) {
         const staffRes = await fetchAdminStaffList({ limit: 200, offset: 0 });
         if (staffRes.ok && staffRes.data) {
@@ -224,6 +246,7 @@ export function DataScopePanel({
                   type="button"
                   className={`adm-staff-select-item ${active ? "is-active" : ""}`}
                   data-testid={`admin-scope-select-${staff.id}`}
+                  disabled={saving}
                   onClick={() => handleSelectStaff(staff.id)}
                 >
                   <div className="adm-staff-select-top">
@@ -266,7 +289,7 @@ export function DataScopePanel({
                     type="submit"
                     className="btn-primary adm-primary-btn"
                     data-testid="admin-scope-save-btn"
-                    disabled={saving}
+                    disabled={saving || loadingAccess || draftStaffId !== selectedStaffId}
                   >
                     <Save size={14} aria-hidden="true" />
                     <span>{saving ? "正在保存..." : "保存数据域授权"}</span>
@@ -276,7 +299,7 @@ export function DataScopePanel({
                 <DataScopeTreeEditor
                   clients={orgClients}
                   value={draftScope}
-                  disabled={saving}
+                  disabled={saving || loadingAccess}
                   testIdPrefix="admin-scope-tree"
                   onChange={setDraftScope}
                 />
@@ -288,6 +311,7 @@ export function DataScopePanel({
                     data-testid="admin-scope-reason-input"
                     type="text"
                     value={reason}
+                    disabled={saving || loadingAccess}
                     onChange={(e) => setReason(e.target.value)}
                     placeholder="可选，如：负责华南区域客户工单"
                   />

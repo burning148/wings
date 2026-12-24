@@ -167,6 +167,20 @@ def _make_test_app(
     )
 
 
+async def _login_staff(
+    client: httpx.AsyncClient,
+    *,
+    account: str,
+    password: str,
+) -> None:
+    """通过真实员工登录接口建立测试会话。"""
+    resp = await client.post(
+        "/api/v1/auth/login",
+        json={"account": account, "password": password},
+    )
+    assert resp.status_code == 200, resp.text
+
+
 @pytest_asyncio.fixture
 async def eval_db() -> AsyncIterator[tuple[str, async_sessionmaker[AsyncSession]]]:
     db_url = _get_eval_db_url()
@@ -309,6 +323,11 @@ async def test_strict_role_gate_403_zero_db_mutation_and_approve_action(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
+        await _login_staff(
+            client,
+            account="lin.xiao@wings-hr.cn",
+            password="wings-staff-123",
+        )
         med = await _create_medium_risk_pending_ticket(client)
         high = await _create_high_risk_pending_ticket(client)
         invocations_before_hitl = len(fake.recorded_invocations)
@@ -327,21 +346,21 @@ async def test_strict_role_gate_403_zero_db_mutation_and_approve_action(
             )
             assert resp.status_code == 403
 
-        # 2. 跨角色 403：风控审核员无权操作处置专员的中风险人工审批单
-        resp_wrong = await client.post(
-            f"/api/v1/approvals/{med['approval_request_id']}/actions",
-            headers={"X-Wings-Actor-Role": ActorRole.COMPLIANCE_REVIEWER.value},
-            json={"action": "approve"},
-        )
-        assert resp_wrong.status_code == 403
-
         # 3. 风控审核员不可升级自己名下的人工审批单 -> 403
-        resp_esc_forbidden = await client.post(
-            f"/api/v1/approvals/{high['approval_request_id']}/actions",
-            headers={"X-Wings-Actor-Role": ActorRole.COMPLIANCE_REVIEWER.value},
-            json={"action": "escalate", "decision_note": "风控无法再次升级"},
-        )
-        assert resp_esc_forbidden.status_code == 403
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as cr_client:
+            await _login_staff(
+                cr_client,
+                account="chen.mo@wings-hr.cn",
+                password="wings-risk-123",
+            )
+            resp_esc_forbidden = await cr_client.post(
+                f"/api/v1/approvals/{high['approval_request_id']}/actions",
+                headers={"X-Wings-Actor-Role": ActorRole.COMPLIANCE_REVIEWER.value},
+                json={"action": "escalate", "decision_note": "风控无法再次升级"},
+            )
+            assert resp_esc_forbidden.status_code == 403
 
         # 验证所有 403 拒绝后数据库零变更
         async with session_factory() as session:
@@ -403,6 +422,11 @@ async def test_edit_and_approve_persists_diff_label_redacts_pii_and_skips_llm(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
+        await _login_staff(
+            client,
+            account="lin.xiao@wings-hr.cn",
+            password="wings-staff-123",
+        )
         med = await _create_medium_risk_pending_ticket(client, worker_code="WK-SH-001")
         invocations_before = len(fake.recorded_invocations)
 
@@ -486,6 +510,11 @@ async def test_reject_and_takeover_plus_human_reply_and_escalate_in_place(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
+        await _login_staff(
+            client,
+            account="chen.mo@wings-hr.cn",
+            password="wings-risk-123",
+        )
         high = await _create_high_risk_pending_ticket(client)
         med = await _create_medium_risk_pending_ticket(client)
         invocations_before = len(fake.recorded_invocations)
@@ -507,12 +536,19 @@ async def test_reject_and_takeover_plus_human_reply_and_escalate_in_place(
         assert rej_body["high_signal_tag"] == HighSignalCategory.REJECT_AND_TAKEOVER.value
 
         # 处置专员无权对高风险服务工单提交人工接管回复 -> 403
-        bad_takeover = await client.post(
-            f"/api/v1/entities/Ticket/{high['ticket_id']}/takeover-reply",
-            headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
-            json={"content": "越权人工回复"},
-        )
-        assert bad_takeover.status_code == 403
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as cs_client:
+            await _login_staff(
+                cs_client,
+                account="lin.xiao@wings-hr.cn",
+                password="wings-staff-123",
+            )
+            bad_takeover = await cs_client.post(
+                f"/api/v1/entities/Ticket/{high['ticket_id']}/takeover-reply",
+                json={"content": "越权人工回复"},
+            )
+            assert bad_takeover.status_code == 403
 
         # 风控审核员提交人工对外答复并触发 PII 脱敏校验
         reply_resp = await client.post(
@@ -534,28 +570,34 @@ async def test_reject_and_takeover_plus_human_reply_and_escalate_in_place(
         assert "13800001008" not in reply_body["outbound_content"]
 
         # 2. 对中风险人工审批单执行原地升级（处置专员 -> 风控审核员）
-        esc_resp = await client.post(
-            f"/api/v1/approvals/{med['approval_request_id']}/actions",
-            headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
-            json={
-                "action": "escalate",
-                "decision_note": "发现疑似系统性克扣，升级风控复核",
-            },
-        )
-        assert esc_resp.status_code == 200
-        esc_body = esc_resp.json()
-        assert esc_body["approval_id"] == med["approval_request_id"]
-        assert esc_body["approval_status"] == ApprovalStatus.PENDING.value
-        assert esc_body["assigned_role"] == ActorRole.COMPLIANCE_REVIEWER.value
-        assert esc_body["entity_status"] == TicketStatus.PENDING_APPROVAL.value
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as cs_client:
+            await _login_staff(
+                cs_client,
+                account="lin.xiao@wings-hr.cn",
+                password="wings-staff-123",
+            )
+            esc_resp = await cs_client.post(
+                f"/api/v1/approvals/{med['approval_request_id']}/actions",
+                json={
+                    "action": "escalate",
+                    "decision_note": "发现疑似系统性克扣，升级风控复核",
+                },
+            )
+            assert esc_resp.status_code == 200
+            esc_body = esc_resp.json()
+            assert esc_body["approval_id"] == med["approval_request_id"]
+            assert esc_body["approval_status"] == ApprovalStatus.PENDING.value
+            assert esc_body["assigned_role"] == ActorRole.COMPLIANCE_REVIEWER.value
+            assert esc_body["entity_status"] == TicketStatus.PENDING_APPROVAL.value
 
-        # 升级后处置专员不再有权批准 -> 403
-        post_esc_cs = await client.post(
-            f"/api/v1/approvals/{med['approval_request_id']}/actions",
-            headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
-            json={"action": "approve"},
-        )
-        assert post_esc_cs.status_code == 403
+            # 升级后处置专员不再有权批准 -> 403
+            post_esc_cs = await cs_client.post(
+                f"/api/v1/approvals/{med['approval_request_id']}/actions",
+                json={"action": "approve"},
+            )
+            assert post_esc_cs.status_code == 403
 
         # 风控审核员现在可在原人工审批单上直接批准
         post_esc_cr = await client.post(
@@ -653,6 +695,11 @@ async def test_reopen_and_amend_is_strictly_append_only_with_role_gate_and_pii_r
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
+        await _login_staff(
+            client,
+            account="lin.xiao@wings-hr.cn",
+            password="wings-staff-123",
+        )
         # 1. 创建一条自动闭环（resolved）的低风险服务工单
         low_resp = await client.post(
             "/api/v1/events/ticket-messages",
@@ -698,40 +745,45 @@ async def test_reopen_and_amend_is_strictly_append_only_with_role_gate_and_pii_r
 
         # 3. 仍处于 pending_approval 的高风险服务工单不可重开更正 -> 409
         high = await _create_high_risk_pending_ticket(client)
-        bad_pending = await client.post(
-            f"/api/v1/entities/Ticket/{high['ticket_id']}/reopen-amend",
-            headers={"X-Wings-Actor-Role": ActorRole.COMPLIANCE_REVIEWER.value},
-            json={"reason": "误操作", "amended_reply": "尚未结案不能重开"},
-        )
-        assert bad_pending.status_code == 409
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as cr_client:
+            await _login_staff(
+                cr_client,
+                account="chen.mo@wings-hr.cn",
+                password="wings-risk-123",
+            )
+            bad_pending = await cr_client.post(
+                f"/api/v1/entities/Ticket/{high['ticket_id']}/reopen-amend",
+                json={"reason": "误操作", "amended_reply": "尚未结案不能重开"},
+            )
+            assert bad_pending.status_code == 409
 
-        # 先批准该高风险服务工单使其变为 resolved
-        ok_appr = await client.post(
-            f"/api/v1/approvals/{high['approval_request_id']}/actions",
-            headers={"X-Wings-Actor-Role": ActorRole.COMPLIANCE_REVIEWER.value},
-            json={"action": "approve"},
-        )
-        assert ok_appr.status_code == 200
+            # 先批准该高风险服务工单使其变为 resolved
+            ok_appr = await cr_client.post(
+                f"/api/v1/approvals/{high['approval_request_id']}/actions",
+                json={"action": "approve"},
+            )
+            assert ok_appr.status_code == 200
 
-        # 4. 处置专员无权重开更正高风险已结案服务工单 -> 403
-        forbidden_reopen = await client.post(
-            f"/api/v1/entities/Ticket/{high['ticket_id']}/reopen-amend",
-            headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
-            json={"reason": "越权重开", "amended_reply": "越权更正"},
-        )
-        assert forbidden_reopen.status_code == 403
+            # 4. 处置专员无权重开更正高风险已结案服务工单 -> 403
+            forbidden_reopen = await client.post(
+                f"/api/v1/entities/Ticket/{high['ticket_id']}/reopen-amend",
+                headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
+                json={"reason": "越权重开", "amended_reply": "越权更正"},
+            )
+            assert forbidden_reopen.status_code == 403
 
-        # 风控审核员有权对高风险已结案服务工单重开更正 -> 200
-        ok_reopen_high = await client.post(
-            f"/api/v1/entities/Ticket/{high['ticket_id']}/reopen-amend",
-            headers={"X-Wings-Actor-Role": ActorRole.COMPLIANCE_REVIEWER.value},
-            json={
-                "reason": "风控补充工伤报备指引",
-                "amended_reply": "风控更正补充：请保留就诊票据。",
-            },
-        )
-        assert ok_reopen_high.status_code == 200
-        assert ok_reopen_high.json()["entity_status"] == TicketStatus.HUMAN_TAKEOVER.value
+            # 风控审核员有权对高风险已结案服务工单重开更正 -> 200
+            ok_reopen_high = await cr_client.post(
+                f"/api/v1/entities/Ticket/{high['ticket_id']}/reopen-amend",
+                json={
+                    "reason": "风控补充工伤报备指引",
+                    "amended_reply": "风控更正补充：请保留就诊票据。",
+                },
+            )
+            assert ok_reopen_high.status_code == 200
+            assert ok_reopen_high.json()["entity_status"] == TicketStatus.HUMAN_TAKEOVER.value
 
     # 验证严格 Append-Only：原始对外答复与审计事件记录完全未被修改！
     async with session_factory() as session:
@@ -781,16 +833,14 @@ async def test_minor_edit_and_approve_not_high_signal_and_one_step_takeover_and_
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
+        await _login_staff(
+            client,
+            account="lin.xiao@wings-hr.cn",
+            password="wings-staff-123",
+        )
         med1 = await _create_medium_risk_pending_ticket(client, worker_code="WK-SH-006")
         med2 = await _create_medium_risk_pending_ticket(client, worker_code="WK-SH-001")
         invocations_before = len(fake.recorded_invocations)
-
-        # 缺少 X-Wings-Actor-Role 请求头 -> 422
-        no_hdr = await client.post(
-            f"/api/v1/approvals/{med1['approval_request_id']}/actions",
-            json={"action": "approve"},
-        )
-        assert no_hdr.status_code == 422
 
         # edit_and_approve 提交空白 proposed_reply -> 422
         blank_edit = await client.post(
@@ -874,6 +924,11 @@ async def test_edit_and_approve_rejects_downgrade_422_and_specialist_high_403(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
+        await _login_staff(
+            client,
+            account="chen.mo@wings-hr.cn",
+            password="wings-risk-123",
+        )
         high = await _create_high_risk_pending_ticket(client)
         med = await _create_medium_risk_pending_ticket(client)
 
@@ -906,30 +961,36 @@ async def test_edit_and_approve_rejects_downgrade_422_and_specialist_high_403(
             )
             assert resp.status_code == 422
 
-        # 2. 处置专员尝试将中风险降级为低风险 => 422
-        resp_med_down = await client.post(
-            f"/api/v1/approvals/{med['approval_request_id']}/actions",
-            headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
-            json={
-                "action": "edit_and_approve",
-                "proposed_reply": "尝试将中风险降为低风险。",
-                "risk_level": "low",
-            },
-        )
-        assert resp_med_down.status_code == 422
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as cs_client:
+            await _login_staff(
+                cs_client,
+                account="lin.xiao@wings-hr.cn",
+                password="wings-staff-123",
+            )
+            # 2. 处置专员尝试将中风险降级为低风险 => 422
+            resp_med_down = await cs_client.post(
+                f"/api/v1/approvals/{med['approval_request_id']}/actions",
+                json={
+                    "action": "edit_and_approve",
+                    "proposed_reply": "尝试将中风险降为低风险。",
+                    "risk_level": "low",
+                },
+            )
+            assert resp_med_down.status_code == 422
 
-        # 3. 处置专员尝试直接升至高风险并批准 => 403
-        resp_cs_high = await client.post(
-            f"/api/v1/approvals/{med['approval_request_id']}/actions",
-            headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
-            json={
-                "action": "edit_and_approve",
-                "proposed_reply": "处置专员尝试直接批准高风险处置。",
-                "risk_level": "high",
-            },
-        )
-        assert resp_cs_high.status_code == 403
-        assert "escalate" in resp_cs_high.json()["detail"].lower()
+            # 3. 处置专员尝试直接升至高风险并批准 => 403
+            resp_cs_high = await cs_client.post(
+                f"/api/v1/approvals/{med['approval_request_id']}/actions",
+                json={
+                    "action": "edit_and_approve",
+                    "proposed_reply": "处置专员尝试直接批准高风险处置。",
+                    "risk_level": "high",
+                },
+            )
+            assert resp_cs_high.status_code == 403
+            assert "escalate" in resp_cs_high.json()["detail"].lower()
 
     # 验证两条审批单与处置事项均无任何数据库变更
     async with session_factory() as session:
@@ -1018,6 +1079,11 @@ async def test_compliance_review_manual_actions_redact_client_worker_known_names
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
+        await _login_staff(
+            client,
+            account="chen.mo@wings-hr.cn",
+            password="wings-risk-123",
+        )
         # 在 Client-SH 下创建两条合规预审单（其预置零工 WK-SH-001 为林清河）
         r1 = await client.post(
             "/api/v1/events/compliance-reviews",

@@ -49,6 +49,7 @@ from wings.shared import (
     ActorRole,
     EvidenceSourceType,
     OutboundOrigin,
+    PermissionCode,
     RiskLevel,
     TicketStatus,
 )
@@ -255,6 +256,11 @@ async def test_multiturn_edit_approve_rehydration_reuses_citations_and_isolates_
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
+        login_resp = await client.post(
+            "/api/v1/auth/login",
+            json={"account": "lin.xiao@wings-hr.cn", "password": "wings-staff-123"},
+        )
+        assert login_resp.status_code == 200
         # 1. 第 1 轮 -> pending_approval
         r1 = await client.post(
             "/api/v1/events/ticket-messages",
@@ -617,12 +623,31 @@ async def test_concurrent_message_during_pending_approval_zero_llm_marks_new_and
         assert rc2_dup.json()["assigned_role"] == ActorRole.COMPLIANCE_REVIEWER.value
 
         # 处置专员受严格角色门禁拦截（403）；当前由风控审核员接管
+        login_cs = await client.post(
+            "/api/v1/auth/login",
+            json={"account": "lin.xiao@wings-hr.cn", "password": "wings-staff-123"},
+        )
+        assert login_cs.status_code == 200
         cs_try = await client.post(
             f"/api/v1/approvals/{appr_b_id}/actions",
-            headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
             json={"action": "approve"},
         )
         assert cs_try.status_code == 403
+
+        # 风控审核员具备升级后所需的高危审批权限，可以正常处理
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as cr_client:
+            login_cr = await cr_client.post(
+                "/api/v1/auth/login",
+                json={"account": "chen.mo@wings-hr.cn", "password": "wings-risk-123"},
+            )
+            assert login_cr.status_code == 200
+            cr_approve = await cr_client.post(
+                f"/api/v1/approvals/{appr_b_id}/actions",
+                json={"action": "approve"},
+            )
+            assert cr_approve.status_code == 200, cr_approve.text
 
         # 直接校验数据库状态：已升级至风控审核员、3 条脱敏零工消息、
         # 升级审计事件，且零原始 PII
@@ -634,7 +659,8 @@ async def test_concurrent_message_during_pending_approval_zero_llm_marks_new_and
             ).scalar_one()
             assert appr_row.assigned_role == ActorRole.COMPLIANCE_REVIEWER.value
             assert appr_row.risk_level == RiskLevel.HIGH.value
-            assert appr_row.has_new_pending_message is True
+            assert appr_row.required_permission == PermissionCode.APPROVAL_RISK_HIGH.value
+            assert appr_row.has_new_pending_message is False
 
             ticket_row = (
                 await db_sess.execute(select(Ticket).where(Ticket.id == tid_b))
@@ -1402,6 +1428,11 @@ async def test_rehydration_reopen_amend_excludes_unverified_citations_and_guards
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
+        login_resp = await client.post(
+            "/api/v1/auth/login",
+            json={"account": "lin.xiao@wings-hr.cn", "password": "wings-staff-123"},
+        )
+        assert login_resp.status_code == 200
         # 第 1 轮 -> 因 PO-FAKE-999 的 citation_mismatch 进入待审批
         r1 = await client.post(
             "/api/v1/events/ticket-messages",

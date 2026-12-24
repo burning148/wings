@@ -28,57 +28,50 @@ _HITL_APPROVAL_PERMISSIONS: tuple[PermissionCode, ...] = (
 
 async def _resolve_hitl_actor(
     *,
-    staff: StaffPrincipal | None,
+    staff: StaffPrincipal,
     header_role: ActorRole | None,
     hitl_service: HitlApprovalService,
     resource_type: str,
     resource_id: str,
-) -> tuple[StaffPrincipal | None, ActorRole | None]:
-    """解析 HITL 操作主体；已认证时强制执行改密门禁、角色头校验与审批权校验（防 ID 枚举）。"""
-    if staff is not None:
-        if staff.must_change_password:
-            raise AuthorizationError(
-                "请先修改初始密码后再继续访问系统",
-                code="password_change_required",
-            )
-        if header_role is not None and header_role.value not in staff.roles:
-            reason = (
-                f"伪造或冲突的 X-Wings-Actor-Role 请求头 '{header_role.value}' "
-                f"与当前员工账号角色 '{staff.display_role_code}' 不符"
-            )
-            await hitl_service.record_access_denied(
-                actor_staff_id=staff.id,
-                actor_role=staff.audit_actor_role,
-                resource_type=resource_type,
-                resource_id=resource_id,
-                reason=reason,
-                data_scope=staff.data_scope,
-            )
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Forged role header conflicts with authenticated StaffAccount",
-            )
-        if not staff.has_any_permission(*_HITL_APPROVAL_PERMISSIONS):
-            reason = "当前账号缺少一线业务审批权限（三权分立），禁止访问 HITL 审批接口"
-            await hitl_service.record_access_denied(
-                actor_staff_id=staff.id,
-                actor_role=staff.audit_actor_role,
-                resource_type=resource_type,
-                resource_id=resource_id,
-                reason=reason,
-                data_scope=staff.data_scope,
-            )
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Authenticated StaffAccount lacks frontline approval permission",
-            )
-        return staff, header_role if header_role is not None else staff.role
-    if header_role is None:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Authentication session or X-Wings-Actor-Role header is required",
+) -> tuple[StaffPrincipal, ActorRole | None]:
+    """为已认证员工解析操作角色，并执行改密、角色头与审批权校验。"""
+    if staff.must_change_password:
+        raise AuthorizationError(
+            "请先修改初始密码后再继续访问系统",
+            code="password_change_required",
         )
-    return None, header_role
+    if header_role is not None and header_role.value not in staff.roles:
+        reason = (
+            f"伪造或冲突的 X-Wings-Actor-Role 请求头 '{header_role.value}' "
+            f"与当前员工账号角色 '{staff.display_role_code}' 不符"
+        )
+        await hitl_service.record_access_denied(
+            actor_staff_id=staff.id,
+            actor_role=staff.audit_actor_role,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            reason=reason,
+            data_scope=staff.data_scope,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forged role header conflicts with authenticated StaffAccount",
+        )
+    if not staff.has_any_permission(*_HITL_APPROVAL_PERMISSIONS):
+        reason = "当前账号缺少一线业务审批权限（三权分立），禁止访问 HITL 审批接口"
+        await hitl_service.record_access_denied(
+            actor_staff_id=staff.id,
+            actor_role=staff.audit_actor_role,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            reason=reason,
+            data_scope=staff.data_scope,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Authenticated StaffAccount lacks frontline approval permission",
+        )
+    return staff, header_role if header_role is not None else staff.role
 
 
 def build_hitl_router(
@@ -87,17 +80,26 @@ def build_hitl_router(
     verify_token: Callable[[Request], Awaitable[None]],
     get_optional_staff: Callable[[Request], Awaitable[StaffPrincipal | None]] | None = None,
 ) -> APIRouter:
-    """创建轻量级同步 HITL 审批动作与人工接管接口路由。"""
+    """创建要求员工会话的同步 HITL 审批与人工接管接口路由。"""
     router = APIRouter(
         prefix="/api/v1",
         tags=["approvals"],
         dependencies=[Depends(verify_token)],
     )
 
-    async def _optional_staff_dep(request: Request) -> StaffPrincipal | None:
+    async def _required_staff_dep(request: Request) -> StaffPrincipal:
         if get_optional_staff is None:
-            return None
-        return await get_optional_staff(request)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="StaffAccount session is required for HITL operations",
+            )
+        staff = await get_optional_staff(request)
+        if staff is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="StaffAccount session is required for HITL operations",
+            )
+        return staff
 
     @router.post(
         "/approvals/{approval_id}/actions",
@@ -115,11 +117,11 @@ def build_hitl_router(
             default=None,
             alias="X-Wings-Actor-Role",
             description=(
-                "Legacy operator role header; rejected with 403 if conflicting with "
-                "StaffAccount session"
+                "Optional role projection for an authenticated StaffAccount; "
+                "this header cannot authenticate the request"
             ),
         ),
-        staff: StaffPrincipal | None = Depends(_optional_staff_dep),
+        staff: StaffPrincipal = Depends(_required_staff_dep),
     ) -> ApprovalActionResponse:
         hitl_service = get_hitl_service()
         resolved_staff, effective_role = await _resolve_hitl_actor(
@@ -150,11 +152,11 @@ def build_hitl_router(
             default=None,
             alias="X-Wings-Actor-Role",
             description=(
-                "Legacy operator role header; rejected with 403 if conflicting with "
-                "StaffAccount session"
+                "Optional role projection for an authenticated StaffAccount; "
+                "this header cannot authenticate the request"
             ),
         ),
-        staff: StaffPrincipal | None = Depends(_optional_staff_dep),
+        staff: StaffPrincipal = Depends(_required_staff_dep),
     ) -> TakeoverReplyResponse:
         hitl_service = get_hitl_service()
         resolved_staff, effective_role = await _resolve_hitl_actor(
@@ -189,11 +191,11 @@ def build_hitl_router(
             default=None,
             alias="X-Wings-Actor-Role",
             description=(
-                "Legacy operator role header; rejected with 403 if conflicting with "
-                "StaffAccount session"
+                "Optional role projection for an authenticated StaffAccount; "
+                "this header cannot authenticate the request"
             ),
         ),
-        staff: StaffPrincipal | None = Depends(_optional_staff_dep),
+        staff: StaffPrincipal = Depends(_required_staff_dep),
     ) -> ReopenAmendResponse:
         hitl_service = get_hitl_service()
         resolved_staff, effective_role = await _resolve_hitl_actor(

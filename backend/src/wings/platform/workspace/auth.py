@@ -242,13 +242,12 @@ def _ensure_rbac_foundation_sync(session: Session) -> dict[str, str]:
     return {code: r.id for code, r in existing_roles.items()}
 
 
-async def _backfill_staff_bindings(session: AsyncSession, now: datetime) -> None:
-    """仅对尚无角色绑定或尚无数据域授权的账号补齐默认绑定（不覆盖管理员收窄结果）。"""
+async def _backfill_staff_roles(session: AsyncSession, now: datetime) -> None:
+    """仅为尚无角色绑定的存量账号补齐角色，不改变管理员已设置的数据域。"""
     role_rows = (await session.scalars(select(RoleRecord))).all()
     role_id_by_code = {r.code: r.id for r in role_rows}
     accounts = (await session.scalars(select(StaffAccount))).all()
     staff_with_roles = set((await session.scalars(select(StaffRoleRecord.staff_id))).all())
-    staff_with_scopes = set((await session.scalars(select(StaffDataScopeRecord.staff_id))).all())
 
     for acc in accounts:
         if acc.id not in staff_with_roles:
@@ -259,42 +258,45 @@ async def _backfill_staff_bindings(session: AsyncSession, now: datetime) -> None
                     .values(staff_id=acc.id, role_id=role_id, created_at=now)
                     .on_conflict_do_nothing(index_elements=["staff_id", "role_id"])
                 )
-        if acc.id not in staff_with_scopes:
-            scope_id = f"SDS-INIT-{hashlib.md5(acc.id.encode('utf-8')).hexdigest()}"
-            await session.execute(
-                pg_insert(StaffDataScopeRecord)
-                .values(
-                    id=scope_id,
-                    staff_id=acc.id,
-                    scope_type="all",
-                    client_id=None,
-                    site_id=None,
-                    created_at=now,
-                )
-                .on_conflict_do_nothing()
-            )
     await session.flush()
 
 
 async def ensure_default_staff_accounts(session: AsyncSession) -> int:
-    """幂等确保标准权限字典、内置角色及默认演示账号（含 SystemAdmin）存在。"""
+    """幂等确保权限字典、内置角色及默认演示账号存在，不恢复已清空的授权。"""
     now = datetime.now(UTC)
     await ensure_rbac_foundation(session)
     existing_emails = set((await session.scalars(select(StaffAccount.email))).all())
     inserted = 0
+    inserted_staff_ids: list[str] = []
     for item in DEFAULT_STAFF_SEED:
         if item.email.lower() in existing_emails:
             continue
-        session.add(_build_staff_account_row(item, now))
+        account = _build_staff_account_row(item, now)
+        session.add(account)
+        inserted_staff_ids.append(account.id)
         inserted += 1
     if inserted > 0:
         await session.flush()
-    await _backfill_staff_bindings(session, now)
+    await _backfill_staff_roles(session, now)
+    for staff_id in inserted_staff_ids:
+        await session.execute(
+            pg_insert(StaffDataScopeRecord)
+            .values(
+                id=f"SDS-INIT-{hashlib.md5(staff_id.encode('utf-8')).hexdigest()}",
+                staff_id=staff_id,
+                scope_type="all",
+                client_id=None,
+                site_id=None,
+                created_at=now,
+            )
+            .on_conflict_do_nothing()
+        )
+    await session.flush()
     return inserted
 
 
 def ensure_default_staff_accounts_sync(sqlalchemy_url: str) -> int:
-    """在数据库迁移后幂等初始化 RBAC 字典、内置角色与默认员工账号的同步辅助函数。"""
+    """同步初始化 RBAC 与新 seed 账号，不覆盖存量账号的数据域设置。"""
     engine = create_engine(sqlalchemy_url)
     try:
         with Session(engine) as session:
@@ -302,16 +304,18 @@ def ensure_default_staff_accounts_sync(sqlalchemy_url: str) -> int:
             role_id_by_code = _ensure_rbac_foundation_sync(session)
             existing_emails = set(session.scalars(select(StaffAccount.email)).all())
             inserted = 0
+            inserted_staff_ids: list[str] = []
             for item in DEFAULT_STAFF_SEED:
                 if item.email.lower() in existing_emails:
                     continue
-                session.add(_build_staff_account_row(item, now))
+                account = _build_staff_account_row(item, now)
+                session.add(account)
+                inserted_staff_ids.append(account.id)
                 inserted += 1
             session.flush()
 
             accounts = list(session.scalars(select(StaffAccount)).all())
             staff_with_roles = set(session.scalars(select(StaffRoleRecord.staff_id)).all())
-            staff_with_scopes = set(session.scalars(select(StaffDataScopeRecord.staff_id)).all())
             for acc in accounts:
                 if acc.id not in staff_with_roles:
                     role_id = role_id_by_code.get(acc.role)
@@ -323,18 +327,17 @@ def ensure_default_staff_accounts_sync(sqlalchemy_url: str) -> int:
                                 created_at=now,
                             )
                         )
-                if acc.id not in staff_with_scopes:
-                    scope_id = f"SDS-INIT-{hashlib.md5(acc.id.encode('utf-8')).hexdigest()}"
-                    session.add(
-                        StaffDataScopeRecord(
-                            id=scope_id,
-                            staff_id=acc.id,
-                            scope_type="all",
-                            client_id=None,
-                            site_id=None,
-                            created_at=now,
-                        )
+            for staff_id in inserted_staff_ids:
+                session.add(
+                    StaffDataScopeRecord(
+                        id=f"SDS-INIT-{hashlib.md5(staff_id.encode('utf-8')).hexdigest()}",
+                        staff_id=staff_id,
+                        scope_type="all",
+                        client_id=None,
+                        site_id=None,
+                        created_at=now,
                     )
+                )
             session.commit()
             return inserted
     finally:

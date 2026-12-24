@@ -276,3 +276,90 @@ test.describe.serial("Spec 1B-T6 Admin RBAC Center, Force Password Change, and S
     }
   });
 });
+
+test("数据域面板忽略已切走员工的慢响应", async ({ page }) => {
+  const slowStaffId = "STAFF-CS-001";
+  const currentStaffId = "STAFF-CR-001";
+  let releaseSlowResponse = () => {};
+  let announceSlowStarted = () => {};
+  let announceSlowFulfilled = () => {};
+  const slowStarted = new Promise<void>((resolve) => {
+    announceSlowStarted = resolve;
+  });
+  const slowFulfilled = new Promise<void>((resolve) => {
+    announceSlowFulfilled = resolve;
+  });
+  const slowGate = new Promise<void>((resolve) => {
+    releaseSlowResponse = resolve;
+  });
+  let savedStaffId = "";
+  let savedIsAll: boolean | null = null;
+
+  await page.route("**/api/v1/admin/staff/*/effective-access", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as Record<string, unknown>;
+    const dataScope = body.data_scope as Record<string, unknown>;
+    const requestUrl = route.request().url();
+    if (requestUrl.includes(`/${slowStaffId}/`)) {
+      body.display_name = "慢响应员工甲";
+      dataScope.is_all = true;
+      announceSlowStarted();
+      await slowGate;
+      await route.fulfill({ response, json: body });
+      announceSlowFulfilled();
+      return;
+    }
+    if (requestUrl.includes(`/${currentStaffId}/`)) {
+      body.display_name = "当前员工乙";
+      dataScope.is_all = false;
+      dataScope.client_ids = [];
+      dataScope.site_ids = [];
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await page.route("**/api/v1/admin/staff/*/data-scope", async (route) => {
+    const payload = route.request().postDataJSON() as { is_all: boolean };
+    savedStaffId = new URL(route.request().url()).pathname.split("/").at(-2) ?? "";
+    savedIsAll = payload.is_all;
+    await route.fulfill({
+      status: 200,
+      json: {
+        staff_id: savedStaffId,
+        data_scope: payload,
+        updated_at: new Date().toISOString(),
+      },
+    });
+  });
+
+  try {
+    await loginThroughUi(page, ADMIN_ACCOUNT, ADMIN_PASSWORD);
+    await page.getByTestId("admin-nav-data-scopes").click();
+    await page.getByTestId(`admin-scope-select-${slowStaffId}`).click();
+    await slowStarted;
+
+    await page.getByTestId(`admin-scope-select-${currentStaffId}`).click();
+    await expect(page.getByTestId("admin-data-scope-panel")).toContainText("当前员工乙");
+    await expect(page.getByTestId("admin-scope-save-btn")).toBeEnabled();
+
+    releaseSlowResponse();
+    await slowFulfilled;
+    // 等待浏览器处理完已放行的旧响应，再确认当前员工未被覆盖。
+    await page.waitForTimeout(100);
+
+    await expect(page.getByTestId("admin-data-scope-panel")).toContainText("当前员工乙");
+    await expect(page.getByTestId("admin-data-scope-panel")).not.toContainText(
+      "慢响应员工甲",
+    );
+    await expect(page.getByTestId("admin-scope-save-btn")).toBeEnabled();
+    await expect(page.getByTestId("admin-scope-tree-all-toggle")).not.toBeChecked();
+
+    await page.getByTestId("admin-scope-save-btn").click();
+    await expect.poll(() => savedStaffId).toBe(currentStaffId);
+    expect(savedIsAll).toBe(false);
+    await expect(page.getByTestId("admin-scope-save-btn")).toBeEnabled();
+  } finally {
+    releaseSlowResponse();
+    await page.unroute("**/api/v1/admin/staff/*/effective-access");
+    await page.unroute("**/api/v1/admin/staff/*/data-scope");
+  }
+});

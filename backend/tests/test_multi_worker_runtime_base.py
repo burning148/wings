@@ -431,6 +431,11 @@ async def test_concurrent_workflows_and_cross_instance_interrupt_resume(
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app_b), base_url="http://app-b"
         ) as client_b:
+            login_resp = await client_b.post(
+                "/api/v1/auth/login",
+                json={"account": "lin.xiao@wings-hr.cn", "password": "wings-staff-123"},
+            )
+            assert login_resp.status_code == 200
             resume_resp = await client_b.post(
                 f"/api/v1/approvals/{body1['approval_request_id']}/actions",
                 headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
