@@ -6,10 +6,10 @@ import asyncio
 import dataclasses
 import json
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import psycopg
@@ -19,6 +19,7 @@ from fastapi import FastAPI
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
+from starlette.types import Message
 
 from test_workspace_parallel_runs import GatedFakeAdapter
 from wings.api.app import create_app
@@ -26,7 +27,12 @@ from wings.api.bootstrap import run_serialized_migrations, to_sync_psycopg_dsn
 from wings.api.config import AppSettings
 from wings.api.probes import ReadinessCheckResult, ReadinessReport
 from wings.delivery_and_audit import AuditEventRecord
-from wings.model_gateway import ProviderInvocation, ProviderName, ScriptedResponse
+from wings.model_gateway import (
+    ProviderInvocation,
+    ProviderName,
+    ScriptedOutcome,
+    ScriptedResponse,
+)
 from wings.model_gateway.demo_fake import build_deterministic_demo_fake_handler
 from wings.platform.jobs import SingleLeaderPeriodicScheduler
 from wings.platform.workspace.models import (
@@ -246,7 +252,7 @@ async def _open_raw_sse(
         await disconnected.wait()
         return {"type": "http.disconnect"}
 
-    async def send(message: dict[str, Any]) -> None:
+    async def send(message: Message) -> None:
         nonlocal buf
         msg_type = message.get("type")
         if msg_type == "http.response.start":
@@ -302,7 +308,7 @@ async def t5_db() -> AsyncIterator[tuple[str, async_sessionmaker[AsyncSession]]]
 
 async def _wait_for_event(
     queue: asyncio.Queue[tuple[str | None, dict[str, Any]]],
-    predicate: Any,
+    predicate: Callable[[tuple[str | None, dict[str, Any]]], bool],
     *,
     timeout: float = 5.0,
 ) -> tuple[str | None, dict[str, Any]]:
@@ -404,7 +410,7 @@ async def test_graceful_drain_timeout_flushes_partial_reply_and_notifies_remote_
     db_url, factory = t5_db
     base_handler = build_deterministic_demo_fake_handler()
 
-    def _pii_partial_handler(inv: ProviderInvocation) -> ScriptedResponse:
+    def _pii_partial_handler(inv: ProviderInvocation) -> ScriptedOutcome:
         resp = base_handler(inv)
         if (
             inv.metadata.get("entity_type") == "Copilot"
@@ -416,14 +422,17 @@ async def test_graceful_drain_timeout_flushes_partial_reply_and_notifies_remote_
                 parsed = json.loads(resp.content)
             except json.JSONDecodeError:
                 return resp
-            if isinstance(parsed, dict) and isinstance(parsed.get("reply_text"), str):
-                parsed["reply_text"] = (
-                    "已生成前半段（联系人手机 13812345678），" + parsed["reply_text"]
-                )
-                return dataclasses.replace(
-                    resp,
-                    content=json.dumps(parsed, ensure_ascii=False),
-                )
+            if isinstance(parsed, dict):
+                parsed_dict = cast(dict[str, Any], parsed)
+                reply_text = parsed_dict.get("reply_text")
+                if isinstance(reply_text, str):
+                    parsed_dict["reply_text"] = (
+                        "已生成前半段（联系人手机 13812345678），" + reply_text
+                    )
+                    return dataclasses.replace(
+                        resp,
+                        content=json.dumps(parsed_dict, ensure_ascii=False),
+                    )
         return resp
 
     adapter_a = GatedFakeAdapter(handler=_pii_partial_handler)

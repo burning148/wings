@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import uuid
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -163,7 +164,7 @@ def _insert_pending_approval(
 
 
 @pytest_asyncio.fixture(scope="module")
-async def t6_db() -> tuple[str, async_sessionmaker[AsyncSession]]:
+async def t6_db() -> AsyncIterator[tuple[str, async_sessionmaker[AsyncSession]]]:
     db_url = _resolve_db_url()
     _require_postgres(db_url)
     run_serialized_migrations(db_url, config_dir=CONFIG_DIR)

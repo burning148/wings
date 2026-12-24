@@ -7,13 +7,13 @@ import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import psycopg
 import pytest
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from psycopg.rows import dict_row
+from psycopg.rows import DictRow, dict_row
 from psycopg_pool import AsyncConnectionPool
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
@@ -47,6 +47,8 @@ DEFAULT_TEST_DB_URL = (
     "postgresql+psycopg://wings:wings_dev_password_change_me@127.0.0.1:5432/wings_spec1a_t1"
 )
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
+# pydantic-settings 运行时支持 `_env_file`，但静态签名未暴露该初始化参数
+_NO_ENV_FILE: dict[str, Any] = {"_env_file": None}
 
 
 def _get_test_db_url() -> str:
@@ -80,7 +82,7 @@ def test_connection_pool_budget_defaults_and_env_override(
     ):
         monkeypatch.delenv(key, raising=False)
 
-    defaults = AppSettings(_env_file=None, app_env="local", config_dir=CONFIG_DIR)
+    defaults = AppSettings(**_NO_ENV_FILE, app_env="local", config_dir=CONFIG_DIR)
     assert defaults.db_pool_size == 6
     assert defaults.db_max_overflow == 4
     assert defaults.checkpointer_pool_max_size == 4
@@ -93,7 +95,7 @@ def test_connection_pool_budget_defaults_and_env_override(
 
     # 4 Worker 默认合计峰值 60 连接（<= 200）
     four_workers = AppSettings(
-        _env_file=None,
+        **_NO_ENV_FILE,
         app_env="local",
         app_workers=4,
         config_dir=CONFIG_DIR,
@@ -112,7 +114,7 @@ def test_connection_pool_budget_defaults_and_env_override(
     )
     monkeypatch.setenv("REQUIRE_PGVECTOR", "true")
 
-    overridden = AppSettings(_env_file=None, app_env="local", config_dir=CONFIG_DIR)
+    overridden = AppSettings(**_NO_ENV_FILE, app_env="local", config_dir=CONFIG_DIR)
     assert overridden.app_workers == 2
     assert overridden.db_pool_size == 8
     assert overridden.db_max_overflow == 2
@@ -132,7 +134,7 @@ def test_create_app_fails_fast_on_connection_budget_overflow_or_invalid_config()
     with pytest.raises(ConfigurationError, match=r"budget|connection|max_connections"):
         create_app(
             AppSettings(
-                _env_file=None,
+                **_NO_ENV_FILE,
                 app_env="local",
                 app_workers=4,
                 db_pool_size=30,
@@ -157,8 +159,9 @@ def test_create_app_fails_fast_on_connection_budget_overflow_or_invalid_config()
     for overrides in invalid_cases:
         with pytest.raises(ConfigurationError):
             create_app(
+                # pydantic-settings 运行时支持 `_env_file`，但静态签名未暴露该初始化参数
                 AppSettings(
-                    _env_file=None,
+                    _env_file=None,  # pyright: ignore[reportCallIssue]
                     app_env="local",
                     config_dir=CONFIG_DIR,
                     frontend_dist_dir=None,
@@ -285,7 +288,7 @@ async def test_lifespan_manages_shared_checkpointer_pool_and_releases_on_shutdow
     run_serialized_migrations(db_url, config_dir=CONFIG_DIR)
 
     settings = AppSettings(
-        _env_file=None,
+        **_NO_ENV_FILE,
         app_env="local",
         database_url=db_url,
         db_pool_size=6,
@@ -303,17 +306,21 @@ async def test_lifespan_manages_shared_checkpointer_pool_and_releases_on_shutdow
         assert isinstance(pool, AsyncConnectionPool)
         assert not pool.closed
         assert pool.max_size == 4
-        assert pool.kwargs.get("autocommit") is True
-        assert pool.kwargs.get("prepare_threshold") == 0
-        assert pool.kwargs.get("row_factory") is dict_row
-        assert pool.kwargs.get("options") == "-c search_path=langgraph"
+        pool_kwargs = pool.kwargs
+        assert isinstance(pool_kwargs, dict)
+        typed_pool_kwargs = cast(dict[str, Any], pool_kwargs)
+        assert typed_pool_kwargs.get("autocommit") is True
+        assert typed_pool_kwargs.get("prepare_threshold") == 0
+        assert typed_pool_kwargs.get("row_factory") is dict_row
+        assert typed_pool_kwargs.get("options") == "-c search_path=langgraph"
         assert isinstance(saver, AsyncPostgresSaver)
         assert saver.conn is pool
         assert app.state.draining is False
         assert app.state.db_engine is not None
 
         # 验证从共享池借用连接确实绑定于 langgraph Schema
-        async with pool.connection() as conn:
+        typed_pool = cast(AsyncConnectionPool[psycopg.AsyncConnection[DictRow]], pool)
+        async with typed_pool.connection() as conn:
             row = await (await conn.execute("SHOW search_path")).fetchone()
             assert row is not None
             assert row["search_path"] == "langgraph"
@@ -356,7 +363,7 @@ async def test_concurrent_workflows_and_cross_instance_interrupt_resume(
         script=[],
     )
     settings = AppSettings(
-        _env_file=None,
+        **_NO_ENV_FILE,
         app_env="local",
         database_url=db_url,
         checkpointer_pool_max_size=4,
@@ -456,7 +463,7 @@ async def test_readyz_reuses_shared_engine_and_supports_draining_and_require_pgv
 
     # 1. 默认 require_pgvector=False 在 postgres:16-alpine 上就绪且多次请求复用同一引擎
     settings_default = AppSettings(
-        _env_file=None,
+        **_NO_ENV_FILE,
         app_env="local",
         database_url=db_url,
         require_pgvector=False,
@@ -512,7 +519,7 @@ async def test_readyz_reuses_shared_engine_and_supports_draining_and_require_pgv
         )
 
     settings_vec = AppSettings(
-        _env_file=None,
+        **_NO_ENV_FILE,
         app_env="local",
         database_url=db_url,
         require_pgvector=True,
