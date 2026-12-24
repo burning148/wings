@@ -1646,7 +1646,11 @@ export function App() {
                 category: "Copilot",
                 entity_type: null,
                 entity_id: null,
-                assigned_role: currentStaff?.role ?? null,
+                assigned_role:
+                  currentStaff?.role === "CaseSpecialist" ||
+                  currentStaff?.role === "ComplianceReviewer"
+                    ? currentStaff.role
+                    : null,
                 title,
                 subtitle: "正在生成回复…",
                 status: "chatting",

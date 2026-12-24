@@ -39,7 +39,7 @@ from wings.platform.workspace.plugin import (
     WorkItemCommandContext,
     WorkItemWorkspacePlugin,
 )
-from wings.platform.workspace.principal import StaffPrincipal
+from wings.platform.workspace.principal import StaffPrincipal, require_workspace_role
 from wings.platform.workspace.projection import (
     make_entity_thread_id,
     parse_entity_thread_id,
@@ -249,7 +249,7 @@ class WorkspaceActionService:
             )
             if latest_appr is None:
                 raise IdempotencyConflictError("当前事项没有待确认的人工审批单")
-            if latest_appr.assigned_role != staff.role.value:
+            if latest_appr.assigned_role != require_workspace_role(staff).value:
                 raise AuthorizationError("当前岗位无权确认此待办事项")
             if latest_appr.status != ApprovalStatus.PENDING.value:
                 raise IdempotencyConflictError("该事项已完成确认，请勿重复提交")
@@ -290,7 +290,7 @@ class WorkspaceActionService:
         )
         approval_resp = await hitl_service.execute_approval_action(
             approval_id=latest_appr.id,
-            actor_role=staff.role,
+            actor_role=require_workspace_role(staff),
             payload=ApprovalActionRequest(
                 action=action,
                 proposed_reply=proposed_reply,
@@ -445,7 +445,7 @@ class WorkspaceActionService:
             current_detail.status == "pending"
             and latest_appr is not None
             and latest_appr.status == ApprovalStatus.PENDING.value
-            and latest_appr.assigned_role == staff.role.value
+            and latest_appr.assigned_role == require_workspace_role(staff).value
         )
         is_closed = current_detail.status in ("resolved", "auto_closed")
         current_draft = current_detail.draft.content if current_detail.draft is not None else None
@@ -512,7 +512,7 @@ class WorkspaceActionService:
                     assigned_role=(
                         current_detail.assigned_role.value
                         if current_detail.assigned_role is not None
-                        else staff.role.value
+                        else require_workspace_role(staff).value
                     ),
                     title=current_detail.title or prepared.cmd_ctx.title_hint,
                     subtitle=truncate_text(
@@ -581,7 +581,7 @@ class WorkspaceActionService:
                     assigned_role=(
                         current_detail.assigned_role.value
                         if current_detail.assigned_role is not None
-                        else staff.role.value
+                        else require_workspace_role(staff).value
                     ),
                     title=current_detail.title or prepared.cmd_ctx.title_hint,
                     subtitle=truncate_text(
@@ -624,7 +624,7 @@ class WorkspaceActionService:
                 if (
                     locked_appr is None
                     or locked_appr.status != ApprovalStatus.PENDING.value
-                    or locked_appr.assigned_role != staff.role.value
+                    or locked_appr.assigned_role != require_workspace_role(staff).value
                 ):
                     raise IdempotencyConflictError("审批单状态已变化，无法更新草稿")
                 next_ed = (
@@ -791,7 +791,7 @@ class WorkspaceActionService:
         current_detail = prepared.current_detail
         cmd_result = await self._thread_command_runner(
             deps=deps,
-            staff_role=staff.role,
+            staff_role=require_workspace_role(staff),
             entity_type=prepared.entity_type,
             entity_id=prepared.entity_id,
             thread_status=current_detail.status,
@@ -876,7 +876,7 @@ class WorkspaceActionService:
                 try:
                     cmd_result = await command_runner(
                         deps=deps,
-                        staff_role=staff.role,
+                        staff_role=require_workspace_role(staff),
                         entity_type=prepared.entity_type,
                         entity_id=prepared.entity_id,
                         thread_status=current_detail.status,
@@ -1081,7 +1081,7 @@ class WorkspaceActionService:
                 raise IdempotencyConflictError("当前事项没有待确认的人工审批单")
             appr_resp = await hitl_service.execute_approval_action(
                 approval_id=latest_appr.id,
-                actor_role=staff.role,
+                actor_role=require_workspace_role(staff),
                 payload=ApprovalActionRequest(
                     action=ApprovalAction.ESCALATE,
                     risk_level=RiskLevel.HIGH,
@@ -1099,7 +1099,7 @@ class WorkspaceActionService:
                 raise IdempotencyConflictError("当前事项没有待确认的人工审批单")
             appr_resp = await hitl_service.execute_approval_action(
                 approval_id=latest_appr.id,
-                actor_role=staff.role,
+                actor_role=require_workspace_role(staff),
                 payload=ApprovalActionRequest(
                     action=ApprovalAction.REJECT_AND_TAKEOVER,
                     decision_note=str(meta.get("decision_note") or "对话指令触发人工接管"),
@@ -1120,7 +1120,7 @@ class WorkspaceActionService:
             amend_resp = await hitl_service.reopen_and_amend(
                 raw_entity_type=entity_type,
                 entity_id=entity_id,
-                actor_role=staff.role,
+                actor_role=require_workspace_role(staff),
                 payload=ReopenAmendRequest(
                     reason=reason,
                     amended_reply=amended_reply,

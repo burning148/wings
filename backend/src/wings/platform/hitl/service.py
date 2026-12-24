@@ -34,6 +34,7 @@ from wings.shared import (
     IdempotencyConflictError,
     IdempotencyKey,
     OutboundOrigin,
+    PermissionCode,
     PiiRedactor,
     RiskLevel,
 )
@@ -702,6 +703,7 @@ class HitlApprovalService:
                 else RiskLevel(approval.risk_level)
             )
             approval.assigned_role = ActorRole.COMPLIANCE_REVIEWER.value
+            approval.required_permission = PermissionCode.APPROVAL_RISK_HIGH.value
             approval.risk_level = new_risk.value
             approval.decision_note = redacted_note
             approval.updated_at = now

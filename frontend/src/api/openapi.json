@@ -912,6 +912,37 @@
         "title": "CreateWorkThreadRequest",
         "type": "object"
       },
+      "DataScopeSummaryResponse": {
+        "additionalProperties": false,
+        "description": "员工账号级数据域范围（DataScope）摘要。",
+        "properties": {
+          "client_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Client Ids",
+            "type": "array"
+          },
+          "is_all": {
+            "title": "Is All",
+            "type": "boolean"
+          },
+          "site_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Site Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "is_all",
+          "client_ids",
+          "site_ids"
+        ],
+        "title": "DataScopeSummaryResponse",
+        "type": "object"
+      },
       "EditDiffResult": {
         "additionalProperties": false,
         "description": "AI 原始拟议处置方案（DispositionPlan）草稿与人工最终输出之间的结构化差异。",
@@ -1575,6 +1606,30 @@
         "title": "SendThreadMessageRequest",
         "type": "object"
       },
+      "StaffChangePasswordRequest": {
+        "additionalProperties": false,
+        "description": "已认证员工自主修改密码请求载荷。",
+        "properties": {
+          "current_password": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Current Password",
+            "type": "string"
+          },
+          "new_password": {
+            "maxLength": 256,
+            "minLength": 8,
+            "title": "New Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "title": "StaffChangePasswordRequest",
+        "type": "object"
+      },
       "StaffLoginRequest": {
         "additionalProperties": false,
         "description": "邮箱或手机号 + 密码登录请求载荷。",
@@ -1614,8 +1669,11 @@
       },
       "StaffProfileResponse": {
         "additionalProperties": false,
-        "description": "已认证的内部员工资料（角色严格由服务端决定）。",
+        "description": "已认证的内部员工资料（含多角色、生效权限码、数据域摘要与强制改密标记）。",
         "properties": {
+          "data_scope": {
+            "$ref": "#/components/schemas/DataScopeSummaryResponse"
+          },
           "display_name": {
             "title": "Display Name",
             "type": "string"
@@ -1627,6 +1685,17 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "must_change_password": {
+            "title": "Must Change Password",
+            "type": "boolean"
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Permissions",
+            "type": "array"
           },
           "phone": {
             "anyOf": [
@@ -1640,7 +1709,15 @@
             "title": "Phone"
           },
           "role": {
-            "$ref": "#/components/schemas/ActorRole"
+            "title": "Role",
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
           }
         },
         "required": [
@@ -1648,7 +1725,11 @@
           "email",
           "phone",
           "display_name",
-          "role"
+          "role",
+          "roles",
+          "permissions",
+          "data_scope",
+          "must_change_password"
         ],
         "title": "StaffProfileResponse",
         "type": "object"
@@ -3274,6 +3355,47 @@
         "summary": "Execute synchronous HITL approval action (approve/edit_and_approve/reject_and_takeover/escalate)",
         "tags": [
           "approvals"
+        ]
+      }
+    },
+    "/api/v1/auth/change-password": {
+      "post": {
+        "operationId": "changeStaffPassword",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaffChangePasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffProfileResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change password for the authenticated StaffAccount, clear must_change_password, bump auth_version, and reissue HttpOnly session cookie",
+        "tags": [
+          "auth"
         ]
       }
     },

@@ -224,3 +224,93 @@ models: {}
     )
     with pytest.raises(ConfigurationError):
         validate_gateway_configuration(broken_fake)
+
+
+async def test_pricing_catalog_supports_embedding_and_reserves_vision_slots() -> None:
+    from wings.model_gateway import (
+        FakeLLMProviderAdapter,
+        InMemoryEmbeddingSpendRecorder,
+        InMemorySpendReader,
+        ModelGateway,
+        load_pricing_catalog,
+        load_routing_config,
+    )
+
+    routing = load_routing_config(REPO_CONFIG_DIR / "model_routing.yaml")
+    pricing = load_pricing_catalog(REPO_CONFIG_DIR / "pricing_catalog.yaml")
+
+    assert ProviderName.DOUBAO_ARK in pricing.embedding_models
+    assert "doubao-embedding-text-240715" in pricing.embedding_models[ProviderName.DOUBAO_ARK]
+    assert ProviderName.GOOGLE_GEMINI in pricing.embedding_models
+    assert "text-embedding-004" in pricing.embedding_models[ProviderName.GOOGLE_GEMINI]
+    # 视觉模型槽位已预留（字典类型，当前 Phase 1 可为空）
+    assert isinstance(pricing.vision_models, dict)
+
+    # CNY Embedding 精确估算：doubao-embedding-text-240715 (0.50 CNY / 1M tokens)
+    # 10,000 tokens -> 0.005000 CNY
+    emb_cny = pricing.estimate_embedding_cost_cny(
+        provider=ProviderName.DOUBAO_ARK,
+        model_id="doubao-embedding-text-240715",
+        input_tokens=10_000,
+    )
+    assert emb_cny == Decimal("0.005000")
+
+    # USD Embedding 按 7.25 折算：text-embedding-004 (0.025 USD / 1M tokens)
+    # 40,000 tokens -> 0.001 USD -> 0.007250 CNY
+    emb_usd_cny = pricing.estimate_embedding_cost_cny(
+        provider=ProviderName.GOOGLE_GEMINI,
+        model_id="text-embedding-004",
+        input_tokens=40_000,
+    )
+    assert emb_usd_cny == Decimal("0.007250")
+
+    # 即使全局日预算已超限熔断，Embedding 用量后台记账仍正常执行、绝不拦截
+    spend_reader = InMemorySpendReader(
+        daily_spend_cny=Decimal("500.00"),
+        monthly_spend_cny=Decimal("5000.00"),
+    )
+    emb_recorder = InMemoryEmbeddingSpendRecorder()
+    gw = ModelGateway(
+        routing=routing,
+        pricing=pricing,
+        adapters={
+            ProviderName.DOUBAO_ARK: FakeLLMProviderAdapter(
+                provider_name=ProviderName.DOUBAO_ARK
+            ),
+            ProviderName.GOOGLE_GEMINI: FakeLLMProviderAdapter(
+                provider_name=ProviderName.GOOGLE_GEMINI
+            ),
+        },
+        spend_reader=spend_reader,
+        embedding_spend_recorder=emb_recorder,
+    )
+
+    rec1 = gw.record_embedding_usage(
+        provider=ProviderName.DOUBAO_ARK,
+        model_id="doubao-embedding-text-240715",
+        input_tokens=10_000,
+    )
+    rec2 = gw.record_embedding_usage(
+        provider=ProviderName.GOOGLE_GEMINI,
+        model_id="text-embedding-004",
+        input_tokens=40_000,
+    )
+    assert rec1.estimated_cost_cny == Decimal("0.005000")
+    assert rec2.estimated_cost_cny == Decimal("0.007250")
+    assert emb_recorder.total_input_tokens == 50_000
+    assert emb_recorder.total_estimated_cost_cny == Decimal("0.012250")
+    assert len(emb_recorder.records) == 2
+
+    # 视觉与 Embedding 槽位配置可在 ModelGatewaySettings 中预留
+    settings = ModelGatewaySettings(
+        config_dir=REPO_CONFIG_DIR,
+        vision_model_provider=ProviderName.DOUBAO_ARK,
+        vision_model_id="doubao-vision-reserved",
+        embedding_model_provider=ProviderName.DOUBAO_ARK,
+        embedding_model_id="doubao-embedding-text-240715",
+    )
+    assert settings.vision_model_provider == ProviderName.DOUBAO_ARK
+    assert settings.vision_model_id == "doubao-vision-reserved"
+    assert settings.embedding_model_provider == ProviderName.DOUBAO_ARK
+    assert settings.embedding_model_id == "doubao-embedding-text-240715"
+

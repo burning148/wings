@@ -17,7 +17,7 @@ from wings.platform.agent_runtime.deps import WorkflowDependencies
 from wings.platform.hitl.work_item import WorkItemRegistry
 from wings.platform.workspace.models import WorkThread, WorkThreadMessage
 from wings.platform.workspace.plugin import CopilotTurnRunner
-from wings.platform.workspace.principal import StaffPrincipal
+from wings.platform.workspace.principal import StaffPrincipal, require_workspace_role
 from wings.platform.workspace.projection import truncate_text
 from wings.platform.workspace.run_runtime import (
     InMemoryThreadRunRuntime,
@@ -332,7 +332,7 @@ class CopilotSessionService:
         trace_collector = TraceStepCollector()
         turn_result = await self._copilot_runner(
             deps=deps,
-            staff_role=staff.role,
+            staff_role=require_workspace_role(staff),
             user_message=cleaned_content,
             history=history,
             thread_id=thread_id,
@@ -379,7 +379,7 @@ class CopilotSessionService:
             try:
                 turn_result = await self._copilot_runner(
                     deps=deps,
-                    staff_role=staff.role,
+                    staff_role=require_workspace_role(staff),
                     user_message=cleaned_content,
                     history=history,
                     thread_id=thread_id,
@@ -530,7 +530,7 @@ class CopilotSessionService:
                         entity_type=None,
                         entity_id=None,
                         owner_staff_id=staff.id,
-                        assigned_role=staff.role.value,
+                        assigned_role=require_workspace_role(staff).value,
                         title=placeholder_title,
                         subtitle="随时查证班次结算或检查文案合规",
                         status="chatting",

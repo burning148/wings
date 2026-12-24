@@ -43,7 +43,7 @@ def register_domain_error_handlers(app: FastAPI) -> None:
         del request
         return JSONResponse(
             status_code=status.HTTP_403_FORBIDDEN,
-            content={"detail": exc.message},
+            content={"detail": exc.message, "code": exc.code},
         )
 
     @app.exception_handler(InvalidOperationError)
