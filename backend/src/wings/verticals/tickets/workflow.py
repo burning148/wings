@@ -71,6 +71,7 @@ from wings.shared import (
     PiiRedactor,
     RiskLevel,
     TicketStatus,
+    resolve_required_permission_for_role,
 )
 from wings.verticals.tickets.rehydration import (
     rehydrate_ticket_context,
@@ -324,7 +325,6 @@ async def run_ticket_turn(
         known_names: list[str] = [worker.real_name]
         city_code = ticket.city_code or worker.primary_city_code
         thread_id = f"ticket:{ticket.id}:turn:{turn_input.turn_no}"
-        prior_ticket_cost = Decimal(ticket.cumulative_cost_cny)
         stored_prescreen_raw = dict(ticket.latest_prescreen_payload or {})
 
         if not stored_prescreen_raw:
@@ -517,8 +517,6 @@ async def run_ticket_turn(
             config=AgentLoopConfig(
                 max_steps=MAX_REASONING_STEPS,
                 max_tool_calls=MAX_TOOL_CALLS,
-                per_entity_cap_cny=deps.model_gateway.budget_policy.per_ticket_cap_cny,
-                prior_entity_cost_cny=prior_ticket_cost,
                 tool_tags=TICKET_TOOL_TAGS,
                 include_write_tools=False,
                 response_schema=TicketDispositionDraft,
@@ -542,16 +540,6 @@ async def run_ticket_turn(
         tool_empty_reasons.extend(loop_outcome.tool_empty_reasons)
 
         failure_reason = loop_outcome.failure_reason
-        if (
-            failure_reason == "budget_circuit_open"
-            and any(
-                sp.get("name") == "budget_circuit_breaker"
-                and sp.get("scope") in ("ticket", "entity")
-                for sp in loop_outcome.metrics.step_spans
-            )
-            and "ticket_cost_cap_exceeded" not in extra_guardrail_reasons
-        ):
-            extra_guardrail_reasons.append("ticket_cost_cap_exceeded")
 
         redacted_draft_dict: dict[str, Any] | None = None
         if isinstance(loop_outcome.parsed_output, TicketDispositionDraft):
@@ -734,12 +722,7 @@ async def run_ticket_turn(
             or prescreen.turn_limit_exceeded
         )
         high_signal_reason = (
-            (
-                "ticket_cost_cap_exceeded"
-                if "ticket_cost_cap_exceeded" in guard.guardrail_reasons
-                else None
-            )
-            or failure_reason
+            failure_reason
             or ("citation_mismatch" if guard.citation_mismatch_detected else None)
             or ("outbound_pii_redacted" if guard.outbound_pii_detected else None)
             or ("extreme_prompt_injection" if prescreen.extreme_injection else None)
@@ -896,6 +879,9 @@ async def run_ticket_turn(
                         status=ApprovalStatus.PENDING.value,
                         risk_level=guard.effective_risk_level.value,
                         assigned_role=assigned_role.value,
+                        required_permission=resolve_required_permission_for_role(
+                            assigned_role
+                        ).value,
                         due_at=due_at,
                         guardrail_reasons=list(guard.guardrail_reasons),
                         has_new_pending_message=False,

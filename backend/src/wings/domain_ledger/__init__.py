@@ -3,6 +3,10 @@
 严格依赖 `wings.shared`（由 AST 模块依赖有向无环图守卫强制约束）。
 """
 
+from wings.domain_ledger.data_scope import (
+    build_data_scope_clause,
+    build_worker_data_scope_clause,
+)
 from wings.domain_ledger.internal_read_tools import (
     InternalHighRiskPendingOverviewInput,
     InternalSearchWorkersInput,
@@ -33,6 +37,7 @@ from wings.domain_ledger.models import (
     TicketMessage,
     Worker,
 )
+from wings.domain_ledger.org_catalog import SqlOrgCatalogReader
 from wings.domain_ledger.sandbox_seed import (
     ANCHOR_DATE,
     ANCHOR_NOW,
@@ -85,6 +90,7 @@ __all__ = [
     "SettlementBatchAuditInput",
     "ShiftRecord",
     "Site",
+    "SqlOrgCatalogReader",
     "Ticket",
     "TicketMessage",
     "ToolEnvelope",
@@ -94,7 +100,9 @@ __all__ = [
     "WorkerLedgerTools",
     "WorkerPayoutBreakdownInput",
     "WorkerShiftAttendanceInput",
+    "build_data_scope_clause",
     "build_demo_seed_objects",
+    "build_worker_data_scope_clause",
     "compute_identity_match_key",
     "get_high_risk_pending_overview",
     "get_settlement_batch_summary",

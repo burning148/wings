@@ -9,8 +9,21 @@ from typing import Any, Literal
 from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from wings.model_gateway import ModelGatewaySettings
+from wings.model_gateway import ModelGatewaySettings, ProviderName
 from wings.model_gateway.config import DEFAULT_ARK_BASE_URL
+from wings.platform.rate_limit import (
+    DEFAULT_EVENT_INGEST_MAX_REQUESTS,
+    DEFAULT_EVENT_INGEST_WINDOW_SECONDS,
+    DEFAULT_LOGIN_ACCOUNT_MAX_ATTEMPTS,
+    DEFAULT_LOGIN_IP_MAX_ATTEMPTS,
+    DEFAULT_LOGIN_WINDOW_SECONDS,
+    DEFAULT_STAFF_MESSAGE_MAX_REQUESTS,
+    DEFAULT_STAFF_MESSAGE_WINDOW_SECONDS,
+    DEFAULT_STAFF_UPLOAD_MAX_REQUESTS,
+    DEFAULT_STAFF_UPLOAD_WINDOW_SECONDS,
+    RateLimitPolicies,
+    RateLimitRule,
+)
 from wings.shared import ConfigurationError
 
 AppEnv = Literal["local", "demo", "staging", "production"]
@@ -51,6 +64,40 @@ class AppSettings(BaseSettings):
     # 跨 Worker 运行态协调与过载背压参数（ADR-0016）
     max_concurrent_runs_per_staff: int = Field(default=3, ge=1, le=50)
     max_active_sse_per_worker: int = Field(default=64, ge=1, le=2000)
+    # 单库 PostgreSQL 三道可配置轻量频次限流与预留上传槽位（ADR-0017；设为 0 可关闭对应限流）
+    rate_limit_trust_proxy_headers: bool = False
+    rate_limit_login_ip_max_attempts: int = Field(default=DEFAULT_LOGIN_IP_MAX_ATTEMPTS, ge=0)
+    rate_limit_login_account_max_attempts: int = Field(
+        default=DEFAULT_LOGIN_ACCOUNT_MAX_ATTEMPTS,
+        ge=0,
+    )
+    rate_limit_login_window_seconds: int = Field(default=DEFAULT_LOGIN_WINDOW_SECONDS, ge=0)
+    rate_limit_event_ingest_max_requests: int = Field(
+        default=DEFAULT_EVENT_INGEST_MAX_REQUESTS,
+        ge=0,
+    )
+    rate_limit_event_ingest_window_seconds: int = Field(
+        default=DEFAULT_EVENT_INGEST_WINDOW_SECONDS,
+        ge=0,
+    )
+    rate_limit_staff_message_max_requests: int = Field(
+        default=DEFAULT_STAFF_MESSAGE_MAX_REQUESTS,
+        ge=0,
+    )
+    rate_limit_staff_message_window_seconds: int = Field(
+        default=DEFAULT_STAFF_MESSAGE_WINDOW_SECONDS,
+        ge=0,
+    )
+    # Phase 3 预留：附件上传限流策略槽位
+    rate_limit_staff_upload_max_requests: int = Field(
+        default=DEFAULT_STAFF_UPLOAD_MAX_REQUESTS,
+        ge=0,
+    )
+    rate_limit_staff_upload_window_seconds: int = Field(
+        default=DEFAULT_STAFF_UPLOAD_WINDOW_SECONDS,
+        ge=0,
+    )
+    rate_limit_buckets_retention_hours: float = Field(default=1.0, ge=0.0)
     run_reserved_ttl_seconds: float = Field(default=30.0, gt=0.0, le=300.0)
     run_delta_flush_interval_ms: int = Field(default=200, ge=20, le=5000)
     run_delta_flush_min_chars: int = Field(default=128, ge=1, le=4096)
@@ -122,9 +169,20 @@ class AppSettings(BaseSettings):
         ),
     )
 
-    # 全局 LLM 预算熔断阈值（单位：CNY）
-    daily_llm_budget_cny: Decimal = Field(default=Decimal("20.00"), gt=Decimal("0"))
-    monthly_llm_budget_cny: Decimal = Field(default=Decimal("300.00"), gt=Decimal("0"))
+    # 全局 LLM 粗粒度预算安全阀阈值（单位：CNY；设为 0 关闭对应维度）
+    daily_llm_budget_cny: Decimal = Field(default=Decimal("200.00"), ge=Decimal("0"))
+    monthly_llm_budget_cny: Decimal = Field(default=Decimal("3000.00"), ge=Decimal("0"))
+
+    # 供应商健康熔断器配置（ADR-0017）
+    provider_circuit_failure_threshold: int = Field(default=3, ge=1)
+    provider_circuit_cooldown_seconds: float = Field(default=60.0, gt=0.0)
+    provider_circuit_half_open_max_probes: int = Field(default=1, ge=1)
+
+    # Phase 3 预留：Embedding 与视觉模型配置槽位（ADR-0014 / ADR-0015）
+    embedding_model_provider: ProviderName | None = None
+    embedding_model_id: str | None = None
+    vision_model_provider: ProviderName | None = None
+    vision_model_id: str | None = None
 
     # 可选的 OTel OTLP HTTP 上报端点（如 http://phoenix:6006）；默认禁用
     otel_exporter_otlp_endpoint: str | None = None
@@ -240,6 +298,31 @@ class AppSettings(BaseSettings):
             )
         return total
 
+    def to_rate_limit_policies(self) -> RateLimitPolicies:
+        """基于 AppSettings 构建三道频次限流与预留上传槽位的策略集合。"""
+        return RateLimitPolicies(
+            login_ip=RateLimitRule(
+                limit=self.rate_limit_login_ip_max_attempts,
+                window_seconds=self.rate_limit_login_window_seconds,
+            ),
+            login_account=RateLimitRule(
+                limit=self.rate_limit_login_account_max_attempts,
+                window_seconds=self.rate_limit_login_window_seconds,
+            ),
+            event_ingest=RateLimitRule(
+                limit=self.rate_limit_event_ingest_max_requests,
+                window_seconds=self.rate_limit_event_ingest_window_seconds,
+            ),
+            staff_message=RateLimitRule(
+                limit=self.rate_limit_staff_message_max_requests,
+                window_seconds=self.rate_limit_staff_message_window_seconds,
+            ),
+            staff_upload=RateLimitRule(
+                limit=self.rate_limit_staff_upload_max_requests,
+                window_seconds=self.rate_limit_staff_upload_window_seconds,
+            ),
+        )
+
     def to_model_gateway_settings(self) -> ModelGatewaySettings:
         """基于 AppSettings 构建 ModelGatewaySettings，且不暴露原始密钥明文。"""
         return ModelGatewaySettings(
@@ -264,4 +347,11 @@ class AppSettings(BaseSettings):
             use_fake_provider=self.use_fake_provider,
             daily_llm_budget_cny=self.daily_llm_budget_cny,
             monthly_llm_budget_cny=self.monthly_llm_budget_cny,
+            provider_circuit_failure_threshold=self.provider_circuit_failure_threshold,
+            provider_circuit_cooldown_seconds=self.provider_circuit_cooldown_seconds,
+            provider_circuit_half_open_max_probes=self.provider_circuit_half_open_max_probes,
+            embedding_model_provider=self.embedding_model_provider,
+            embedding_model_id=self.embedding_model_id,
+            vision_model_provider=self.vision_model_provider,
+            vision_model_id=self.vision_model_id,
         )

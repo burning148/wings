@@ -24,13 +24,17 @@ from wings.platform.db import JSONB_VARIANT, WingsOrmBase
 
 
 class StaffAccount(WingsOrmBase):
-    """绑定到固定 ActorRole 的已认证内部员工账号凭证。"""
+    """已认证内部员工账号（StaffAccount）凭证，支持多角色与实时会话失效。"""
 
     __tablename__ = "staff_accounts"
     __table_args__ = (
         CheckConstraint(
-            "role IN ('CaseSpecialist', 'ComplianceReviewer')",
+            "char_length(btrim(role)) > 0",
             name="ck_staff_accounts_role",
+        ),
+        CheckConstraint(
+            "auth_version >= 1",
+            name="ck_staff_accounts_auth_version",
         ),
     )
 
@@ -41,8 +45,136 @@ class StaffAccount(WingsOrmBase):
     role: Mapped[str] = mapped_column(String(32), nullable=False)
     password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    auth_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
+    )
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class PermissionRecord(WingsOrmBase):
+    """标准原子级功能权限点（Permission）字典表。"""
+
+    __tablename__ = "permissions"
+    __table_args__ = (Index("ix_permissions_category", "category"),)
+
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)
+    category: Mapped[str] = mapped_column(String(32), nullable=False)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    is_builtin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class RoleRecord(WingsOrmBase):
+    """权限角色（Role）表，含内置不可删除角色与自定义角色。"""
+
+    __tablename__ = "roles"
+    __table_args__ = (Index("ix_roles_code", "code", unique=True),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    is_builtin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class RolePermissionRecord(WingsOrmBase):
+    """权限角色（Role）与功能权限点（Permission）多对多关联表。"""
+
+    __tablename__ = "role_permissions"
+    __table_args__ = (
+        PrimaryKeyConstraint("role_id", "permission_code", name="pk_role_permissions"),
+    )
+
+    role_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("roles.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    permission_code: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("permissions.code", ondelete="CASCADE"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class StaffRoleRecord(WingsOrmBase):
+    """员工账号（StaffAccount）与权限角色（Role）多对多关联表。"""
+
+    __tablename__ = "staff_roles"
+    __table_args__ = (
+        PrimaryKeyConstraint("staff_id", "role_id", name="pk_staff_roles"),
+        Index("ix_staff_roles_role_id", "role_id"),
+    )
+
+    staff_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("staff_accounts.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    role_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("roles.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class StaffDataScopeRecord(WingsOrmBase):
+    """员工账号级数据域范围（DataScope）授权表，支持 all / client / site。"""
+
+    __tablename__ = "staff_data_scopes"
+    __table_args__ = (
+        CheckConstraint(
+            "scope_type IN ('all', 'client', 'site')",
+            name="ck_staff_data_scopes_type",
+        ),
+        CheckConstraint(
+            "(scope_type = 'all' AND client_id IS NULL AND site_id IS NULL) OR "
+            "(scope_type = 'client' AND client_id IS NOT NULL AND site_id IS NULL) OR "
+            "(scope_type = 'site' AND site_id IS NOT NULL)",
+            name="ck_staff_data_scopes_target",
+        ),
+        Index("ix_staff_data_scopes_staff_id", "staff_id"),
+        Index(
+            "uq_staff_data_scopes_all",
+            "staff_id",
+            unique=True,
+            postgresql_where=text("scope_type = 'all'"),
+        ),
+        Index(
+            "uq_staff_data_scopes_client",
+            "staff_id",
+            "client_id",
+            unique=True,
+            postgresql_where=text("scope_type = 'client'"),
+        ),
+        Index(
+            "uq_staff_data_scopes_site",
+            "staff_id",
+            "site_id",
+            unique=True,
+            postgresql_where=text("scope_type = 'site'"),
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    staff_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("staff_accounts.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    scope_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    client_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    site_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class WorkThread(WingsOrmBase):

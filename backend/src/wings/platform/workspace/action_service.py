@@ -14,7 +14,7 @@ from typing import Any, Literal, cast
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from wings.delivery_and_audit import OutboundMessageRecord
+from wings.delivery_and_audit import OutboundMessageRecord, SecurityAuditService
 from wings.platform.agent_runtime.ag_ui import (
     DEFAULT_KEEPALIVE_SECONDS,
     format_sse_frame,
@@ -78,6 +78,7 @@ from wings.shared import (
     RiskLevel,
     ServiceUnavailableError,
     WingsError,
+    resolve_required_permission_for_role,
 )
 
 _STEP_PROGRESS_LABELS: dict[str, str] = {
@@ -249,7 +250,22 @@ class WorkspaceActionService:
             )
             if latest_appr is None:
                 raise IdempotencyConflictError("当前事项没有待确认的人工审批单")
-            if latest_appr.assigned_role != staff.role.value:
+            required_perm = (
+                latest_appr.required_permission
+                or resolve_required_permission_for_role(latest_appr.assigned_role).value
+            )
+            if not staff.has_permission(required_perm):
+                async with self._session_factory() as audit_session, audit_session.begin():
+                    await SecurityAuditService().record_access_denied(
+                        audit_session,
+                        actor_staff_id=staff.id,
+                        actor_role=staff.audit_actor_role,
+                        resource_type="ApprovalRequest",
+                        resource_id=latest_appr.id,
+                        reason=f"缺少审批权限 '{required_perm}'，无权确认待办事项",
+                        required_permission=required_perm,
+                        data_scope_summary=staff.data_scope.to_summary_dict(),
+                    )
                 raise AuthorizationError("当前岗位无权确认此待办事项")
             if latest_appr.status != ApprovalStatus.PENDING.value:
                 raise IdempotencyConflictError("该事项已完成确认，请勿重复提交")
@@ -291,6 +307,7 @@ class WorkspaceActionService:
         approval_resp = await hitl_service.execute_approval_action(
             approval_id=latest_appr.id,
             actor_role=staff.role,
+            staff=staff,
             payload=ApprovalActionRequest(
                 action=action,
                 proposed_reply=proposed_reply,
@@ -445,7 +462,10 @@ class WorkspaceActionService:
             current_detail.status == "pending"
             and latest_appr is not None
             and latest_appr.status == ApprovalStatus.PENDING.value
-            and latest_appr.assigned_role == staff.role.value
+            and staff.has_permission(
+                latest_appr.required_permission
+                or resolve_required_permission_for_role(latest_appr.assigned_role).value
+            )
         )
         is_closed = current_detail.status in ("resolved", "auto_closed")
         current_draft = current_detail.draft.content if current_detail.draft is not None else None
@@ -512,7 +532,7 @@ class WorkspaceActionService:
                     assigned_role=(
                         current_detail.assigned_role.value
                         if current_detail.assigned_role is not None
-                        else staff.role.value
+                        else (staff.role.value if staff.role is not None else None)
                     ),
                     title=current_detail.title or prepared.cmd_ctx.title_hint,
                     subtitle=truncate_text(
@@ -581,7 +601,7 @@ class WorkspaceActionService:
                     assigned_role=(
                         current_detail.assigned_role.value
                         if current_detail.assigned_role is not None
-                        else staff.role.value
+                        else (staff.role.value if staff.role is not None else None)
                     ),
                     title=current_detail.title or prepared.cmd_ctx.title_hint,
                     subtitle=truncate_text(
@@ -624,7 +644,10 @@ class WorkspaceActionService:
                 if (
                     locked_appr is None
                     or locked_appr.status != ApprovalStatus.PENDING.value
-                    or locked_appr.assigned_role != staff.role.value
+                    or not staff.has_permission(
+                        locked_appr.required_permission
+                        or resolve_required_permission_for_role(locked_appr.assigned_role).value
+                    )
                 ):
                     raise IdempotencyConflictError("审批单状态已变化，无法更新草稿")
                 next_ed = (
@@ -815,6 +838,10 @@ class WorkspaceActionService:
             settlement_batch_code=prepared.cmd_ctx.settlement_batch_code,
             sent_summary=prepared.sent_summary,
             thread_id=prepared.canonical_thread_id,
+            staff_account_id=staff.id,
+            staff_permissions=staff.permissions,
+            data_scope=staff.data_scope,
+            actor_role_label=staff.display_role_code,
             on_progress=on_progress,
             on_delta=on_delta,
             on_step=_capture_step,
@@ -900,6 +927,10 @@ class WorkspaceActionService:
                         settlement_batch_code=prepared.cmd_ctx.settlement_batch_code,
                         sent_summary=prepared.sent_summary,
                         thread_id=canonical_thread_id,
+                        staff_account_id=staff.id,
+                        staff_permissions=staff.permissions,
+                        data_scope=staff.data_scope,
+                        actor_role_label=staff.display_role_code,
                         on_progress=_on_progress,
                         on_delta=_on_delta,
                         on_step=_on_step,
@@ -1082,6 +1113,7 @@ class WorkspaceActionService:
             appr_resp = await hitl_service.execute_approval_action(
                 approval_id=latest_appr.id,
                 actor_role=staff.role,
+                staff=staff,
                 payload=ApprovalActionRequest(
                     action=ApprovalAction.ESCALATE,
                     risk_level=RiskLevel.HIGH,
@@ -1100,6 +1132,7 @@ class WorkspaceActionService:
             appr_resp = await hitl_service.execute_approval_action(
                 approval_id=latest_appr.id,
                 actor_role=staff.role,
+                staff=staff,
                 payload=ApprovalActionRequest(
                     action=ApprovalAction.REJECT_AND_TAKEOVER,
                     decision_note=str(meta.get("decision_note") or "对话指令触发人工接管"),
@@ -1121,6 +1154,7 @@ class WorkspaceActionService:
                 raw_entity_type=entity_type,
                 entity_id=entity_id,
                 actor_role=staff.role,
+                staff=staff,
                 payload=ReopenAmendRequest(
                     reason=reason,
                     amended_reply=amended_reply,

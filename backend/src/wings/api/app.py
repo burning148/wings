@@ -34,10 +34,10 @@ from wings.api.errors import register_domain_error_handlers
 from wings.api.intake import build_events_router
 from wings.api.probes import DatabaseReadinessProbe, ReadinessProbe
 from wings.api.registry import (
-    build_default_policy_gate,
     build_default_tool_registry,
     build_default_work_item_registry,
 )
+from wings.api.routes.admin import build_admin_router
 from wings.api.routes.ag_ui import build_ag_ui_router
 from wings.api.routes.approvals import build_hitl_router
 from wings.api.routes.sandbox import build_sandbox_router
@@ -56,9 +56,11 @@ from wings.delivery_and_audit import (
     NoOpTelemetryExporter,
     OtlpTelemetryExporter,
     PostgresSpendReader,
+    SecurityAuditService,
     TelemetryExporter,
     reset_sandbox_audit_and_traces,
 )
+from wings.domain_ledger import SqlOrgCatalogReader
 from wings.domain_ledger.sandbox_seed import SandboxResetSummary, reset_sandbox_ledger
 from wings.model_gateway import (
     LLMProviderAdapter,
@@ -70,6 +72,9 @@ from wings.model_gateway import (
 from wings.platform.agent_runtime import (
     DEFAULT_KEEPALIVE_SECONDS,
     PromptRegistry,
+    ToolExecutionContext,
+    ToolPolicyGate,
+    ToolSpec,
     WorkflowDependencies,
     create_checkpointer_pool,
     resolve_git_sha,
@@ -81,7 +86,9 @@ from wings.platform.jobs import (
     CpuSubprocessPool,
     SingleLeaderPeriodicScheduler,
 )
+from wings.platform.rate_limit import RateLimiter
 from wings.platform.workspace import (
+    AdminGovernanceService,
     AgUiRunService,
     CopilotSessionService,
     PostgresThreadRunRuntime,
@@ -186,6 +193,7 @@ def create_app(
     max_active_sse_per_worker: int | None = None,
     run_runtime: ThreadRunRuntime | None = None,
     listen_poll_interval_seconds: float | None = None,
+    rate_limiter: RateLimiter | None = None,
 ) -> FastAPI:
     """创建并装配 Wings FastAPI 组合根。"""
     effective_settings = settings or AppSettings()
@@ -244,7 +252,7 @@ def create_app(
 
     work_item_registry = build_default_work_item_registry()
     tool_registry = build_default_tool_registry()
-    tool_policy_gate = build_default_policy_gate(tool_registry)
+    security_audit = SecurityAuditService()
 
     lifespan_state: dict[
         str,
@@ -290,6 +298,33 @@ def create_app(
         new_factory = async_sessionmaker(engine, expire_on_commit=False)
         lifespan_state["session_factory"] = new_factory
         return new_factory
+
+    async def _on_policy_access_denied(
+        _session: AsyncSession,
+        ctx: ToolExecutionContext,
+        spec: ToolSpec,
+        reason: str,
+        required_permission: str | None,
+    ) -> None:
+        factory = get_session_factory()
+        async with factory() as audit_session, audit_session.begin():
+            await security_audit.record_access_denied(
+                audit_session,
+                actor_staff_id=ctx.staff_account_id,
+                actor_role=(ctx.resolve_actor_role_label() or "")[:32] or None,
+                resource_type="Tool",
+                resource_id=spec.name,
+                reason=reason,
+                required_permission=required_permission,
+                data_scope_summary=(
+                    ctx.data_scope.to_summary_dict() if ctx.data_scope is not None else None
+                ),
+            )
+
+    tool_policy_gate = ToolPolicyGate(
+        tool_registry,
+        on_access_denied=_on_policy_access_denied,
+    )
 
     def _build_default_run_runtime() -> PostgresThreadRunRuntime:
         return PostgresThreadRunRuntime(
@@ -351,6 +386,22 @@ def create_app(
 
     def get_auth_service() -> StaffAuthService:
         return StaffAuthService(session_factory=get_session_factory())
+
+    org_catalog_reader = SqlOrgCatalogReader()
+
+    def get_admin_service() -> AdminGovernanceService:
+        return AdminGovernanceService(
+            session_factory=get_session_factory(),
+            org_catalog_reader=org_catalog_reader,
+        )
+
+    def get_rate_limiter() -> RateLimiter:
+        if rate_limiter is not None:
+            return rate_limiter
+        return RateLimiter(
+            session_factory=get_session_factory(),
+            policies=effective_settings.to_rate_limit_policies(),
+        )
 
     def get_hitl_service() -> HitlApprovalService:
         return HitlApprovalService(
@@ -526,6 +577,9 @@ def create_app(
                     dead_letter_jobs_retention_days=(
                         effective_settings.dead_letter_jobs_retention_days
                     ),
+                    rate_limit_buckets_retention_hours=(
+                        effective_settings.rate_limit_buckets_retention_hours
+                    ),
                     checkpoints_retention_days=effective_settings.checkpoints_retention_days,
                     events_delete_batch_size=effective_settings.events_delete_batch_size,
                 )
@@ -674,6 +728,13 @@ def create_app(
             settings=effective_settings,
             get_auth_service=get_auth_service,
             require_staff=require_staff,
+            get_rate_limiter=get_rate_limiter,
+        )
+    )
+    app.include_router(
+        build_admin_router(
+            get_admin_service=get_admin_service,
+            require_staff=require_staff,
         )
     )
     app.include_router(
@@ -682,6 +743,7 @@ def create_app(
             get_action_service=get_action_service,
             get_copilot_service=get_copilot_service,
             require_staff=require_staff,
+            get_rate_limiter=get_rate_limiter,
             keepalive_seconds=ag_ui_keepalive_seconds,
         )
     )
@@ -689,6 +751,7 @@ def create_app(
         build_copilot_router(
             get_copilot_service=get_copilot_service,
             require_staff=require_staff,
+            get_rate_limiter=get_rate_limiter,
         )
     )
     app.include_router(
@@ -696,6 +759,7 @@ def create_app(
             get_ticket_intake=get_ticket_intake,
             get_compliance_intake=get_compliance_intake,
             verify_token=verify_token,
+            get_rate_limiter=get_rate_limiter,
         )
     )
     app.include_router(

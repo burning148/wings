@@ -9,9 +9,10 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Literal, cast
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from wings.delivery_and_audit.labels import format_outbound_content
 from wings.delivery_and_audit.models import (
@@ -37,6 +38,16 @@ class VersionAttribution:
     rule_set_version: str
     model_provider: str
     model_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class SecurityAuditPage:
+    """高敏不可变审计事件（AuditEvent）分页检索结果。"""
+
+    items: list[AuditEventRecord]
+    total: int
+    limit: int
+    offset: int
 
 
 class DeliveryAuditRepository:
@@ -374,6 +385,70 @@ class DeliveryAuditRepository:
             )
         ).scalars()
         return list(rows)
+
+    async def query_security_audit_events(
+        self,
+        session: AsyncSession,
+        *,
+        allowed_event_types: Sequence[str],
+        category: str | None = None,
+        event_type: str | None = None,
+        actor_staff_id: str | None = None,
+        target_type: str | None = None,
+        target_id: str | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> SecurityAuditPage:
+        """分页筛选 4 类高敏不可变审计事件（按时间倒序，保留脱敏字段级 Diff）。"""
+        safe_limit = max(1, min(limit, 200))
+        safe_offset = max(0, offset)
+        filters: list[ColumnElement[bool]] = [
+            AuditEventRecord.event_type.in_(list(allowed_event_types))
+        ]
+        if category:
+            filters.append(AuditEventRecord.high_signal_tag == category)
+        if event_type:
+            filters.append(AuditEventRecord.event_type == event_type)
+        if actor_staff_id:
+            filters.append(
+                AuditEventRecord.payload["actor_staff_id"].as_string() == actor_staff_id
+            )
+        if target_type:
+            filters.append(AuditEventRecord.entity_type == target_type)
+        if target_id:
+            filters.append(AuditEventRecord.entity_id == target_id)
+        if since is not None:
+            filters.append(AuditEventRecord.created_at >= since)
+        if until is not None:
+            filters.append(AuditEventRecord.created_at <= until)
+
+        total = int(
+            (
+                await session.scalar(
+                    select(func.count(AuditEventRecord.id)).where(*filters)
+                )
+            )
+            or 0
+        )
+        rows = list(
+            (
+                await session.scalars(
+                    select(AuditEventRecord)
+                    .where(*filters)
+                    .order_by(AuditEventRecord.created_at.desc(), AuditEventRecord.id.desc())
+                    .offset(safe_offset)
+                    .limit(safe_limit)
+                )
+            ).all()
+        )
+        return SecurityAuditPage(
+            items=rows,
+            total=total,
+            limit=safe_limit,
+            offset=safe_offset,
+        )
 
     async def list_traces(
         self,

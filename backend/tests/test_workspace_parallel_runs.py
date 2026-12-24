@@ -44,6 +44,8 @@ from wings.platform.workspace import (
     ActiveThreadRunRecord,
     RunStreamEventRecord,
     StaffAccount,
+    StaffDataScopeRecord,
+    StaffRoleRecord,
     StaffThreadState,
     WorkThread,
     WorkThreadMessage,
@@ -857,6 +859,24 @@ async def test_same_role_peer_sees_is_running_false_on_shared_thread(
                 is_active=True,
                 created_at=now,
                 updated_at=now,
+            )
+        )
+        await session.flush()
+        session.add(
+            StaffRoleRecord(
+                staff_id=peer_id,
+                role_id="ROLE-CASE-SPECIALIST",
+                created_at=now,
+            )
+        )
+        session.add(
+            StaffDataScopeRecord(
+                id=f"SDS-{peer_id}-ALL",
+                staff_id=peer_id,
+                scope_type="all",
+                client_id=None,
+                site_id=None,
+                created_at=now,
             )
         )
         session.add(

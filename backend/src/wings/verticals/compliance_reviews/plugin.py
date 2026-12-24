@@ -11,7 +11,14 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wings.delivery_and_audit import AuditEventRecord, OutboundMessageRecord
-from wings.domain_ledger import Client, ComplianceReview, SettlementBatch, Site, Worker
+from wings.domain_ledger import (
+    Client,
+    ComplianceReview,
+    SettlementBatch,
+    Site,
+    Worker,
+    build_data_scope_clause,
+)
 from wings.platform.agent_runtime import AgUiEventCallback, WorkflowDependencies
 from wings.platform.hitl import (
     ApprovalRequest,
@@ -20,9 +27,11 @@ from wings.platform.hitl import (
     WorkItemSummaryProjection,
 )
 from wings.platform.workspace import (
+    UNCOVERED_SCOPE_WARNING_MESSAGE,
     BatchMetricsSnapshot,
     ClaimedRunTarget,
     DraftKind,
+    UncoveredScopeIndex,
     WorkItemCommandContext,
     WorkspaceDraftView,
     WorkspaceEvidenceItem,
@@ -49,12 +58,15 @@ from wings.platform.workspace import (
 from wings.shared import (
     ActorRole,
     ApprovalStatus,
+    AuthorizationError,
     ComplianceReviewStatus,
     ComplianceVerdict,
+    DataScope,
     EntityNotFoundError,
     EvidenceCitation,
     IdempotencyConflictError,
     RiskLevel,
+    resolve_required_permission_for_role,
 )
 from wings.verticals.compliance_reviews.workflow import (
     ComplianceReviewRunInput,
@@ -133,6 +145,14 @@ class ComplianceReviewWorkItemHandle:
     @property
     def site_name(self) -> str | None:
         return self._site_name
+
+    @property
+    def client_id(self) -> str | None:
+        return self._record.client_id
+
+    @property
+    def site_id(self) -> str | None:
+        return self._record.site_id
 
     @property
     def client_code(self) -> str | None:
@@ -298,17 +318,26 @@ class ComplianceReviewWorkItemPlugin:
         self,
         session: AsyncSession,
         *,
-        staff_role: ActorRole,
+        staff_role: ActorRole | None,
         explicit_by_id: Mapping[str, WorkThread],
+        staff_permissions: frozenset[str] | None = None,
+        data_scope: DataScope | None = None,
+        uncovered_index: UncoveredScopeIndex | None = None,
     ) -> list[WorkThreadSummary]:
-        cr_rows = (
-            await session.execute(
-                select(ComplianceReview, Client, Site)
-                .join(Client, ComplianceReview.client_id == Client.id)
-                .outerjoin(Site, ComplianceReview.site_id == Site.id)
-                .order_by(ComplianceReview.updated_at.desc())
-            )
-        ).all()
+        stmt = (
+            select(ComplianceReview, Client, Site)
+            .join(Client, ComplianceReview.client_id == Client.id)
+            .outerjoin(Site, ComplianceReview.site_id == Site.id)
+            .order_by(ComplianceReview.updated_at.desc())
+        )
+        scope_clause = build_data_scope_clause(
+            data_scope,
+            client_col=ComplianceReview.client_id,
+            site_col=ComplianceReview.site_id,
+        )
+        if scope_clause is not None:
+            stmt = stmt.where(scope_clause)
+        cr_rows = (await session.execute(stmt)).all()
         cr_ids = [str(cr.id) for cr, _, _ in cr_rows]
         cr_apprs, cr_plans, cr_audits = await load_entity_aux(
             session, entity_type="ComplianceReview", entity_ids=cr_ids
@@ -321,6 +350,24 @@ class ComplianceReviewWorkItemPlugin:
             explicit = explicit_by_id.get(cr_id)
             latest_appr = cr_apprs.get(cr_id)
             audits = cr_audits.get(cr_id, [])
+            is_uncovered = False
+            has_scoped_staff_for_perm = False
+            if (
+                str(cr.status) == "pending_approval"
+                and latest_appr is not None
+                and latest_appr.status == ApprovalStatus.PENDING.value
+                and uncovered_index is not None
+            ):
+                req_perm = (
+                    latest_appr.required_permission
+                    or resolve_required_permission_for_role(latest_appr.assigned_role).value
+                )
+                has_scoped_staff_for_perm = uncovered_index.has_scoped_staff(req_perm)
+                is_uncovered = uncovered_index.is_uncovered(
+                    client_id=cr.client_id,
+                    site_id=cr.site_id,
+                    required_permission=req_perm,
+                )
             thread_status, risk_val, assigned_role, _, include = resolve_entity_lifecycle(
                 raw_status=str(cr.status),
                 raw_risk=str(cr.risk_level),
@@ -328,9 +375,22 @@ class ComplianceReviewWorkItemPlugin:
                 audits=audits,
                 staff_role=staff_role,
                 explicit_thread=explicit,
+                staff_permissions=staff_permissions,
+                staff_data_scope=data_scope,
+                client_id=cr.client_id,
+                site_id=cr.site_id,
+                is_uncovered=is_uncovered,
+                has_scoped_staff_for_permission=has_scoped_staff_for_perm,
             )
             if not include:
                 continue
+
+            show_uncovered = (
+                is_uncovered
+                and thread_status == "pending"
+                and data_scope is not None
+                and data_scope.is_all
+            )
 
             plan = cr_plans.get(cr_id)
             type_label = _REVIEW_TYPE_LABELS.get(str(cr.review_type), "合规预审")
@@ -366,6 +426,10 @@ class ComplianceReviewWorkItemPlugin:
                     risk_label=resolve_risk_label(thread_status, risk_val),
                     updated_at=cr.updated_at,
                     updated_at_label=format_hhmm(cr.updated_at),
+                    uncovered_scope_warning=show_uncovered,
+                    uncovered_scope_message=(
+                        UNCOVERED_SCOPE_WARNING_MESSAGE if show_uncovered else None
+                    ),
                 )
             )
         return summaries
@@ -375,8 +439,11 @@ class ComplianceReviewWorkItemPlugin:
         session: AsyncSession,
         *,
         work_item_id: str,
-        staff_role: ActorRole,
+        staff_role: ActorRole | None,
         explicit_thread: WorkThread | None,
+        staff_permissions: frozenset[str] | None = None,
+        data_scope: DataScope | None = None,
+        uncovered_index: UncoveredScopeIndex | None = None,
     ) -> WorkThreadDetail:
         row = (
             await session.execute(
@@ -391,6 +458,12 @@ class ComplianceReviewWorkItemPlugin:
                 f"WorkThread for ComplianceReview '{work_item_id}' not found"
             )
         cr, client_obj, site_raw = row
+        if data_scope is not None and not data_scope.covers(cr.client_id, cr.site_id):
+            raise AuthorizationError(
+                f"数据域范围未覆盖合规预审单 '{work_item_id}' "
+                f"(client_id={cr.client_id}, site_id={cr.site_id})",
+                code="data_scope_denied",
+            )
         site_obj = cast(Site | None, site_raw)
 
         plans = (
@@ -458,6 +531,25 @@ class ComplianceReviewWorkItemPlugin:
             .all()
         )
 
+        is_uncovered = False
+        has_scoped_staff_for_perm = False
+        if (
+            str(cr.status) == "pending_approval"
+            and latest_appr is not None
+            and latest_appr.status == ApprovalStatus.PENDING.value
+            and uncovered_index is not None
+        ):
+            req_perm = (
+                latest_appr.required_permission
+                or resolve_required_permission_for_role(latest_appr.assigned_role).value
+            )
+            has_scoped_staff_for_perm = uncovered_index.has_scoped_staff(req_perm)
+            is_uncovered = uncovered_index.is_uncovered(
+                client_id=cr.client_id,
+                site_id=cr.site_id,
+                required_permission=req_perm,
+            )
+
         thread_status, risk_val, assigned_role, read_only_reason, _ = resolve_entity_lifecycle(
             raw_status=str(cr.status),
             raw_risk=str(cr.risk_level),
@@ -465,6 +557,18 @@ class ComplianceReviewWorkItemPlugin:
             audits=audits,
             staff_role=staff_role,
             explicit_thread=explicit_thread,
+            staff_permissions=staff_permissions,
+            staff_data_scope=data_scope,
+            client_id=cr.client_id,
+            site_id=cr.site_id,
+            is_uncovered=is_uncovered,
+            has_scoped_staff_for_permission=has_scoped_staff_for_perm,
+        )
+        show_uncovered = (
+            is_uncovered
+            and thread_status == "pending"
+            and data_scope is not None
+            and data_scope.is_all
         )
 
         citations = (
@@ -590,11 +694,25 @@ class ComplianceReviewWorkItemPlugin:
                 )
 
         draft: WorkspaceDraftView | None = None
+        can_approve_pending = (
+            latest_appr is not None
+            and latest_appr.status == ApprovalStatus.PENDING.value
+            and (
+                (
+                    (
+                        latest_appr.required_permission
+                        or resolve_required_permission_for_role(latest_appr.assigned_role).value
+                    )
+                    in staff_permissions
+                )
+                if staff_permissions is not None
+                else (staff_role is not None and latest_appr.assigned_role == staff_role.value)
+            )
+        )
         if (
             thread_status == "pending"
+            and can_approve_pending
             and latest_appr is not None
-            and latest_appr.status == ApprovalStatus.PENDING.value
-            and latest_appr.assigned_role == staff_role.value
             and latest_plan is not None
         ):
             is_batch = review_type_val == "settlement_batch"
@@ -673,6 +791,10 @@ class ComplianceReviewWorkItemPlugin:
             sent_messages=sent_messages,
             sent_summary=sent_summary,
             read_only_reason=read_only_reason,
+            uncovered_scope_warning=show_uncovered,
+            uncovered_scope_message=(
+                UNCOVERED_SCOPE_WARNING_MESSAGE if show_uncovered else None
+            ),
         )
 
     async def load_summary_hints(
@@ -849,28 +971,35 @@ class ComplianceReviewWorkItemPlugin:
         session: AsyncSession,
         *,
         query: str,
+        data_scope: DataScope | None = None,
     ) -> dict[str, str]:
-        """基于合规预审单原文与结算批次号执行 pg_trgm 检索并返回命中片段。"""
+        """基于合规预审单原文与结算批次号执行 pg_trgm 检索（注入 DataScope 过滤）。"""
         q_clean = query.strip()
         if not q_clean:
             return {}
         pattern = f"%{escape_ilike_pattern(q_clean)}%"
-        rows = (
-            await session.execute(
-                select(
-                    ComplianceReview.id,
-                    ComplianceReview.target_text_redacted,
-                    ComplianceReview.settlement_batch_code,
-                )
-                .where(
-                    or_(
-                        ComplianceReview.target_text_redacted.ilike(pattern, escape="\\"),
-                        ComplianceReview.settlement_batch_code.ilike(pattern, escape="\\"),
-                    )
-                )
-                .order_by(ComplianceReview.updated_at.desc(), ComplianceReview.id.desc())
+        stmt = (
+            select(
+                ComplianceReview.id,
+                ComplianceReview.target_text_redacted,
+                ComplianceReview.settlement_batch_code,
             )
-        ).all()
+            .where(
+                or_(
+                    ComplianceReview.target_text_redacted.ilike(pattern, escape="\\"),
+                    ComplianceReview.settlement_batch_code.ilike(pattern, escape="\\"),
+                )
+            )
+            .order_by(ComplianceReview.updated_at.desc(), ComplianceReview.id.desc())
+        )
+        scope_clause = build_data_scope_clause(
+            data_scope,
+            client_col=ComplianceReview.client_id,
+            site_col=ComplianceReview.site_id,
+        )
+        if scope_clause is not None:
+            stmt = stmt.where(scope_clause)
+        rows = (await session.execute(stmt)).all()
         matches: dict[str, str] = {}
         for cr_id, target_text, batch_code in rows:
             cr_id_str = str(cr_id)

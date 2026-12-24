@@ -1,4 +1,4 @@
-"""轻量级员工账号（StaffAccount）登录、个人资料与登出 HTTP 路由（零 SQL）。"""
+"""轻量级员工账号（StaffAccount）登录、个人资料、自主改密与登出 HTTP 路由（零 SQL）。"""
 
 from __future__ import annotations
 
@@ -9,8 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from wings.api.auth import SESSION_COOKIE_NAME, create_session_token
 from wings.api.config import AppSettings
+from wings.api.rate_limit import extract_client_ip
+from wings.platform.rate_limit import RateLimiter
 from wings.platform.workspace import StaffAuthService, StaffPrincipal
-from wings.shared import ActorRole
 
 
 class StaffLoginRequest(BaseModel):
@@ -22,8 +23,27 @@ class StaffLoginRequest(BaseModel):
     password: str = Field(..., min_length=1, max_length=256)
 
 
+class StaffChangePasswordRequest(BaseModel):
+    """已认证员工自主修改密码请求载荷。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str = Field(..., min_length=1, max_length=256)
+    new_password: str = Field(..., min_length=8, max_length=256)
+
+
+class DataScopeSummaryResponse(BaseModel):
+    """员工账号级数据域范围（DataScope）摘要。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    is_all: bool
+    client_ids: list[str]
+    site_ids: list[str]
+
+
 class StaffProfileResponse(BaseModel):
-    """已认证的内部员工资料（角色严格由服务端决定）。"""
+    """已认证的内部员工资料（含多角色、生效权限码、数据域摘要与强制改密标记）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -31,7 +51,11 @@ class StaffProfileResponse(BaseModel):
     email: str
     phone: str | None
     display_name: str
-    role: ActorRole
+    role: str
+    roles: list[str]
+    permissions: list[str]
+    data_scope: DataScopeSummaryResponse
+    must_change_password: bool
 
 
 class StaffLogoutResponse(BaseModel):
@@ -48,7 +72,37 @@ def _to_profile_response(staff: StaffPrincipal) -> StaffProfileResponse:
         email=staff.email,
         phone=staff.phone,
         display_name=staff.display_name,
-        role=staff.role,
+        role=staff.display_role_code,
+        roles=list(staff.roles),
+        permissions=sorted(staff.permissions),
+        data_scope=DataScopeSummaryResponse(
+            is_all=staff.data_scope.is_all,
+            client_ids=sorted(staff.data_scope.client_ids),
+            site_ids=sorted(staff.data_scope.site_ids),
+        ),
+        must_change_password=staff.must_change_password,
+    )
+
+
+def _issue_session_cookie(
+    response: Response,
+    *,
+    staff: StaffPrincipal,
+    settings: AppSettings,
+) -> None:
+    token = create_session_token(
+        staff,
+        secret=settings.effective_session_secret,
+        ttl_hours=settings.session_ttl_hours,
+    )
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        max_age=settings.session_ttl_hours * 3600,
+        httponly=True,
+        samesite="lax",
+        secure=settings.app_env != "local",
+        path="/",
     )
 
 
@@ -57,8 +111,9 @@ def build_auth_router(
     settings: AppSettings,
     get_auth_service: Callable[[], StaffAuthService],
     require_staff: Callable[[Request], Awaitable[StaffPrincipal]],
+    get_rate_limiter: Callable[[], RateLimiter] | None = None,
 ) -> APIRouter:
-    """创建员工账号（StaffAccount）会话登录、当前用户与登出接口路由。"""
+    """创建员工账号（StaffAccount）会话登录、资料查询、自主改密与登出路由。"""
     router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
     @router.post(
@@ -72,26 +127,23 @@ def build_auth_router(
     )
     async def login_staff_account(
         payload: StaffLoginRequest,
+        request: Request,
         response: Response,
     ) -> StaffProfileResponse:
+        if get_rate_limiter is not None:
+            client_ip = extract_client_ip(
+                request,
+                trust_proxy_headers=settings.rate_limit_trust_proxy_headers,
+            )
+            await get_rate_limiter().enforce_login(
+                client_ip=client_ip,
+                account=payload.account,
+            )
         staff = await get_auth_service().authenticate(
             account=payload.account,
             password=payload.password,
         )
-        token = create_session_token(
-            staff,
-            secret=settings.effective_session_secret,
-            ttl_hours=settings.session_ttl_hours,
-        )
-        response.set_cookie(
-            key=SESSION_COOKIE_NAME,
-            value=token,
-            max_age=settings.session_ttl_hours * 3600,
-            httponly=True,
-            samesite="lax",
-            secure=settings.app_env != "local",
-            path="/",
-        )
+        _issue_session_cookie(response, staff=staff, settings=settings)
         return _to_profile_response(staff)
 
     @router.get(
@@ -104,6 +156,25 @@ def build_auth_router(
         staff: StaffPrincipal = Depends(require_staff),
     ) -> StaffProfileResponse:
         return _to_profile_response(staff)
+
+    @router.post(
+        "/change-password",
+        response_model=StaffProfileResponse,
+        operation_id="changeStaffPassword",
+        summary="Change password for the authenticated StaffAccount and reissue session cookie",
+    )
+    async def change_staff_password(
+        payload: StaffChangePasswordRequest,
+        response: Response,
+        staff: StaffPrincipal = Depends(require_staff),
+    ) -> StaffProfileResponse:
+        updated = await get_auth_service().change_password(
+            staff_id=staff.id,
+            current_password=payload.current_password,
+            new_password=payload.new_password,
+        )
+        _issue_session_cookie(response, staff=updated, settings=settings)
+        return _to_profile_response(updated)
 
     @router.post(
         "/logout",

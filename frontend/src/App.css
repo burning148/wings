@@ -825,12 +825,65 @@
 }
 
 .ws-side-footer {
-  padding: 12px 14px;
+  padding: 10px 14px 12px;
   border-top: 1px solid var(--ws-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ws-side-footer-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.ws-admin-entry-btn {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 7px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-surface);
+  color: var(--ws-ink-soft);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.ws-admin-entry-btn:hover:not(:disabled) {
+  background: var(--ws-surface-hover);
+  color: var(--ws-ink);
+}
+
+.ws-uncovered-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 3px;
+  padding: 1px 6px;
+  width: fit-content;
+  border-radius: 999px;
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  color: var(--warn);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.ws-uncovered-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  color: var(--warn);
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 .ws-staff-chip {

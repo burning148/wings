@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from wings.domain_ledger.data_scope import build_data_scope_clause
 from wings.domain_ledger.models import (
     Client,
     ClientEmployeeDirectory,
@@ -30,7 +31,7 @@ from wings.domain_ledger.models import (
     Site,
     Worker,
 )
-from wings.shared import DomainValidationError, EvidenceSourceType, PiiRedactor
+from wings.shared import DataScope, DomainValidationError, EvidenceSourceType, PiiRedactor
 
 PayoutStatusFilter = Literal["pending_settlement", "processing", "paid", "failed"]
 VerifiedFactValue = str | int | float | bool
@@ -58,6 +59,7 @@ class WorkerBoundContext:
 
     worker_id: str
     as_of: datetime | None = None
+    data_scope: DataScope | None = None
 
     def __post_init__(self) -> None:
         if not self.worker_id.strip():
@@ -76,6 +78,7 @@ class ClientBoundContext:
 
     client_id: str
     as_of: datetime | None = None
+    data_scope: DataScope | None = None
 
     def __post_init__(self) -> None:
         if not self.client_id.strip():
@@ -250,6 +253,13 @@ class WorkerLedgerTools:
         if site_id is not None and site_id.strip():
             site_filter = site_id.strip()
             stmt = stmt.where(or_(Site.id == site_filter, Site.site_code == site_filter))
+        scope_clause = build_data_scope_clause(
+            self._context.data_scope,
+            client_col=ShiftRecord.client_id,
+            site_col=ShiftRecord.site_id,
+        )
+        if scope_clause is not None:
+            stmt = stmt.where(scope_clause)
 
         rows = (await self._session.execute(stmt)).all()
         if not rows:
@@ -351,6 +361,13 @@ class WorkerLedgerTools:
         )
         if payout_status is not None:
             stmt = stmt.where(PayoutItem.payout_status == payout_status)
+        scope_clause = build_data_scope_clause(
+            self._context.data_scope,
+            client_col=PayoutItem.client_id,
+            site_col=PayoutItem.site_id,
+        )
+        if scope_clause is not None:
+            stmt = stmt.where(scope_clause)
 
         rows = (await self._session.execute(stmt)).all()
         if not rows:
@@ -456,31 +473,55 @@ class WorkerLedgerTools:
                 evidence_index=[],
             )
 
-        worker, primary_site = worker_row
-
-        shifts = (
-            (
-                await self._session.execute(
-                    select(ShiftRecord)
-                    .where(ShiftRecord.worker_id == worker.id)
-                    .order_by(ShiftRecord.shift_date.desc(), ShiftRecord.id.desc())
-                )
-            )
-            .scalars()
-            .all()
+        worker, primary_site_raw = worker_row
+        primary_site = cast(Site | None, primary_site_raw)
+        primary_site_visible = primary_site is not None and (
+            self._context.data_scope is None
+            or self._context.data_scope.covers(primary_site.client_id, primary_site.id)
         )
 
-        payouts = (
-            (
-                await self._session.execute(
-                    select(PayoutItem)
-                    .where(PayoutItem.worker_id == worker.id)
-                    .order_by(PayoutItem.period_end.desc(), PayoutItem.id.desc())
-                )
-            )
-            .scalars()
-            .all()
+        shift_stmt = (
+            select(ShiftRecord)
+            .where(ShiftRecord.worker_id == worker.id)
+            .order_by(ShiftRecord.shift_date.desc(), ShiftRecord.id.desc())
         )
+        shift_scope = build_data_scope_clause(
+            self._context.data_scope,
+            client_col=ShiftRecord.client_id,
+            site_col=ShiftRecord.site_id,
+        )
+        if shift_scope is not None:
+            shift_stmt = shift_stmt.where(shift_scope)
+        shifts = (await self._session.execute(shift_stmt)).scalars().all()
+
+        payout_stmt = (
+            select(PayoutItem)
+            .where(PayoutItem.worker_id == worker.id)
+            .order_by(PayoutItem.period_end.desc(), PayoutItem.id.desc())
+        )
+        payout_scope = build_data_scope_clause(
+            self._context.data_scope,
+            client_col=PayoutItem.client_id,
+            site_col=PayoutItem.site_id,
+        )
+        if payout_scope is not None:
+            payout_stmt = payout_stmt.where(payout_scope)
+        payouts = (await self._session.execute(payout_stmt)).scalars().all()
+
+        if (
+            self._context.data_scope is not None
+            and not self._context.data_scope.is_all
+            and not shifts
+            and not payouts
+            and not primary_site_visible
+        ):
+            return ToolEnvelope(
+                tool="get_worker_engagement_summary",
+                as_of=as_of,
+                data=[],
+                empty_reason="no_records_in_range",
+                evidence_index=[],
+            )
 
         total_approved_hours = sum((s.approved_hours for s in shifts), Decimal("0.00"))
         total_overtime_hours = sum((s.overtime_hours for s in shifts), Decimal("0.00"))
@@ -502,8 +543,12 @@ class WorkerLedgerTools:
             "bank_card_status": worker.bank_card_status,
             "engagement_status": worker.engagement_status,
             "primary_city_code": worker.primary_city_code,
-            "primary_site_code": primary_site.site_code if primary_site else None,
-            "primary_site_name": primary_site.name if primary_site else None,
+            "primary_site_code": (
+                primary_site.site_code if primary_site and primary_site_visible else None
+            ),
+            "primary_site_name": (
+                primary_site.name if primary_site and primary_site_visible else None
+            ),
             "onboarded_at": worker.onboarded_at.isoformat(),
             "total_shift_count": len(shifts),
             "anomaly_shift_count": anomaly_shift_count,
@@ -592,6 +637,13 @@ class ClientLedgerTools:
         if batch_id is not None and batch_id.strip():
             key = batch_id.strip()
             stmt = stmt.where(or_(SettlementBatch.id == key, SettlementBatch.batch_code == key))
+        batch_scope = build_data_scope_clause(
+            self._context.data_scope,
+            client_col=SettlementBatch.client_id,
+            site_col=SettlementBatch.site_id,
+        )
+        if batch_scope is not None:
+            stmt = stmt.where(batch_scope)
 
         batches = (await self._session.execute(stmt)).scalars().all()
         if not batches:
@@ -642,33 +694,35 @@ class ClientLedgerTools:
             four_flow_passed = len(four_flow_gaps) == 0
 
             # 2. 针对当前结算批次内的零工执行确定性 ClientEmployeeDirectory 重叠校验
-            payout_worker_ids = set(
-                (
-                    await self._session.execute(
-                        select(PayoutItem.worker_id)
-                        .where(
-                            PayoutItem.settlement_batch_id == batch.id,
-                            PayoutItem.client_id == client.id,
-                        )
-                        .distinct()
-                    )
-                )
-                .scalars()
-                .all()
+            # （子查询同步注入 DataScope 过滤，防止 site 级账号看到同企业其他站点重叠明细）
+            payout_stmt = select(PayoutItem.worker_id).where(
+                PayoutItem.settlement_batch_id == batch.id,
+                PayoutItem.client_id == client.id,
             )
+            payout_scope = build_data_scope_clause(
+                self._context.data_scope,
+                client_col=PayoutItem.client_id,
+                site_col=PayoutItem.site_id,
+            )
+            if payout_scope is not None:
+                payout_stmt = payout_stmt.where(payout_scope)
+            payout_worker_ids = set(
+                (await self._session.execute(payout_stmt.distinct())).scalars().all()
+            )
+
+            shift_stmt = select(ShiftRecord.worker_id).where(
+                ShiftRecord.settlement_batch_id == batch.id,
+                ShiftRecord.client_id == client.id,
+            )
+            shift_scope = build_data_scope_clause(
+                self._context.data_scope,
+                client_col=ShiftRecord.client_id,
+                site_col=ShiftRecord.site_id,
+            )
+            if shift_scope is not None:
+                shift_stmt = shift_stmt.where(shift_scope)
             shift_worker_ids = set(
-                (
-                    await self._session.execute(
-                        select(ShiftRecord.worker_id)
-                        .where(
-                            ShiftRecord.settlement_batch_id == batch.id,
-                            ShiftRecord.client_id == client.id,
-                        )
-                        .distinct()
-                    )
-                )
-                .scalars()
-                .all()
+                (await self._session.execute(shift_stmt.distinct())).scalars().all()
             )
             batch_worker_ids = sorted(payout_worker_ids | shift_worker_ids)
 
@@ -811,37 +865,57 @@ class ClientLedgerTools:
                 evidence_index=[],
             )
 
-        sites = (
-            (
-                await self._session.execute(
-                    select(Site).where(Site.client_id == client.id).order_by(Site.site_code.asc())
-                )
-            )
-            .scalars()
-            .all()
+        sites_stmt = select(Site).where(Site.client_id == client.id).order_by(Site.site_code.asc())
+        site_scope = build_data_scope_clause(
+            self._context.data_scope,
+            client_col=Site.client_id,
+            site_col=Site.id,
         )
+        if site_scope is not None:
+            sites_stmt = sites_stmt.where(site_scope)
+        sites = (await self._session.execute(sites_stmt)).scalars().all()
 
-        active_directory_count = (
-            await self._session.execute(
-                select(func.count(ClientEmployeeDirectory.id)).where(
-                    ClientEmployeeDirectory.client_id == client.id,
-                    ClientEmployeeDirectory.employment_status == "active",
-                )
-            )
-        ).scalar_one()
-
-        recent_batches = (
-            (
-                await self._session.execute(
-                    select(SettlementBatch)
-                    .where(SettlementBatch.client_id == client.id)
-                    .order_by(SettlementBatch.period_end.desc(), SettlementBatch.id.asc())
-                    .limit(5)
-                )
-            )
-            .scalars()
-            .all()
+        has_client_level_scope = (
+            self._context.data_scope is None
+            or self._context.data_scope.covers(client.id, None)
         )
+        if not has_client_level_scope and not sites:
+            return ToolEnvelope(
+                tool="get_client_compliance_profile",
+                as_of=as_of,
+                data=[],
+                empty_reason="no_records_in_range",
+                evidence_index=[],
+            )
+
+        # ClientEmployeeDirectory 仅挂 client_id（无 site_id），仅向企业级/全局视野账号返回该统计
+        active_directory_count: int | None = None
+        if has_client_level_scope:
+            active_directory_count = int(
+                (
+                    await self._session.execute(
+                        select(func.count(ClientEmployeeDirectory.id)).where(
+                            ClientEmployeeDirectory.client_id == client.id,
+                            ClientEmployeeDirectory.employment_status == "active",
+                        )
+                    )
+                ).scalar_one()
+            )
+
+        recent_batches_stmt = (
+            select(SettlementBatch)
+            .where(SettlementBatch.client_id == client.id)
+            .order_by(SettlementBatch.period_end.desc(), SettlementBatch.id.asc())
+            .limit(5)
+        )
+        batch_scope = build_data_scope_clause(
+            self._context.data_scope,
+            client_col=SettlementBatch.client_id,
+            site_col=SettlementBatch.site_id,
+        )
+        if batch_scope is not None:
+            recent_batches_stmt = recent_batches_stmt.where(batch_scope)
+        recent_batches = (await self._session.execute(recent_batches_stmt)).scalars().all()
 
         profile: dict[str, Any] = {
             "client_id": client.id,
@@ -858,7 +932,7 @@ class ClientLedgerTools:
             "risk_tier": client.risk_tier,
             "historical_violation_count": client.historical_violation_count,
             "compliance_notes": client.compliance_notes,
-            "active_formal_employee_directory_count": int(active_directory_count),
+            "active_formal_employee_directory_count": active_directory_count,
             "sites": [
                 {
                     "site_id": s.id,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Literal
 
@@ -15,7 +16,20 @@ from wings.model_gateway.adapters import (
     GeminiNativeAdapter,
     LLMProviderAdapter,
 )
-from wings.model_gateway.budget import BudgetGuard, BudgetPolicy, SpendReader
+from wings.model_gateway.budget import (
+    BudgetGuard,
+    BudgetPolicy,
+    EmbeddingSpendRecorder,
+    EmbeddingUsageRecord,
+    InMemoryEmbeddingSpendRecorder,
+    SpendReader,
+)
+from wings.model_gateway.circuit_breaker import (
+    CircuitState,
+    ProviderCircuitBreakerConfig,
+    ProviderHealthCircuitBreaker,
+    is_retryable_circuit_failure,
+)
 from wings.model_gateway.config import (
     ModelGatewaySettings,
     RouteSlot,
@@ -61,6 +75,8 @@ class ModelGateway:
         budget_policy: BudgetPolicy | None = None,
         timeout_policy: TimeoutPolicy | None = None,
         budget_guard: BudgetGuard | None = None,
+        circuit_breaker: ProviderHealthCircuitBreaker | None = None,
+        embedding_spend_recorder: EmbeddingSpendRecorder | None = None,
         degraded_mode: bool = False,
         degraded_warnings: tuple[str, ...] = (),
     ) -> None:
@@ -72,6 +88,10 @@ class ModelGateway:
         self._budget_guard = budget_guard or BudgetGuard(
             spend_reader=spend_reader,
             policy=budget_policy or BudgetPolicy(),
+        )
+        self._circuit_breaker = circuit_breaker or ProviderHealthCircuitBreaker()
+        self._embedding_spend_recorder: EmbeddingSpendRecorder = (
+            embedding_spend_recorder or InMemoryEmbeddingSpendRecorder()
         )
         self._degraded_mode = degraded_mode
         self._degraded_warnings = degraded_warnings
@@ -87,6 +107,10 @@ class ModelGateway:
     @property
     def budget_policy(self) -> BudgetPolicy:
         return self._budget_guard.policy
+
+    @property
+    def circuit_breaker(self) -> ProviderHealthCircuitBreaker:
+        return self._circuit_breaker
 
     @property
     def degraded_mode(self) -> bool:
@@ -108,6 +132,8 @@ class ModelGateway:
         spend_reader: SpendReader,
         adapters: Mapping[ProviderName, LLMProviderAdapter] | None = None,
         budget_guard: BudgetGuard | None = None,
+        circuit_breaker: ProviderHealthCircuitBreaker | None = None,
+        embedding_spend_recorder: EmbeddingSpendRecorder | None = None,
     ) -> ModelGateway:
         """Fail-Fast 工厂方法：构造网关前先校验路由、定价与密钥配置。"""
         report = validate_gateway_configuration(settings)
@@ -146,12 +172,18 @@ class ModelGateway:
                     )
 
         budget_policy = BudgetPolicy(
-            per_turn_cap_cny=settings.per_turn_budget_cny,
-            per_ticket_cap_cny=settings.per_ticket_budget_cny,
             daily_budget_cny=settings.daily_llm_budget_cny,
             monthly_budget_cny=settings.monthly_llm_budget_cny,
             warning_threshold_ratio=settings.budget_warning_ratio,
             cache_ttl_seconds=settings.spend_cache_ttl_seconds,
+        )
+
+        resolved_circuit_breaker = circuit_breaker or ProviderHealthCircuitBreaker(
+            config=ProviderCircuitBreakerConfig(
+                failure_threshold=settings.provider_circuit_failure_threshold,
+                cooldown_seconds=settings.provider_circuit_cooldown_seconds,
+                half_open_max_probes=settings.provider_circuit_half_open_max_probes,
+            )
         )
 
         return cls(
@@ -162,9 +194,40 @@ class ModelGateway:
             budget_policy=budget_policy,
             timeout_policy=settings.timeout_policy,
             budget_guard=budget_guard,
+            circuit_breaker=resolved_circuit_breaker,
+            embedding_spend_recorder=embedding_spend_recorder,
             degraded_mode=report.degraded,
             degraded_warnings=report.warnings,
         )
+
+    @property
+    def embedding_spend_recorder(self) -> EmbeddingSpendRecorder:
+        return self._embedding_spend_recorder
+
+    def record_embedding_usage(
+        self,
+        *,
+        provider: ProviderName,
+        model_id: str,
+        input_tokens: int,
+    ) -> EmbeddingUsageRecord:
+        """后台纯记账记录 Embedding Token 用量与估算费用（绝不触发预算拦截）。"""
+        safe_tokens = max(input_tokens, 0)
+        estimated_cost_cny = self._pricing.estimate_embedding_cost_cny(
+            provider=provider,
+            model_id=model_id,
+            input_tokens=safe_tokens,
+        )
+        entry = EmbeddingUsageRecord(
+            provider=provider,
+            model_id=model_id,
+            input_tokens=safe_tokens,
+            estimated_cost_cny=estimated_cost_cny,
+            pricing_version=self._pricing.pricing_version,
+            recorded_at=datetime.now(UTC),
+        )
+        self._embedding_spend_recorder.record(entry)
+        return entry
 
     async def get_budget_status(self) -> BudgetStatus:
         """返回当前日/月预算消耗及 80% 预警/熔断器状态。"""
@@ -216,10 +279,7 @@ class ModelGateway:
         response_json_schema: dict[str, object] | None = None,
     ) -> GatewayResponse:
         """严格按 ModelTier 调用 LLM，内置预算守卫、回退与成本核算。"""
-        await self._budget_guard.check_before_call(
-            turn_spent_cny=request.turn_spent_cny,
-            ticket_spent_cny=request.ticket_spent_cny,
-        )
+        await self._budget_guard.check_before_call()
 
         candidates = self._resolve_candidate_slots(request.tier)
         attempts: list[GatewayAttempt] = []
@@ -227,6 +287,28 @@ class ModelGateway:
         last_error: ProviderCallError | None = None
 
         for idx, (role, slot) in enumerate(candidates):
+            # 供应商健康熔断器检查：冷却期内或探测名额已满时直接跳过并留痕
+            if not self._circuit_breaker.allow_request(slot.provider):
+                snap = self._circuit_breaker.get_snapshot(slot.provider)
+                attempts.append(
+                    GatewayAttempt(
+                        provider=slot.provider,
+                        model_id=slot.model_id,
+                        role=role,
+                        succeeded=False,
+                        skipped_by_circuit_breaker=True,
+                        circuit_state=snap.state.value,
+                        error_code="provider_circuit_open",
+                        error_message=(
+                            f"Skipped provider '{slot.provider.value}' due to circuit breaker "
+                            f"state '{snap.state.value}'"
+                        ),
+                        stripped_thought_signatures=False,
+                    )
+                )
+                previous_provider = slot.provider
+                continue
+
             messages_to_send: list[GatewayMessage] = list(request.messages)
             stripped_signatures = False
             if idx > 0 and previous_provider is not None and slot.provider != previous_provider:
@@ -258,6 +340,13 @@ class ModelGateway:
             try:
                 provider_resp = await adapter.invoke(invocation)
             except ProviderCallError as exc:
+                self._circuit_breaker.record_failure(
+                    slot.provider,
+                    retryable=is_retryable_circuit_failure(
+                        retryable=exc.retryable,
+                        status_code=exc.status_code,
+                    ),
+                )
                 last_error = exc
                 attempts.append(
                     GatewayAttempt(
@@ -265,6 +354,7 @@ class ModelGateway:
                         model_id=slot.model_id,
                         role=role,
                         succeeded=False,
+                        circuit_state=self._circuit_breaker.get_state(slot.provider).value,
                         error_code=exc.code,
                         error_message=exc.message,
                         stripped_thought_signatures=stripped_signatures,
@@ -272,6 +362,7 @@ class ModelGateway:
                 )
                 continue
 
+            self._circuit_breaker.record_success(slot.provider)
             cost_cny = self._pricing.estimate_cost_cny(
                 provider=slot.provider,
                 model_id=slot.model_id,
@@ -286,6 +377,7 @@ class ModelGateway:
                     model_id=slot.model_id,
                     role=role,
                     succeeded=True,
+                    circuit_state=CircuitState.CLOSED.value,
                     latency_ms=provider_resp.latency_ms,
                     estimated_cost_cny=cost_cny,
                     stripped_thought_signatures=stripped_signatures,
@@ -313,7 +405,20 @@ class ModelGateway:
                 structured_payload=provider_resp.structured_payload,
             )
 
-        assert last_error is not None
+        if last_error is None:
+            fallback_slot = candidates[-1][1]
+            raise ProviderCallError(
+                f"All provider circuits are open for tier '{request.tier.value}'",
+                provider=fallback_slot.provider.value,
+                model_id=fallback_slot.model_id,
+                status_code=503,
+                retryable=True,
+                code="provider_circuit_open",
+                details={
+                    "tier": request.tier.value,
+                    "attempts": [a.model_dump(mode="json") for a in attempts],
+                },
+            )
         raise ProviderCallError(
             f"All provider attempts failed for tier '{request.tier.value}': {last_error.message}",
             provider=last_error.provider,

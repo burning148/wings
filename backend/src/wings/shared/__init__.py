@@ -36,6 +36,19 @@ from wings.shared.errors import (
     WingsError,
 )
 from wings.shared.idempotency import IdempotencyKey
+from wings.shared.permissions import (
+    ADMIN_PERMISSION_CODES,
+    BUILTIN_ROLE_CASE_SPECIALIST,
+    BUILTIN_ROLE_COMPLIANCE_REVIEWER,
+    BUILTIN_ROLE_DEFINITIONS,
+    BUILTIN_ROLE_SYSTEM_ADMIN,
+    STANDARD_PERMISSION_DEFINITIONS,
+    DataScope,
+    PermissionCode,
+    PermissionDefinition,
+    RoleDefinition,
+    resolve_required_permission_for_role,
+)
 from wings.shared.pii import (
     ADDRESS_PLACEHOLDER,
     BANK_CARD_PLACEHOLDER,
@@ -47,10 +60,16 @@ from wings.shared.pii import (
 
 __all__ = [
     "ADDRESS_PLACEHOLDER",
+    "ADMIN_PERMISSION_CODES",
     "BANK_CARD_PLACEHOLDER",
+    "BUILTIN_ROLE_CASE_SPECIALIST",
+    "BUILTIN_ROLE_COMPLIANCE_REVIEWER",
+    "BUILTIN_ROLE_DEFINITIONS",
+    "BUILTIN_ROLE_SYSTEM_ADMIN",
     "ID_CARD_PLACEHOLDER",
     "NAME_PLACEHOLDER",
     "PHONE_PLACEHOLDER",
+    "STANDARD_PERMISSION_DEFINITIONS",
     "ActorRole",
     "AllowedEvidenceItem",
     "ApprovalAction",
@@ -63,6 +82,7 @@ __all__ = [
     "ComplianceVerdict",
     "ComplianceViolation",
     "ConfigurationError",
+    "DataScope",
     "DomainValidationError",
     "EntityNotFoundError",
     "EvidenceCitation",
@@ -72,11 +92,15 @@ __all__ = [
     "IdempotencyKey",
     "InvalidOperationError",
     "OutboundOrigin",
+    "PermissionCode",
+    "PermissionDefinition",
     "PiiRedactor",
     "PreviousViolationCheck",
     "RiskLevel",
+    "RoleDefinition",
     "ServiceUnavailableError",
     "TicketStatus",
     "TooManyRequestsError",
     "WingsError",
+    "resolve_required_permission_for_role",
 ]

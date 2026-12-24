@@ -1,14 +1,30 @@
-"""统一 AgentRuntime、ToolRegistry 与 ToolPolicyGate 的核心领域类型（ADR-0009）。"""
+"""统一 AgentRuntime、ToolRegistry 与 ToolPolicyGate 的核心领域类型（ADR-0009 / ADR-0017）。"""
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from wings.shared import ActorRole, AllowedEvidenceItem, RiskLevel
+from wings.shared import (
+    BUILTIN_ROLE_DEFINITIONS,
+    ActorRole,
+    AllowedEvidenceItem,
+    DataScope,
+    RiskLevel,
+)
+
+BulkQueryAuditCallback = Callable[
+    [str, Mapping[str, Any], Mapping[str, Any], int],
+    Awaitable[None],
+]
+
+_BUILTIN_ROLE_PERM_MAP: dict[str, frozenset[str]] = {
+    role.code: frozenset(role.permission_codes) for role in BUILTIN_ROLE_DEFINITIONS
+}
 
 
 class CallerTrustScope(StrEnum):
@@ -56,6 +72,9 @@ class ToolExecutionContext:
     trust_scope: CallerTrustScope
     actor_role: ActorRole | None = None
     staff_account_id: str | None = None
+    staff_permissions: frozenset[str] | None = None
+    data_scope: DataScope | None = None
+    actor_role_label: str | None = None
     worker_id: str | None = None
     client_id: str | None = None
     site_id: str | None = None
@@ -66,6 +85,23 @@ class ToolExecutionContext:
     known_names: tuple[str, ...] = ()
     prescreen_risk_level: RiskLevel = RiskLevel.LOW
     guardrails_passed: bool = True
+    on_bulk_query: BulkQueryAuditCallback | None = None
+
+    def resolve_effective_permissions(self) -> frozenset[str]:
+        """解析调用者生效的功能权限点集合；显式传入时严格按集合校验。"""
+        if self.staff_permissions is not None:
+            return self.staff_permissions
+        if self.actor_role is not None:
+            return _BUILTIN_ROLE_PERM_MAP.get(self.actor_role.value, frozenset())
+        return frozenset()
+
+    def resolve_actor_role_label(self) -> str | None:
+        """返回用于审计记录的角色编码字符串（兼容自定义角色）。"""
+        if self.actor_role_label:
+            return self.actor_role_label
+        if self.actor_role is not None:
+            return self.actor_role.value
+        return None
 
 
 class ActionProposalPayload(BaseModel):
@@ -81,6 +117,7 @@ class ActionProposalPayload(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=_empty_dict)
     editable_fields: tuple[str, ...] = ()
     required_role: ActorRole
+    required_permission: str | None = None
     continue_reasoning_after_approval: bool = False
     idempotency_key: str = Field(min_length=1)
 
@@ -106,4 +143,5 @@ class PolicyVerdict:
     decision: PolicyDecision
     reason: str
     required_role: ActorRole | None = None
+    required_permission: str | None = None
     proposal: ActionProposalPayload | None = None

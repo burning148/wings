@@ -175,6 +175,7 @@ async def run_worker_runtime(
             run_stream_events_retention_hours=settings.run_stream_events_retention_hours,
             completed_jobs_retention_days=settings.completed_jobs_retention_days,
             dead_letter_jobs_retention_days=settings.dead_letter_jobs_retention_days,
+            rate_limit_buckets_retention_hours=settings.rate_limit_buckets_retention_hours,
             checkpoints_retention_days=settings.checkpoints_retention_days,
             events_delete_batch_size=settings.events_delete_batch_size,
         )

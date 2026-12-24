@@ -33,6 +33,8 @@ from wings.model_gateway import FakeLLMProviderAdapter, ProviderName
 from wings.platform.hitl import ApprovalRequest, DispositionPlan
 from wings.platform.workspace import (
     StaffAccount,
+    StaffDataScopeRecord,
+    StaffRoleRecord,
     StaffThreadState,
     WorkThread,
     WorkThreadMessage,
@@ -506,6 +508,24 @@ async def test_pg_trgm_search_across_titles_messages_verticals_and_isolation(
                     is_active=True,
                     created_at=now,
                     updated_at=now,
+                )
+            )
+            await session.flush()
+            session.add(
+                StaffRoleRecord(
+                    staff_id="STAFF-CS-002",
+                    role_id="ROLE-CASE-SPECIALIST",
+                    created_at=now,
+                )
+            )
+            session.add(
+                StaffDataScopeRecord(
+                    id="SDS-CS-002-ALL",
+                    staff_id="STAFF-CS-002",
+                    scope_type="all",
+                    client_id=None,
+                    site_id=None,
+                    created_at=now,
                 )
             )
         # 1. 林晓（CS）的 Copilot 会话：标题普通，但消息正文命中“夜班餐补差额”，且含明文手机号
