@@ -18,7 +18,12 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from test_workspace_parallel_runs import GatedFakeAdapter, _login, _open_raw_sse
+# 复用相邻集成测试模块封装好的登录与原始 SSE 驱动辅助函数
+from test_workspace_parallel_runs import (
+    GatedFakeAdapter,
+    _login,  # pyright: ignore[reportPrivateUsage]
+    _open_raw_sse,  # pyright: ignore[reportPrivateUsage]
+)
 from wings.api.app import create_app
 from wings.api.bootstrap import run_serialized_migrations, to_sync_psycopg_dsn
 from wings.api.config import AppSettings
@@ -492,7 +497,7 @@ async def test_single_listen_connection_degraded_polling_and_backoff_reconnect(
         assert rt_b.listen_connected is True
 
         # 确认每个 Worker 仅占用 1 条 LISTEN 连接
-        listen_conn_b = rt_b._listen_conn
+        listen_conn_b = rt_b._listen_conn  # pyright: ignore[reportPrivateUsage]
         assert listen_conn_b is not None
         listen_pid_b = listen_conn_b.info.backend_pid
         assert isinstance(listen_pid_b, int) and listen_pid_b > 0
@@ -636,7 +641,8 @@ async def test_per_worker_sse_concurrency_limit_and_disconnect_release(
                 body={"content": "SSE 连接 2"},
             )
             await asyncio.wait_for(asyncio.gather(p0.wait(), p1.wait()), timeout=5.0)
-            assert rt.active_sse_count == 2
+            connected_sse_count = rt.active_sse_count
+            assert connected_sse_count == 2
 
             # 第 3 条 SSE 连接超限 -> 429
             over_sse = await client.post(

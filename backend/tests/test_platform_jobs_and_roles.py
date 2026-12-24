@@ -613,6 +613,7 @@ async def test_role_all_runs_web_and_background_worker_and_scheduler_in_lifespan
         await asyncio.wait_for(consumed.wait(), timeout=2.0)
 
         # 短暂等待 mark_completed 事务提交
+        snapshot: BackgroundJob | None = None
         for _ in range(40):
             snapshot = await app.state.job_queue.get_job(job_id)
             if snapshot is not None and snapshot.status == "completed":
@@ -741,12 +742,14 @@ def test_bootstrap_main_role_worker_dispatches_without_uvicorn(
 
     called: dict[str, object] = {}
 
-    monkeypatch.setattr(bootstrap, "run_serialized_migrations", lambda *_a, **_kw: None)
-    monkeypatch.setattr(
-        bootstrap.uvicorn,
-        "run",
-        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("uvicorn must not start")),
-    )
+    def _noop(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    def _forbid_uvicorn(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("uvicorn must not start")
+
+    monkeypatch.setattr(bootstrap, "run_serialized_migrations", _noop)
+    monkeypatch.setattr(bootstrap.uvicorn, "run", _forbid_uvicorn)
 
     async def _fake_worker_runtime(settings: object) -> None:
         called["app_role"] = getattr(settings, "app_role", None)

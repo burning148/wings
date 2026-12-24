@@ -464,7 +464,7 @@ class BackgroundJobQueue:
             await session.flush()
             transitioned_job = _orm_to_job(model)
 
-        if entered_dead_letter and transitioned_job is not None:
+        if entered_dead_letter:
             await self._emit_dead_letter(
                 transitioned_job,
                 error=truncated_error,

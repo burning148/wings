@@ -18,7 +18,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, cast, runtime_checkable
 
 import psycopg
 from sqlalchemy import and_, case, func, or_, select, text, update
@@ -241,7 +241,7 @@ def extract_progress_from_events(
     finish_reason: TraceFinishReason = "stopped",
     redactor: PiiRedactor | None = None,
     known_names: tuple[str, ...] | list[str] = (),
-) -> tuple[str, dict[str, Any]]:
+) -> tuple[str, dict[str, Any] | None]:
     """从持久化事件流提取脱敏半截文本与可落盘轨迹（供死宿主回收与 T5 巡检复用）。"""
     active_redactor = redactor or PiiRedactor()
     collector = TraceStepCollector()
@@ -367,10 +367,14 @@ async def stream_run_envelopes_sse(
     """将 `RunSubscription` 事件信封流编码为带 `id: {run_id}:{seq}` 的 SSE 文本帧。"""
     iterator = subscription.stream.__aiter__()
     pending_next: asyncio.Task[RunStreamEnvelope] | None = None
+
+    async def _next_envelope() -> RunStreamEnvelope:
+        return await iterator.__anext__()
+
     try:
         while True:
             if pending_next is None:
-                pending_next = asyncio.create_task(iterator.__anext__())
+                pending_next = asyncio.create_task(_next_envelope())
             try:
                 done, _ = await asyncio.wait({pending_next}, timeout=keepalive_seconds)
             except asyncio.CancelledError:
@@ -413,7 +417,7 @@ class ThreadRunHandle:
     known_names: tuple[str, ...] = ()
     initial_event: dict[str, Any] | None = None
     partial_text: str = ""
-    plain_progress_events: list[dict[str, Any]] = field(default_factory=list)
+    plain_progress_events: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     task: asyncio.Task[None] | None = None
     heartbeat_task: asyncio.Task[None] | None = None
     finished: bool = False
@@ -421,7 +425,7 @@ class ThreadRunHandle:
     draining_cancelled: bool = False
     terminal_status: RunStatus = "completed"
     completed_event: asyncio.Event = field(default_factory=asyncio.Event)
-    _delta_buffer: list[str] = field(default_factory=list, repr=False)
+    _delta_buffer: list[str] = field(default_factory=list[str], repr=False)
     _delta_buffer_chars: int = field(default=0, repr=False)
     _flush_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     _flush_timer: asyncio.Task[None] | None = field(default=None, repr=False)
@@ -945,7 +949,8 @@ class InMemoryThreadRunRuntime:
         if handle.finished:
             return
         handle.finished = True
-        handle._cancel_flush_timer()
+        # 句柄由本模块运行态协调器统一收尾，需要取消其内部刷盘定时器
+        handle._cancel_flush_timer()  # pyright: ignore[reportPrivateUsage]
         current = self._runs.get(handle.thread_id)
         if current is not None and current.handle is handle:
             self._runs.pop(handle.thread_id, None)
@@ -1270,7 +1275,7 @@ class PostgresThreadRunRuntime:
 
     async def _handle_notify(self, channel: str, payload: str) -> None:
         try:
-            data = json.loads(payload) if payload else {}
+            data = cast(dict[str, Any], json.loads(payload) if payload else {})
         except json.JSONDecodeError:
             logger.warning("Ignoring malformed pg_notify payload on %s: %r", channel, payload)
             return
@@ -1942,7 +1947,8 @@ class PostgresThreadRunRuntime:
         if handle.finished:
             return
         handle.finished = True
-        handle._cancel_flush_timer()
+        # 句柄由本模块运行态协调器统一收尾，需要取消其内部刷盘定时器
+        handle._cancel_flush_timer()  # pyright: ignore[reportPrivateUsage]
         hb = handle.heartbeat_task
         if hb is not None and hb is not asyncio.current_task() and not hb.done():
             hb.cancel()
@@ -2123,7 +2129,7 @@ class PostgresThreadRunRuntime:
         thread_id: str,
         user_message_id: str | None,
         content: str,
-        trace_json: dict[str, Any],
+        trace_json: dict[str, Any] | None,
         now: datetime,
     ) -> WorkThread | None:
         """在会话行锁下幂等补写缺失的 AI 消息，并返回锁定的 WorkThread。"""
@@ -2240,7 +2246,7 @@ class PostgresThreadRunRuntime:
             )
             raw_known = (row.metadata_json or {}).get("known_names")
             known_names = (
-                tuple(str(n) for n in raw_known if isinstance(n, str))
+                tuple(str(n) for n in cast(list[object], raw_known) if isinstance(n, str))
                 if isinstance(raw_known, list)
                 else ()
             )
@@ -2299,9 +2305,6 @@ class PostgresThreadRunRuntime:
                     known_names=known_names,
                     created_at=now,
                 )
-
-        if final_reason is None:
-            return None
 
         # 提交认领、消息固化与审计事件后，追加完整终态 done 事件并门铃通知其他订阅者
         done_payload: dict[str, Any] | None = None

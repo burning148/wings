@@ -19,6 +19,7 @@ from fastapi import FastAPI
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
+from starlette.types import Message
 
 from test_workspace_parallel_runs import GatedFakeAdapter
 from wings.api.app import create_app
@@ -175,7 +176,7 @@ async def _open_raw_sse(
         await disconnected.wait()
         return {"type": "http.disconnect"}
 
-    async def send(message: dict[str, Any]) -> None:
+    async def send(message: Message) -> None:
         nonlocal buf
         msg_type = message.get("type")
         if msg_type == "http.response.start":
@@ -316,6 +317,7 @@ def test_extract_progress_from_events_redacts_pii_and_builds_trace() -> None:
     assert "13812345678" not in partial_text
     assert "张三" not in partial_text
     assert "已核查班次记录。" in partial_text
+    assert trace_json is not None
     assert trace_json["finish_reason"] == "stopped"
     assert trace_json["steps"]
     assert "13812345678" not in json.dumps(trace_json, ensure_ascii=False)
