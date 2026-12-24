@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Check,
@@ -253,6 +254,20 @@ export function WorkspaceCanvas({
                     </div>
                     <h1 data-testid="thread-detail-title">{activeThread.title}</h1>
                   </header>
+
+                  {activeThread.uncovered_scope_warning && (
+                    <div
+                      className="ws-uncovered-banner"
+                      role="status"
+                      data-testid="uncovered-scope-banner"
+                    >
+                      <AlertTriangle size={15} aria-hidden="true" />
+                      <span>
+                        {activeThread.uncovered_scope_message?.trim() ||
+                          "该待审单所属用工企业/站点暂无专职覆盖人员，已兜底暴露给全局视野审批人"}
+                      </span>
+                    </div>
+                  )}
 
                   {activeThread.read_only_reason && (
                     <div className="ws-readonly-banner" data-testid="thread-readonly-banner">

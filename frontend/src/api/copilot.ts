@@ -1,4 +1,4 @@
-import { extractErrorDetail, type ApiResult } from "./client";
+import { extractErrorDetail, notifyAuthErrorIfNeeded, type ApiResult } from "./client";
 import type { components } from "./schema";
 import { consumeSseStream, extractProgressMeta, type ProgressMeta } from "./sse";
 
@@ -77,6 +77,11 @@ export async function sendCopilotMessage(
   }
 
   if (!response.ok || !parsed || typeof parsed !== "object") {
+    notifyAuthErrorIfNeeded(
+      `/api/v1/workspace/copilot/${encodeURIComponent(threadId)}/messages`,
+      response.status,
+      parsed,
+    );
     return {
       ok: false,
       status: response.status,
