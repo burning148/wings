@@ -168,24 +168,16 @@ class ProviderHealthCircuitBreaker:
         now = self._clock()
         self._advance_if_cooldown_elapsed(entry, now)
 
-        if entry.state == CircuitState.HALF_OPEN:
-            # 探测失败立即回到 Open 并重新计时冷却窗口
-            entry.state = CircuitState.OPEN
-            entry.consecutive_failures += 1
-            entry.opened_at = now
-            entry.cooldown_until = now + self._config.cooldown_seconds
-            entry.half_open_in_flight = 0
-            return
-
-        if entry.state == CircuitState.OPEN:
-            entry.consecutive_failures += 1
-            entry.opened_at = now
-            entry.cooldown_until = now + self._config.cooldown_seconds
-            entry.half_open_in_flight = 0
-            return
-
         entry.consecutive_failures += 1
-        if entry.consecutive_failures >= self._config.failure_threshold:
+        if entry.state == CircuitState.OPEN:
+            # 熔断开启期间的在途延迟失败仅累加计数，严禁无限延长 cooldown_until
+            return
+
+        if (
+            entry.state == CircuitState.HALF_OPEN
+            or entry.consecutive_failures >= self._config.failure_threshold
+        ):
+            # 半开探测失败或关闭态达到阈值时开启/重置冷却窗口
             entry.state = CircuitState.OPEN
             entry.opened_at = now
             entry.cooldown_until = now + self._config.cooldown_seconds

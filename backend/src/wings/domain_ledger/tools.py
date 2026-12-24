@@ -694,33 +694,35 @@ class ClientLedgerTools:
             four_flow_passed = len(four_flow_gaps) == 0
 
             # 2. 针对当前结算批次内的零工执行确定性 ClientEmployeeDirectory 重叠校验
-            payout_worker_ids = set(
-                (
-                    await self._session.execute(
-                        select(PayoutItem.worker_id)
-                        .where(
-                            PayoutItem.settlement_batch_id == batch.id,
-                            PayoutItem.client_id == client.id,
-                        )
-                        .distinct()
-                    )
-                )
-                .scalars()
-                .all()
+            # （子查询同步注入 DataScope 过滤，防止 site 级账号看到同企业其他站点重叠明细）
+            payout_stmt = select(PayoutItem.worker_id).where(
+                PayoutItem.settlement_batch_id == batch.id,
+                PayoutItem.client_id == client.id,
             )
+            payout_scope = build_data_scope_clause(
+                self._context.data_scope,
+                client_col=PayoutItem.client_id,
+                site_col=PayoutItem.site_id,
+            )
+            if payout_scope is not None:
+                payout_stmt = payout_stmt.where(payout_scope)
+            payout_worker_ids = set(
+                (await self._session.execute(payout_stmt.distinct())).scalars().all()
+            )
+
+            shift_stmt = select(ShiftRecord.worker_id).where(
+                ShiftRecord.settlement_batch_id == batch.id,
+                ShiftRecord.client_id == client.id,
+            )
+            shift_scope = build_data_scope_clause(
+                self._context.data_scope,
+                client_col=ShiftRecord.client_id,
+                site_col=ShiftRecord.site_id,
+            )
+            if shift_scope is not None:
+                shift_stmt = shift_stmt.where(shift_scope)
             shift_worker_ids = set(
-                (
-                    await self._session.execute(
-                        select(ShiftRecord.worker_id)
-                        .where(
-                            ShiftRecord.settlement_batch_id == batch.id,
-                            ShiftRecord.client_id == client.id,
-                        )
-                        .distinct()
-                    )
-                )
-                .scalars()
-                .all()
+                (await self._session.execute(shift_stmt.distinct())).scalars().all()
             )
             batch_worker_ids = sorted(payout_worker_ids | shift_worker_ids)
 
@@ -873,11 +875,11 @@ class ClientLedgerTools:
             sites_stmt = sites_stmt.where(site_scope)
         sites = (await self._session.execute(sites_stmt)).scalars().all()
 
-        if (
-            self._context.data_scope is not None
-            and not self._context.data_scope.covers(client.id, None)
-            and not sites
-        ):
+        has_client_level_scope = (
+            self._context.data_scope is None
+            or self._context.data_scope.covers(client.id, None)
+        )
+        if not has_client_level_scope and not sites:
             return ToolEnvelope(
                 tool="get_client_compliance_profile",
                 as_of=as_of,
@@ -886,14 +888,19 @@ class ClientLedgerTools:
                 evidence_index=[],
             )
 
-        active_directory_count = (
-            await self._session.execute(
-                select(func.count(ClientEmployeeDirectory.id)).where(
-                    ClientEmployeeDirectory.client_id == client.id,
-                    ClientEmployeeDirectory.employment_status == "active",
-                )
+        # ClientEmployeeDirectory 仅挂 client_id（无 site_id），仅向企业级/全局视野账号返回该统计
+        active_directory_count: int | None = None
+        if has_client_level_scope:
+            active_directory_count = int(
+                (
+                    await self._session.execute(
+                        select(func.count(ClientEmployeeDirectory.id)).where(
+                            ClientEmployeeDirectory.client_id == client.id,
+                            ClientEmployeeDirectory.employment_status == "active",
+                        )
+                    )
+                ).scalar_one()
             )
-        ).scalar_one()
 
         recent_batches_stmt = (
             select(SettlementBatch)
@@ -925,7 +932,7 @@ class ClientLedgerTools:
             "risk_tier": client.risk_tier,
             "historical_violation_count": client.historical_violation_count,
             "compliance_notes": client.compliance_notes,
-            "active_formal_employee_directory_count": int(active_directory_count),
+            "active_formal_employee_directory_count": active_directory_count,
             "sites": [
                 {
                     "site_id": s.id,

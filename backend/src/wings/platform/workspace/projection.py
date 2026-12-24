@@ -529,10 +529,18 @@ def resolve_entity_lifecycle(
                 False,
             )
         if has_perm:
-            # 内置岗位分流：风控审核员默认聚焦高危/已升级单（不被常规专员单刷屏）；
+            # 内置岗位分流：已覆盖单据下风控审核员默认聚焦高危/已升级单（不被常规专员单刷屏）；
+            # 若企业/站点无任何非全局专员覆盖（is_uncovered），
+            # 则兜底推送给所有具备对应权限的全局视野账号；
             # 自定义角色（staff_role 为 None）按权限码直接纳入待办。
+            uncovered_global_fallback = (
+                is_uncovered and staff_data_scope is not None and staff_data_scope.is_all
+            )
             same_builtin_queue = (
-                staff_role is None or assigned is None or assigned == staff_role
+                uncovered_global_fallback
+                or staff_role is None
+                or assigned is None
+                or assigned == staff_role
             )
             return "pending", risk_val, assigned, None, same_builtin_queue
         if was_escalated_by_me:

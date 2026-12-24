@@ -31,6 +31,7 @@ from wings.delivery_and_audit import (
 from wings.domain_ledger import (
     Client,
     ClientBoundContext,
+    ClientEmployeeDirectory,
     ClientLedgerTools,
     ComplianceReview,
     PayoutItem,
@@ -892,6 +893,19 @@ async def test_workspace_three_tier_scope_dynamic_site_and_uncovered_warning(
         assert detail_n1.status_code == 200
         assert detail_n1.json()["uncovered_scope_warning"] is True
 
+    # 3b. 全局视野风控审核员（chen.mo）同样持有 approval:ticket:standard，
+    # 在未覆盖场景（is_uncovered=True）下应兜底看到 tkt_n1 并带预警标记，
+    # 而已被覆盖的常规专员单 tkt_a1 仍保持队列隔离。
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        await _login(client, "chen.mo@wings-hr.cn", "wings-risk-123")
+        r_cr = await client.get("/api/v1/workspace/threads")
+        assert r_cr.status_code == 200
+        cr_by_eid = {i["entity_id"]: i for i in r_cr.json()["pending"]}
+        assert t4_env["tkt_n1"] in cr_by_eid
+        assert cr_by_eid[t4_env["tkt_n1"]]["uncovered_scope_warning"] is True
+        assert cr_by_eid[t4_env["tkt_n1"]]["uncovered_scope_message"]
+        assert t4_env["tkt_a1"] not in cr_by_eid
+
     # 4. 校验越权审计落盘
     async with factory() as session:
         denials = list(
@@ -1148,3 +1162,220 @@ async def test_internal_ai_tools_sql_scope_partial_worker_and_bulk_audit(
         bulk_tools = {row.payload.get("tool_name") for row in bulk_rows}
         assert "search_workers_read_only" in bulk_tools
         assert "get_settlement_batch_summary" in bulk_tools
+
+
+async def test_multi_role_staff_header_matches_any_assigned_role(
+    t4_env: dict[str, Any],
+) -> None:
+    """多角色账号携带自身已持有的 X-Wings-Actor-Role 头时不得误判为伪造冲突。"""
+    app = t4_env["app"]
+    factory: async_sessionmaker[AsyncSession] = t4_env["factory"]
+    tag = t4_env["tag"]
+    now = datetime.now(UTC)
+    dual_id = f"STF-DUAL-{tag}"
+    dual_email = f"dual_{tag}@wings-hr.cn"
+
+    async with factory() as session, session.begin():
+        session.add(
+            StaffAccount(
+                id=dual_id,
+                email=dual_email,
+                phone=None,
+                display_name="双角色审批员",
+                role="ComplianceReviewer",
+                password_hash=hash_password("Pass123456!"),
+                is_active=True,
+                auth_version=1,
+                must_change_password=False,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        await session.flush()
+        session.add_all(
+            [
+                StaffRoleRecord(
+                    staff_id=dual_id,
+                    role_id="ROLE-CASE-SPECIALIST",
+                    created_at=now,
+                ),
+                StaffRoleRecord(
+                    staff_id=dual_id,
+                    role_id="ROLE-COMPLIANCE-REVIEWER",
+                    created_at=now,
+                ),
+                StaffDataScopeRecord(
+                    id=f"SDS-DUAL-{tag}",
+                    staff_id=dual_id,
+                    scope_type="all",
+                    client_id=None,
+                    site_id=None,
+                    created_at=now,
+                ),
+            ]
+        )
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            await _login(client, dual_email, "Pass123456!")
+            # 尽管 staff.role 默认投影为优先级更高的 ComplianceReviewer，
+            # 该员工同时持有 CaseSpecialist，携带该头不得被 403 误拒。
+            resp = await client.post(
+                f"/api/v1/approvals/{t4_env['appr_a2']}/actions",
+                headers={"X-Wings-Actor-Role": "CaseSpecialist"},
+                json={"action": "approve", "decision_note": "双角色合法审批"},
+            )
+            assert resp.status_code == 200, resp.text
+            assert resp.json()["approval_status"] == "approved"
+    finally:
+        async with factory() as session, session.begin():
+            row = await session.get(StaffAccount, dual_id)
+            if row is not None:
+                await session.delete(row)
+
+
+async def test_client_ledger_tools_site_scope_filters_overlap_and_directory_count(
+    t4_env: dict[str, Any],
+) -> None:
+    """站点级（site）授权调用 ClientLedgerTools 时不得泄漏同企业其他站点重叠或全企统计。"""
+    factory: async_sessionmaker[AsyncSession] = t4_env["factory"]
+    tag = t4_env["tag"]
+    now = datetime.now(UTC)
+
+    other_worker_id = f"WK-A2-{tag}"
+    cross_site_batch_id = f"SB-CS-{tag}"
+    other_shift_id = f"SHF-A2-{tag}"
+    other_payout_id = f"PO-A2-{tag}"
+    dir_id = f"CED-A2-{tag}"
+
+    async with factory() as session, session.begin():
+        other_worker = Worker(
+            id=other_worker_id,
+            worker_code=f"WKA2-{tag}",
+            real_name="二号站重叠员",
+            masked_name="二**员",
+            mobile_phone="13800998877",
+            masked_phone="138****8877",
+            id_card_no="310101199202022345",
+            home_address="上海市测试路2号",
+            identity_match_key=f"idkey-a2-{tag}",
+            bank_card_no="6222020000998877",
+            masked_bank_card="6222****8877",
+            bank_name="测试银行",
+            bank_card_status="verified",
+            engagement_status="active",
+            primary_city_code="SH",
+            primary_site_id=t4_env["site_a2"],
+            onboarded_at=now - timedelta(days=20),
+            created_at=now,
+        )
+        session.add(other_worker)
+        await session.flush()
+
+        # 主站点归属 site_a1（对 site_a1 员工可见），但内部夹带 site_a2 的重叠记录
+        cross_site_batch = SettlementBatch(
+            id=cross_site_batch_id,
+            batch_code=f"BATCH-CS-{tag}",
+            client_id=t4_env["cli_a"],
+            site_id=t4_env["site_a1"],
+            period_start=date.today() - timedelta(days=7),
+            period_end=date.today() - timedelta(days=1),
+            total_amount_cny=Decimal("300.00"),
+            worker_count=1,
+            batch_status="pending_review",
+            contract_no=f"CT-CS-{tag}",
+            contract_signed=True,
+            contract_entity_name="甲用工企业有限公司",
+            fulfillment_records_complete=True,
+            fulfillment_shift_count=1,
+            fulfillment_verified_amount_cny=Decimal("300.00"),
+            payer_entity_name="甲用工企业有限公司",
+            fund_flow_matched=True,
+            invoice_entity_name="甲用工企业有限公司",
+            invoice_category="灵活用工服务费",
+            invoice_tax_id="91310000TESTA",
+            created_at=now,
+        )
+        session.add(cross_site_batch)
+        await session.flush()
+
+        session.add(
+            ShiftRecord(
+                id=other_shift_id,
+                worker_id=other_worker_id,
+                client_id=t4_env["cli_a"],
+                site_id=t4_env["site_a2"],
+                settlement_batch_id=cross_site_batch_id,
+                shift_date=date.today() - timedelta(days=2),
+                scheduled_start_at=now - timedelta(days=2, hours=8),
+                scheduled_end_at=now - timedelta(days=2),
+                actual_clock_in_at=now - timedelta(days=2, hours=8),
+                actual_clock_out_at=now - timedelta(days=2),
+                scheduled_hours=Decimal("8.00"),
+                approved_hours=Decimal("8.00"),
+                overtime_hours=Decimal("0.00"),
+                attendance_status="normal",
+                anomaly_reason=None,
+                hourly_rate_cny=Decimal("30.00"),
+                rate_multiplier=Decimal("1.00"),
+                overtime_multiplier=Decimal("1.50"),
+                created_at=now,
+            )
+        )
+        session.add(
+            PayoutItem(
+                id=other_payout_id,
+                settlement_batch_id=cross_site_batch_id,
+                worker_id=other_worker_id,
+                client_id=t4_env["cli_a"],
+                site_id=t4_env["site_a2"],
+                period_start=date.today() - timedelta(days=7),
+                period_end=date.today() - timedelta(days=1),
+                base_pay_cny=Decimal("300.00"),
+                overtime_pay_cny=Decimal("0.00"),
+                gross_amount_cny=Decimal("300.00"),
+                deduction_amount_cny=Decimal("0.00"),
+                deduction_details=[],
+                net_amount_cny=Decimal("300.00"),
+                payout_status="pending",
+                failure_reason_code=None,
+                failure_reason_detail=None,
+                masked_payout_receipt=None,
+                paid_at=None,
+                created_at=now,
+            )
+        )
+        session.add(
+            ClientEmployeeDirectory(
+                id=dir_id,
+                client_id=t4_env["cli_a"],
+                employee_ref_code=f"EMP-A2-{tag}",
+                identity_match_key=other_worker.identity_match_key,
+                masked_name=other_worker.masked_name,
+                employment_status="active",
+                department_tag="二号站保密部",
+                effective_from=date.today() - timedelta(days=100),
+                effective_to=None,
+                created_at=now,
+            )
+        )
+
+    scope_site_a1 = DataScope.from_grants([("site", t4_env["cli_a"], t4_env["site_a1"])])
+    async with factory() as session:
+        c_tools = ClientLedgerTools(
+            session,
+            ClientBoundContext(client_id=t4_env["cli_a"], data_scope=scope_site_a1),
+        )
+        # 批次主站点对 site_a1 员工可见，但子查询必须过滤掉 site_a2 的重叠员工明细
+        audit_env = await c_tools.get_settlement_batch_audit(batch_id=cross_site_batch_id)
+        assert len(audit_env.data) == 1
+        assert audit_env.data[0]["active_employee_overlap_count"] == 0
+        assert audit_env.data[0]["active_employee_overlaps"] == []
+
+        # 站点级员工查询企业合规画像时，不得暴露全企业级在册员工数
+        prof_env = await c_tools.get_client_compliance_profile()
+        assert prof_env.empty_reason is None
+        assert prof_env.data["active_formal_employee_directory_count"] is None
+

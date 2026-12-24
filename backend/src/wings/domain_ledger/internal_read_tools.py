@@ -15,10 +15,13 @@ from decimal import Decimal
 from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import exists, or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from wings.domain_ledger.data_scope import build_data_scope_clause
+from wings.domain_ledger.data_scope import (
+    build_data_scope_clause,
+    build_worker_data_scope_clause,
+)
 from wings.domain_ledger.models import (
     Client,
     ClientEmployeeDirectory,
@@ -103,38 +106,11 @@ async def _find_matching_workers(
         .order_by(Worker.worker_code.asc())
         .limit(200)
     )
-    if data_scope is not None and not data_scope.is_all:
-        if data_scope.is_empty:
+    worker_scope = build_worker_data_scope_clause(data_scope)
+    if worker_scope is not None:
+        if data_scope is not None and data_scope.is_empty:
             return []
-        shift_cond = build_data_scope_clause(
-            data_scope,
-            client_col=ShiftRecord.client_id,
-            site_col=ShiftRecord.site_id,
-        )
-        payout_cond = build_data_scope_clause(
-            data_scope,
-            client_col=PayoutItem.client_id,
-            site_col=PayoutItem.site_id,
-        )
-        site_cond = build_data_scope_clause(
-            data_scope,
-            client_col=Site.client_id,
-            site_col=Site.id,
-        )
-        visibility_clauses: list[Any] = []
-        if shift_cond is not None:
-            visibility_clauses.append(
-                exists().where(ShiftRecord.worker_id == Worker.id, shift_cond)
-            )
-        if payout_cond is not None:
-            visibility_clauses.append(
-                exists().where(PayoutItem.worker_id == Worker.id, payout_cond)
-            )
-        if site_cond is not None:
-            visibility_clauses.append(site_cond)
-        if not visibility_clauses:
-            return []
-        stmt = stmt.where(or_(*visibility_clauses))
+        stmt = stmt.where(worker_scope)
 
     rows = (await session.execute(stmt)).all()
 

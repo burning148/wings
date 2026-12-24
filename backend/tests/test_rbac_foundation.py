@@ -916,6 +916,22 @@ async def test_must_change_password_gate_and_change_password_endpoint() -> None:
             assert blocked_resp.status_code == 403
             assert blocked_resp.json()["code"] == "password_change_required"
 
+            # HITL 审批 / 人工接管 / 重开更正端点同样必须受强制改密门禁拦截
+            for path, payload in (
+                ("/api/v1/approvals/APR-ANY/actions", {"action": "approve"}),
+                (
+                    "/api/v1/entities/Ticket/TKT-ANY/takeover-reply",
+                    {"content": "接管回复"},
+                ),
+                (
+                    "/api/v1/entities/Ticket/TKT-ANY/reopen-amend",
+                    {"reason": "重开原因", "amended_reply": "更正回复"},
+                ),
+            ):
+                hitl_blocked = await client.post(path, json=payload)
+                assert hitl_blocked.status_code == 403, f"{path}: {hitl_blocked.text}"
+                assert hitl_blocked.json()["code"] == "password_change_required"
+
             # 旧密码错误 -> 400
             bad_old = await client.post(
                 "/api/v1/auth/change-password",
