@@ -29,6 +29,7 @@ from wings.delivery_and_audit.ops_metrics import (
 )
 from wings.delivery_and_audit.repository import (
     DeliveryAuditRepository,
+    SecurityAuditPage,
     TraceStatus,
     VersionAttribution,
 )
@@ -77,6 +78,7 @@ __all__ = [
     "PostgresSpendReader",
     "RoleOpsTelemetry",
     "SecurityAuditCategory",
+    "SecurityAuditPage",
     "SecurityAuditService",
     "SpanAttributeValue",
     "TelemetryExporter",

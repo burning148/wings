@@ -38,6 +38,7 @@ from wings.api.registry import (
     build_default_tool_registry,
     build_default_work_item_registry,
 )
+from wings.api.routes.admin import build_admin_router
 from wings.api.routes.ag_ui import build_ag_ui_router
 from wings.api.routes.approvals import build_hitl_router
 from wings.api.routes.sandbox import build_sandbox_router
@@ -59,6 +60,7 @@ from wings.delivery_and_audit import (
     TelemetryExporter,
     reset_sandbox_audit_and_traces,
 )
+from wings.domain_ledger import SqlOrgCatalogReader
 from wings.domain_ledger.sandbox_seed import SandboxResetSummary, reset_sandbox_ledger
 from wings.model_gateway import (
     LLMProviderAdapter,
@@ -82,6 +84,7 @@ from wings.platform.jobs import (
     SingleLeaderPeriodicScheduler,
 )
 from wings.platform.workspace import (
+    AdminGovernanceService,
     AgUiRunService,
     CopilotSessionService,
     PostgresThreadRunRuntime,
@@ -351,6 +354,14 @@ def create_app(
 
     def get_auth_service() -> StaffAuthService:
         return StaffAuthService(session_factory=get_session_factory())
+
+    org_catalog_reader = SqlOrgCatalogReader()
+
+    def get_admin_service() -> AdminGovernanceService:
+        return AdminGovernanceService(
+            session_factory=get_session_factory(),
+            org_catalog_reader=org_catalog_reader,
+        )
 
     def get_hitl_service() -> HitlApprovalService:
         return HitlApprovalService(
@@ -673,6 +684,12 @@ def create_app(
         build_auth_router(
             settings=effective_settings,
             get_auth_service=get_auth_service,
+            require_staff=require_staff,
+        )
+    )
+    app.include_router(
+        build_admin_router(
+            get_admin_service=get_admin_service,
             require_staff=require_staff,
         )
     )

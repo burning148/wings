@@ -892,6 +892,129 @@
         "title": "CopilotMessageResponse",
         "type": "object"
       },
+      "CreateRoleRequest": {
+        "additionalProperties": false,
+        "description": "创建自定义权限角色（Role）请求载荷。",
+        "properties": {
+          "code": {
+            "maxLength": 64,
+            "minLength": 2,
+            "title": "Code",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "permission_codes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Permission Codes",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "code",
+          "name"
+        ],
+        "title": "CreateRoleRequest",
+        "type": "object"
+      },
+      "CreateStaffAccountRequest": {
+        "additionalProperties": false,
+        "description": "新建员工账号（StaffAccount）请求载荷。",
+        "properties": {
+          "data_scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataScopePayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "display_name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "email": {
+            "maxLength": 128,
+            "minLength": 3,
+            "title": "Email",
+            "type": "string"
+          },
+          "initial_password": {
+            "maxLength": 256,
+            "minLength": 8,
+            "title": "Initial Password",
+            "type": "string"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "role_codes": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Role Codes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "email",
+          "display_name",
+          "initial_password",
+          "role_codes"
+        ],
+        "title": "CreateStaffAccountRequest",
+        "type": "object"
+      },
       "CreateWorkThreadRequest": {
         "additionalProperties": false,
         "description": "创建新 Copilot 工作会话（WorkThread）的可选请求载荷。",
@@ -910,6 +1033,33 @@
           }
         },
         "title": "CreateWorkThreadRequest",
+        "type": "object"
+      },
+      "DataScopePayload": {
+        "additionalProperties": false,
+        "description": "员工账号级数据域范围（DataScope）配置载荷。",
+        "properties": {
+          "client_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Client Ids",
+            "type": "array"
+          },
+          "is_all": {
+            "default": false,
+            "title": "Is All",
+            "type": "boolean"
+          },
+          "site_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Site Ids",
+            "type": "array"
+          }
+        },
+        "title": "DataScopePayload",
         "type": "object"
       },
       "DataScopeSummaryResponse": {
@@ -1007,6 +1157,99 @@
           "is_substantial_edit"
         ],
         "title": "EditDiffResult",
+        "type": "object"
+      },
+      "EffectiveClientSummary": {
+        "additionalProperties": false,
+        "description": "生效权限总览中的已覆盖用工企业（Client）摘要。",
+        "properties": {
+          "client_code": {
+            "title": "Client Code",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "client_code",
+          "name"
+        ],
+        "title": "EffectiveClientSummary",
+        "type": "object"
+      },
+      "EffectiveRoleDetail": {
+        "additionalProperties": false,
+        "description": "生效权限总览中的单个角色及其贡献权限码明细。",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_builtin": {
+            "title": "Is Builtin",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "permission_codes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Permission Codes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "is_builtin",
+          "permission_codes"
+        ],
+        "title": "EffectiveRoleDetail",
+        "type": "object"
+      },
+      "EffectiveSiteSummary": {
+        "additionalProperties": false,
+        "description": "生效权限总览中的已覆盖用工站点（Site）摘要（含企业级动态继承站点）。",
+        "properties": {
+          "client_id": {
+            "title": "Client Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "site_code": {
+            "title": "Site Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "site_code",
+          "client_id",
+          "name"
+        ],
+        "title": "EffectiveSiteSummary",
         "type": "object"
       },
       "EvidenceCitation": {
@@ -1118,6 +1361,127 @@
         "title": "HealthzResponse",
         "type": "object"
       },
+      "OrgClientItem": {
+        "additionalProperties": false,
+        "description": "组织目录树中的用工企业（`Client`）响应项。",
+        "properties": {
+          "city_code": {
+            "title": "City Code",
+            "type": "string"
+          },
+          "city_name": {
+            "title": "City Name",
+            "type": "string"
+          },
+          "client_code": {
+            "title": "Client Code",
+            "type": "string"
+          },
+          "contract_status": {
+            "title": "Contract Status",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "industry": {
+            "title": "Industry",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sites": {
+            "items": {
+              "$ref": "#/components/schemas/OrgSiteItem"
+            },
+            "title": "Sites",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "client_code",
+          "name",
+          "industry",
+          "city_code",
+          "city_name",
+          "contract_status",
+          "sites"
+        ],
+        "title": "OrgClientItem",
+        "type": "object"
+      },
+      "OrgSiteItem": {
+        "additionalProperties": false,
+        "description": "组织目录树中的用工站点（`Site`）响应项。",
+        "properties": {
+          "city_code": {
+            "title": "City Code",
+            "type": "string"
+          },
+          "city_name": {
+            "title": "City Name",
+            "type": "string"
+          },
+          "client_id": {
+            "title": "Client Id",
+            "type": "string"
+          },
+          "district": {
+            "title": "District",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "site_code": {
+            "title": "Site Code",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "site_code",
+          "client_id",
+          "name",
+          "city_code",
+          "city_name",
+          "district",
+          "status"
+        ],
+        "title": "OrgSiteItem",
+        "type": "object"
+      },
+      "OrgTreeResponse": {
+        "additionalProperties": false,
+        "description": "`Client` -> `Site` 只读组织目录树响应。",
+        "properties": {
+          "clients": {
+            "items": {
+              "$ref": "#/components/schemas/OrgClientItem"
+            },
+            "title": "Clients",
+            "type": "array"
+          }
+        },
+        "required": [
+          "clients"
+        ],
+        "title": "OrgTreeResponse",
+        "type": "object"
+      },
       "OutboundOrigin": {
         "description": "不可变对外答复（OutboundMessage）的来源标识，用于决定强制 AI 显式标识。",
         "enum": [
@@ -1129,6 +1493,59 @@
         ],
         "title": "OutboundOrigin",
         "type": "string"
+      },
+      "PermissionItem": {
+        "additionalProperties": false,
+        "description": "标准原子级功能权限点（Permission）字典条目。",
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "is_builtin": {
+            "title": "Is Builtin",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "category",
+          "name",
+          "description",
+          "is_builtin"
+        ],
+        "title": "PermissionItem",
+        "type": "object"
+      },
+      "PermissionListResponse": {
+        "additionalProperties": false,
+        "description": "功能权限点（Permission）字典列表响应。",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PermissionItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PermissionListResponse",
+        "type": "object"
       },
       "PreviousViolationCheck": {
         "additionalProperties": false,
@@ -1376,6 +1793,35 @@
         "title": "ReopenAmendResponse",
         "type": "object"
       },
+      "ResetStaffPasswordRequest": {
+        "additionalProperties": false,
+        "description": "管理员重置员工密码请求载荷（强制首登改密 + 递增 auth_version）。",
+        "properties": {
+          "new_password": {
+            "maxLength": 256,
+            "minLength": 8,
+            "title": "New Password",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "new_password"
+        ],
+        "title": "ResetStaffPasswordRequest",
+        "type": "object"
+      },
       "RiskLevel": {
         "description": "决定自动闭环或人工审批（HITL）路由的合规与争议严重度分级。",
         "enum": [
@@ -1385,6 +1831,84 @@
         ],
         "title": "RiskLevel",
         "type": "string"
+      },
+      "RoleListResponse": {
+        "additionalProperties": false,
+        "description": "权限角色（Role）列表响应。",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RoleSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "RoleListResponse",
+        "type": "object"
+      },
+      "RoleSummary": {
+        "additionalProperties": false,
+        "description": "权限角色（Role）详情（含绑定权限码与活跃/历史绑定账号数）。",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_builtin": {
+            "title": "Is Builtin",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "permission_codes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Permission Codes",
+            "type": "array"
+          },
+          "staff_count": {
+            "title": "Staff Count",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "description",
+          "is_builtin",
+          "permission_codes",
+          "staff_count",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "RoleSummary",
+        "type": "object"
       },
       "SandboxResetResponse": {
         "additionalProperties": false,
@@ -1589,6 +2113,126 @@
         "title": "SandboxScenariosResponse",
         "type": "object"
       },
+      "SecurityAuditEventItem": {
+        "additionalProperties": false,
+        "description": "安全与权限审计台单条高敏不可变审计事件（含脱敏字段级 Diff）。",
+        "properties": {
+          "actor_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Role"
+          },
+          "actor_staff_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Staff Id"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "entity_type": {
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "event_type": {
+            "title": "Event Type",
+            "type": "string"
+          },
+          "field_diff": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field Diff"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "security_category": {
+            "title": "Security Category",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "event_type",
+          "security_category",
+          "actor_staff_id",
+          "actor_role",
+          "entity_type",
+          "entity_id",
+          "field_diff",
+          "payload",
+          "created_at"
+        ],
+        "title": "SecurityAuditEventItem",
+        "type": "object"
+      },
+      "SecurityAuditEventListResponse": {
+        "additionalProperties": false,
+        "description": "安全与权限审计台分页查询响应。",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SecurityAuditEventItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "SecurityAuditEventListResponse",
+        "type": "object"
+      },
       "SendThreadMessageRequest": {
         "additionalProperties": false,
         "description": "服务工单或合规预审单会话上的自然语言对话操作指令。",
@@ -1604,6 +2248,147 @@
           "content"
         ],
         "title": "SendThreadMessageRequest",
+        "type": "object"
+      },
+      "SetStaffStatusRequest": {
+        "additionalProperties": false,
+        "description": "停用或启用员工账号请求载荷（不物理删除）。",
+        "properties": {
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "is_active"
+        ],
+        "title": "SetStaffStatusRequest",
+        "type": "object"
+      },
+      "StaffAccountListResponse": {
+        "additionalProperties": false,
+        "description": "管理端员工账号分页列表响应。",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StaffAccountSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "StaffAccountListResponse",
+        "type": "object"
+      },
+      "StaffAccountSummary": {
+        "additionalProperties": false,
+        "description": "管理端员工账号（StaffAccount）详情与授权摘要。",
+        "properties": {
+          "auth_version": {
+            "title": "Auth Version",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "data_scope": {
+            "$ref": "#/components/schemas/DataScopePayload"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "must_change_password": {
+            "title": "Must Change Password",
+            "type": "boolean"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "primary_role": {
+            "title": "Primary Role",
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "phone",
+          "display_name",
+          "primary_role",
+          "roles",
+          "is_active",
+          "auth_version",
+          "must_change_password",
+          "data_scope",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "StaffAccountSummary",
         "type": "object"
       },
       "StaffChangePasswordRequest": {
@@ -1628,6 +2413,107 @@
           "new_password"
         ],
         "title": "StaffChangePasswordRequest",
+        "type": "object"
+      },
+      "StaffDataScopeResponse": {
+        "additionalProperties": false,
+        "description": "员工数据域范围（DataScope）更新响应。",
+        "properties": {
+          "data_scope": {
+            "$ref": "#/components/schemas/DataScopePayload"
+          },
+          "staff_id": {
+            "title": "Staff Id",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "staff_id",
+          "data_scope",
+          "updated_at"
+        ],
+        "title": "StaffDataScopeResponse",
+        "type": "object"
+      },
+      "StaffEffectiveAccessResponse": {
+        "additionalProperties": false,
+        "description": "聚合展示指定员工生效角色、合并权限码与生效数据域总览响应。",
+        "properties": {
+          "auth_version": {
+            "title": "Auth Version",
+            "type": "integer"
+          },
+          "data_scope": {
+            "$ref": "#/components/schemas/DataScopePayload"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "effective_clients": {
+            "items": {
+              "$ref": "#/components/schemas/EffectiveClientSummary"
+            },
+            "title": "Effective Clients",
+            "type": "array"
+          },
+          "effective_permissions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Effective Permissions",
+            "type": "array"
+          },
+          "effective_sites": {
+            "items": {
+              "$ref": "#/components/schemas/EffectiveSiteSummary"
+            },
+            "title": "Effective Sites",
+            "type": "array"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "must_change_password": {
+            "title": "Must Change Password",
+            "type": "boolean"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/EffectiveRoleDetail"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
+          "staff_id": {
+            "title": "Staff Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "staff_id",
+          "email",
+          "display_name",
+          "is_active",
+          "auth_version",
+          "must_change_password",
+          "roles",
+          "effective_permissions",
+          "data_scope",
+          "effective_clients",
+          "effective_sites"
+        ],
+        "title": "StaffEffectiveAccessResponse",
         "type": "object"
       },
       "StaffLoginRequest": {
@@ -2236,6 +3122,181 @@
         ],
         "title": "TicketStatus",
         "type": "string"
+      },
+      "UpdateRoleRequest": {
+        "additionalProperties": false,
+        "description": "编辑权限角色（Role）与权限包请求载荷。",
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 2,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "permission_codes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permission Codes"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "UpdateRoleRequest",
+        "type": "object"
+      },
+      "UpdateStaffAccountRequest": {
+        "additionalProperties": false,
+        "description": "编辑员工资料与多角色分配请求载荷。",
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "role_codes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role Codes"
+          },
+          "update_phone": {
+            "default": false,
+            "title": "Update Phone",
+            "type": "boolean"
+          }
+        },
+        "title": "UpdateStaffAccountRequest",
+        "type": "object"
+      },
+      "UpdateStaffDataScopeRequest": {
+        "additionalProperties": false,
+        "description": "更新指定员工三级数据域范围（DataScope）树形授权载荷。",
+        "properties": {
+          "client_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Client Ids",
+            "type": "array"
+          },
+          "is_all": {
+            "default": false,
+            "title": "Is All",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "site_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Site Ids",
+            "type": "array"
+          }
+        },
+        "title": "UpdateStaffDataScopeRequest",
+        "type": "object"
       },
       "UpdateThreadViewStateRequest": {
         "additionalProperties": false,
@@ -3242,6 +4303,820 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/admin/audit-events": {
+      "get": {
+        "operationId": "listAdminSecurityAuditEvents",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "event_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Event Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "actor_staff_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Actor Staff Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecurityAuditEventListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "按 4 类高敏事件、操作者、目标实体与时间范围分页检索安全审计台（需 admin:audit:read）",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/org-tree": {
+      "get": {
+        "operationId": "getAdminOrgTree",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgTreeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "获取只读 Client -> Site 组织目录树（需 admin:data_scope:manage）",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/permissions": {
+      "get": {
+        "operationId": "listAdminPermissions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermissionListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "查询系统标准功能权限点（Permission）字典（需 admin:role:manage）",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/roles": {
+      "get": {
+        "operationId": "listAdminRoles",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "查询所有内置与自定义权限角色（Role）列表（需 admin:role:manage）",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "operationId": "createAdminRole",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRoleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "创建自定义权限角色（Role）并配置权限包（需 admin:role:manage）",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/roles/{role_id}": {
+      "delete": {
+        "operationId": "deleteAdminRole",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "role_id",
+            "required": true,
+            "schema": {
+              "title": "Role Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reason",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 500,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reason"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "删除未被绑定的自定义权限角色，内置角色禁删（需 admin:role:manage）",
+        "tags": [
+          "admin"
+        ]
+      },
+      "patch": {
+        "operationId": "updateAdminRole",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "role_id",
+            "required": true,
+            "schema": {
+              "title": "Role Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRoleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "编辑权限角色资料与权限包，保护内置编码与核心治理权限（需 admin:role:manage）",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/staff": {
+      "get": {
+        "operationId": "listAdminStaff",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "is_active",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Is Active"
+            }
+          },
+          {
+            "in": "query",
+            "name": "role_code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Role Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffAccountListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "分页搜索员工账号（StaffAccount）列表（需 admin:staff:manage）",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "operationId": "createAdminStaff",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateStaffAccountRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffAccountSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "新建员工账号（强制首登改密、多角色与初始数据域）（需 admin:staff:manage）",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/staff/{staff_id}": {
+      "get": {
+        "operationId": "getAdminStaff",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "staff_id",
+            "required": true,
+            "schema": {
+              "title": "Staff Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffAccountSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "查询指定员工账号（StaffAccount）详情（需 admin:staff:manage）",
+        "tags": [
+          "admin"
+        ]
+      },
+      "patch": {
+        "operationId": "updateAdminStaff",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "staff_id",
+            "required": true,
+            "schema": {
+              "title": "Staff Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateStaffAccountRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffAccountSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "编辑员工资料与多角色分配，保护最后一名活跃系统管理员（需 admin:staff:manage）",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/staff/{staff_id}/data-scope": {
+      "put": {
+        "operationId": "updateAdminStaffDataScope",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "staff_id",
+            "required": true,
+            "schema": {
+              "title": "Staff Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateStaffDataScopeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffDataScopeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "更新指定员工的三级数据域树形授权（需 admin:data_scope:manage）",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/staff/{staff_id}/effective-access": {
+      "get": {
+        "operationId": "getAdminStaffEffectiveAccess",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "staff_id",
+            "required": true,
+            "schema": {
+              "title": "Staff Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffEffectiveAccessResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "聚合查询员工生效角色、合并权限码与生效数据域总览（需 admin:data_scope:manage 或 admin:staff:manage）",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/staff/{staff_id}/reset-password": {
+      "post": {
+        "operationId": "resetAdminStaffPassword",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "staff_id",
+            "required": true,
+            "schema": {
+              "title": "Staff Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetStaffPasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffAccountSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "重置员工密码（强制改密 + 递增 auth_version 秒级踢下线）（需 admin:staff:manage）",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/staff/{staff_id}/status": {
+      "post": {
+        "operationId": "setAdminStaffStatus",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "staff_id",
+            "required": true,
+            "schema": {
+              "title": "Staff Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetStaffStatusRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffAccountSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "停用或启用员工账号（不物理删除，停用秒级踢下线）（需 admin:staff:manage）",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/ag-ui/runs": {
       "post": {
         "operationId": "streamAgUiRun",
