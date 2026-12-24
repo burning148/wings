@@ -120,8 +120,6 @@ class AgentLoopConfig:
 
     max_steps: int = 5
     max_tool_calls: int = 4
-    per_entity_cap_cny: Decimal | None = None
-    prior_entity_cost_cny: Decimal = Decimal("0")
     tool_tags: frozenset[str] | None = None
     include_write_tools: bool = True
     response_schema: type[BaseModel] | None = None
@@ -257,10 +255,6 @@ def _build_compiled_graph(runtime: _LoopRuntime, checkpointer: Any | None) -> An
                     tier=active_tier,
                     messages=messages,
                     tools=tools,
-                    turn_spent_cny=metrics.estimated_cost_cny,
-                    ticket_spent_cny=(
-                        runtime.config.prior_entity_cost_cny + metrics.estimated_cost_cny
-                    ),
                     on_text_delta=(
                         step_emitter.handle_raw_chunk if step_emitter is not None else None
                     ),
@@ -304,22 +298,6 @@ def _build_compiled_graph(runtime: _LoopRuntime, checkpointer: Any | None) -> An
             }
 
         metrics.record_llm_response(f"llm_step_{step_idx}", gw_resp, start_ns, end_ns)
-
-        cap = runtime.config.per_entity_cap_cny
-        cumulative_cost = runtime.config.prior_entity_cost_cny + metrics.estimated_cost_cny
-        if cap is not None and cumulative_cost >= cap:
-            metrics.record_error_span(
-                "budget_circuit_breaker",
-                "entity_cost_cap_exceeded",
-                extra={"scope": "entity", "cumulative_cost_cny": str(cumulative_cost)},
-            )
-            return {
-                "step_idx": step_idx,
-                "status": "failed",
-                "failure_reason": "budget_circuit_open",
-                "emitted_live_delta": emitted_live_delta,
-                "metrics": _metrics_to_dict(metrics),
-            }
 
         clean_content = runtime.redactor.redact_text(gw_resp.content, known_names=known_names)
         clean_reasoning = (
@@ -861,10 +839,6 @@ def _build_compiled_graph(runtime: _LoopRuntime, checkpointer: Any | None) -> An
                 GatewayRequest(
                     tier=active_tier,
                     messages=messages,
-                    turn_spent_cny=metrics.estimated_cost_cny,
-                    ticket_spent_cny=(
-                        runtime.config.prior_entity_cost_cny + metrics.estimated_cost_cny
-                    ),
                     on_text_delta=(
                         struct_emitter.handle_raw_chunk if struct_emitter is not None else None
                     ),
@@ -917,21 +891,6 @@ def _build_compiled_graph(runtime: _LoopRuntime, checkpointer: Any | None) -> An
             start_ns,
             end_ns,
         )
-        cap = runtime.config.per_entity_cap_cny
-        cumulative_cost = runtime.config.prior_entity_cost_cny + metrics.estimated_cost_cny
-        if cap is not None and cumulative_cost >= cap:
-            metrics.record_error_span(
-                "budget_circuit_breaker",
-                "entity_cost_cap_exceeded",
-                extra={"scope": "entity", "cumulative_cost_cny": str(cumulative_cost)},
-            )
-            return {
-                "parsed_output": struct_resp.parsed.model_dump(mode="json"),
-                "status": "failed",
-                "failure_reason": "budget_circuit_open",
-                "emitted_live_delta": emitted_live_delta,
-                "metrics": _metrics_to_dict(metrics),
-            }
 
         clean_text = runtime.redactor.redact_text(
             struct_resp.gateway_response.content,

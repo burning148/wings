@@ -146,6 +146,12 @@ class ModelGatewaySettings(BaseSettings):
     deepseek_base_url: str | None = None
     deepseek_proxy_url: str | None = None
 
+    # Phase 3 预留：Embedding 与视觉模型配置槽位（ADR-0014 / ADR-0015 / ADR-0017）
+    embedding_model_provider: ProviderName | None = None
+    embedding_model_id: str | None = None
+    vision_model_provider: ProviderName | None = None
+    vision_model_id: str | None = None
+
     # 启动与测试接缝开关
     allow_single_provider_degraded: bool = False
     use_fake_provider: bool = Field(
@@ -157,11 +163,9 @@ class ModelGatewaySettings(BaseSettings):
         ),
     )
 
-    # 三层成本与预算熔断上限（CNY）
-    per_turn_budget_cny: Decimal = Field(default=Decimal("0.04"), gt=Decimal("0"))
-    per_ticket_budget_cny: Decimal = Field(default=Decimal("0.08"), gt=Decimal("0"))
-    daily_llm_budget_cny: Decimal = Field(default=Decimal("20.00"), gt=Decimal("0"))
-    monthly_llm_budget_cny: Decimal = Field(default=Decimal("300.00"), gt=Decimal("0"))
+    # 全公司级粗粒度日/月总预算安全阀（CNY；设为 0 表示显式关闭对应维度熔断与预警）
+    daily_llm_budget_cny: Decimal = Field(default=Decimal("200.00"), ge=Decimal("0"))
+    monthly_llm_budget_cny: Decimal = Field(default=Decimal("3000.00"), ge=Decimal("0"))
     budget_warning_ratio: Decimal = Field(
         default=Decimal("0.80"),
         gt=Decimal("0"),
@@ -173,6 +177,11 @@ class ModelGatewaySettings(BaseSettings):
     connect_timeout_seconds: float = Field(default=5.0, gt=0.0)
     first_token_timeout_seconds: float = Field(default=10.0, gt=0.0)
     total_timeout_seconds: float = Field(default=30.0, gt=0.0)
+
+    # 供应商健康熔断器默认配置（ADR-0017：连续可重试失败跳闸冷却与半开探测）
+    provider_circuit_failure_threshold: int = Field(default=3, ge=1)
+    provider_circuit_cooldown_seconds: float = Field(default=60.0, gt=0.0)
+    provider_circuit_half_open_max_probes: int = Field(default=1, ge=1)
 
     @field_validator(
         "ark_api_key",
@@ -190,6 +199,8 @@ class ModelGatewaySettings(BaseSettings):
         "deepseek_api_key",
         "deepseek_base_url",
         "deepseek_proxy_url",
+        "embedding_model_id",
+        "vision_model_id",
         mode="before",
     )
     @classmethod

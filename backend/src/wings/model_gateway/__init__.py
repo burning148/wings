@@ -15,8 +15,18 @@ from wings.model_gateway.adapters import (
 from wings.model_gateway.budget import (
     BudgetGuard,
     BudgetPolicy,
+    EmbeddingSpendRecorder,
+    EmbeddingUsageRecord,
+    InMemoryEmbeddingSpendRecorder,
     InMemorySpendReader,
     SpendReader,
+)
+from wings.model_gateway.circuit_breaker import (
+    CircuitState,
+    ProviderCircuitBreakerConfig,
+    ProviderCircuitSnapshot,
+    ProviderHealthCircuitBreaker,
+    is_retryable_circuit_failure,
 )
 from wings.model_gateway.config import (
     GatewayValidationReport,
@@ -28,6 +38,17 @@ from wings.model_gateway.config import (
     load_routing_config,
     validate_gateway_configuration,
 )
+from wings.model_gateway.embedding import (
+    EMBEDDING_DEGRADATION_SIGNAL,
+    EmbeddingCircuitOpenError,
+    EmbeddingDegradationSignal,
+    EmbeddingGateway,
+    EmbeddingInvocation,
+    EmbeddingOutcome,
+    EmbeddingProviderAdapter,
+    EmbeddingResponse,
+    FakeEmbeddingAdapter,
+)
 from wings.model_gateway.errors import (
     BudgetCircuitOpenError,
     ProviderCallError,
@@ -35,7 +56,12 @@ from wings.model_gateway.errors import (
     StructuredOutputDegradationError,
 )
 from wings.model_gateway.gateway import ModelGateway
-from wings.model_gateway.pricing import ModelPrice, PricingCatalog, load_pricing_catalog
+from wings.model_gateway.pricing import (
+    EmbeddingModelPrice,
+    ModelPrice,
+    PricingCatalog,
+    load_pricing_catalog,
+)
 from wings.model_gateway.sanitization import strip_provider_thought_signatures
 from wings.model_gateway.structured import DegradationStage, StructuredGatewayResponse
 from wings.model_gateway.types import (
@@ -56,13 +82,26 @@ from wings.model_gateway.types import (
 )
 
 __all__ = [
+    "EMBEDDING_DEGRADATION_SIGNAL",
     "RESERVED_PROVIDERS",
     "BudgetCircuitOpenError",
     "BudgetGuard",
     "BudgetPolicy",
     "BudgetStatus",
+    "CircuitState",
     "DegradationStage",
     "DoubaoArkAdapter",
+    "EmbeddingCircuitOpenError",
+    "EmbeddingDegradationSignal",
+    "EmbeddingGateway",
+    "EmbeddingInvocation",
+    "EmbeddingModelPrice",
+    "EmbeddingOutcome",
+    "EmbeddingProviderAdapter",
+    "EmbeddingResponse",
+    "EmbeddingSpendRecorder",
+    "EmbeddingUsageRecord",
+    "FakeEmbeddingAdapter",
     "FakeLLMProviderAdapter",
     "GatewayAttempt",
     "GatewayMessage",
@@ -70,6 +109,7 @@ __all__ = [
     "GatewayResponse",
     "GatewayValidationReport",
     "GeminiNativeAdapter",
+    "InMemoryEmbeddingSpendRecorder",
     "InMemorySpendReader",
     "LLMProviderAdapter",
     "ModelGateway",
@@ -78,7 +118,10 @@ __all__ = [
     "ModelTier",
     "PricingCatalog",
     "ProviderCallError",
+    "ProviderCircuitBreakerConfig",
+    "ProviderCircuitSnapshot",
     "ProviderEndpointConfig",
+    "ProviderHealthCircuitBreaker",
     "ProviderInvocation",
     "ProviderName",
     "ProviderResponse",
@@ -96,6 +139,7 @@ __all__ = [
     "TokenUsage",
     "ToolCall",
     "ToolDefinition",
+    "is_retryable_circuit_failure",
     "load_pricing_catalog",
     "load_routing_config",
     "strip_provider_thought_signatures",
