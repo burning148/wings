@@ -15,7 +15,7 @@ from wings.platform.agent_runtime.ag_ui import DEFAULT_KEEPALIVE_SECONDS
 from wings.platform.hitl.work_item import WorkItemRegistry
 from wings.platform.workspace.models import StaffThreadState, WorkThread, WorkThreadMessage
 from wings.platform.workspace.plugin import WorkItemWorkspacePlugin
-from wings.platform.workspace.principal import StaffPrincipal
+from wings.platform.workspace.principal import StaffPrincipal, require_workspace_role
 from wings.platform.workspace.projection import (
     RISK_SORT_ORDER,
     build_match_snippet,
@@ -132,7 +132,7 @@ class WorkspaceService:
                         category="Copilot",
                         entity_type=None,
                         entity_id=None,
-                        assigned_role=staff.role,
+                        assigned_role=require_workspace_role(staff),
                         title=wt.title,
                         subtitle=wt.subtitle,
                         status=status_val,
@@ -221,7 +221,7 @@ class WorkspaceService:
                 }
                 summaries = await base_plugin.list_workspace_summaries(
                     session,
-                    staff_role=staff.role,
+                    staff_role=require_workspace_role(staff),
                     explicit_by_id=explicit_for_type,
                 )
                 all_candidates.extend(summaries)
@@ -391,7 +391,7 @@ class WorkspaceService:
             entity_type=None,
             entity_id=None,
             owner_staff_id=staff.id,
-            assigned_role=staff.role.value,
+            assigned_role=require_workspace_role(staff).value,
             title=clean_title,
             subtitle="随时查证班次结算或检查文案合规",
             status="chatting",
@@ -408,7 +408,7 @@ class WorkspaceService:
             entity_type=None,
             entity_id=None,
             owner_staff_id=staff.id,
-            assigned_role=staff.role,
+            assigned_role=require_workspace_role(staff),
             title=thread.title,
             subtitle=thread.subtitle,
             status="chatting",
@@ -522,7 +522,7 @@ class WorkspaceService:
                         entity_type=None,
                         entity_id=None,
                         owner_staff_id=explicit.owner_staff_id,
-                        assigned_role=staff.role,
+                        assigned_role=require_workspace_role(staff),
                         title=explicit.title,
                         subtitle=explicit.subtitle,
                         status=status_val,
@@ -551,7 +551,7 @@ class WorkspaceService:
                     detail = await plugin.build_workspace_detail(
                         session,
                         work_item_id=explicit.entity_id,
-                        staff_role=staff.role,
+                        staff_role=require_workspace_role(staff),
                         explicit_thread=explicit,
                     )
                     return await self._merge_detail_view_state(
@@ -574,7 +574,7 @@ class WorkspaceService:
             detail = await plugin.build_workspace_detail(
                 session,
                 work_item_id=entity_id,
-                staff_role=staff.role,
+                staff_role=require_workspace_role(staff),
                 explicit_thread=linked_explicit,
             )
             return await self._merge_detail_view_state(
@@ -617,7 +617,7 @@ class WorkspaceService:
         detail = await plugin.build_workspace_detail(
             session,
             work_item_id=entity_id,
-            staff_role=staff.role,
+            staff_role=require_workspace_role(staff),
             explicit_thread=None,
         )
         canonical_id = make_entity_thread_id(entity_type, entity_id)

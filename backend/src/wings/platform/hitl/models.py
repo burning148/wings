@@ -14,6 +14,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -72,6 +73,12 @@ class ApprovalRequest(WingsOrmBase):
             name="ck_approval_requests_assigned_role",
         ),
         Index("ix_approval_requests_status_role_due", "status", "assigned_role", "due_at"),
+        Index(
+            "ix_approval_requests_status_perm_due",
+            "status",
+            "required_permission",
+            "due_at",
+        ),
         Index("ix_approval_requests_entity_turn", "entity_type", "entity_id", "turn_no"),
     )
 
@@ -88,6 +95,12 @@ class ApprovalRequest(WingsOrmBase):
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
     risk_level: Mapped[str] = mapped_column(String(16), nullable=False)
     assigned_role: Mapped[str] = mapped_column(String(32), nullable=False)
+    required_permission: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        default="approval:ticket:standard",
+        server_default=text("'approval:ticket:standard'"),
+    )
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     guardrail_reasons: Mapped[list[str]] = mapped_column(
         JSONB_VARIANT, nullable=False, default=list

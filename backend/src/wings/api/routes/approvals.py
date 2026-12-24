@@ -25,6 +25,11 @@ def _resolve_hitl_actor_role(
 ) -> ActorRole:
     """已认证时强制使用服务端绑定的员工账号（StaffAccount）角色，拒绝伪造不匹配。"""
     if staff is not None:
+        if staff.role is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Authenticated StaffAccount lacks frontline approval role",
+            )
         if header_role is not None and header_role != staff.role:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

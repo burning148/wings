@@ -71,6 +71,7 @@ from wings.shared import (
     PiiRedactor,
     RiskLevel,
     TicketStatus,
+    resolve_required_permission_for_role,
 )
 from wings.verticals.tickets.rehydration import (
     rehydrate_ticket_context,
@@ -896,6 +897,9 @@ async def run_ticket_turn(
                         status=ApprovalStatus.PENDING.value,
                         risk_level=guard.effective_risk_level.value,
                         assigned_role=assigned_role.value,
+                        required_permission=resolve_required_permission_for_role(
+                            assigned_role
+                        ).value,
                         due_at=due_at,
                         guardrail_reasons=list(guard.guardrail_reasons),
                         has_new_pending_message=False,

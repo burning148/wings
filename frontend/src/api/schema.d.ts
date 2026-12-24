@@ -38,6 +38,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/change-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change password for the authenticated StaffAccount, clear must_change_password, bump auth_version, and reissue HttpOnly session cookie */
+        post: operations["changeStaffPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/login": {
         parameters: {
             query?: never;
@@ -787,6 +804,18 @@ export interface components {
             title?: string | null;
         };
         /**
+         * DataScopeSummaryResponse
+         * @description 员工账号级数据域范围（DataScope）摘要。
+         */
+        DataScopeSummaryResponse: {
+            /** Client Ids */
+            client_ids: string[];
+            /** Is All */
+            is_all: boolean;
+            /** Site Ids */
+            site_ids: string[];
+        };
+        /**
          * EditDiffResult
          * @description AI 原始拟议处置方案（DispositionPlan）草稿与人工最终输出之间的结构化差异。
          */
@@ -1069,6 +1098,16 @@ export interface components {
             content: string;
         };
         /**
+         * StaffChangePasswordRequest
+         * @description 已认证员工自主修改密码请求载荷。
+         */
+        StaffChangePasswordRequest: {
+            /** Current Password */
+            current_password: string;
+            /** New Password */
+            new_password: string;
+        };
+        /**
          * StaffLoginRequest
          * @description 邮箱或手机号 + 密码登录请求载荷。
          */
@@ -1091,18 +1130,26 @@ export interface components {
         };
         /**
          * StaffProfileResponse
-         * @description 已认证的内部员工资料（角色严格由服务端决定）。
+         * @description 已认证的内部员工资料（含多角色、生效权限码、数据域摘要与强制改密标记）。
          */
         StaffProfileResponse: {
+            data_scope: components["schemas"]["DataScopeSummaryResponse"];
             /** Display Name */
             display_name: string;
             /** Email */
             email: string;
             /** Id */
             id: string;
+            /** Must Change Password */
+            must_change_password: boolean;
+            /** Permissions */
+            permissions: string[];
             /** Phone */
             phone: string | null;
-            role: components["schemas"]["ActorRole"];
+            /** Role */
+            role: string;
+            /** Roles */
+            roles: string[];
         };
         /**
          * SystemInfoResponse
@@ -1766,6 +1813,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApprovalActionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    changeStaffPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffChangePasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffProfileResponse"];
                 };
             };
             /** @description Validation Error */
