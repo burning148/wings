@@ -1,4 +1,4 @@
-"""三层成本与预算熔断器及 5 秒 TTL 缓存 SpendReader 的行为测试。"""
+"""粗粒度日/月预算安全阀、0 关闭开关、5 秒 TTL 缓存及 Embedding 纯记账行为测试。"""
 
 from __future__ import annotations
 
@@ -6,7 +6,9 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
+from wings.api.config import AppSettings
 from wings.model_gateway import (
     BudgetCircuitOpenError,
     BudgetGuard,
@@ -16,6 +18,7 @@ from wings.model_gateway import (
     GatewayRequest,
     InMemorySpendReader,
     ModelGateway,
+    ModelGatewaySettings,
     ModelTier,
     ProviderName,
     ScriptedResponse,
@@ -76,45 +79,68 @@ def _make_budget_gateway(
     return gateway, doubao
 
 
-async def test_per_turn_and_per_ticket_caps_fail_closed_before_calling_provider() -> None:
+def test_coarse_budget_defaults_and_zero_validation() -> None:
+    policy = BudgetPolicy()
+    assert policy.daily_budget_cny == Decimal("200.00")
+    assert policy.monthly_budget_cny == Decimal("3000.00")
+    assert not hasattr(policy, "per_turn_cap_cny")
+    assert not hasattr(policy, "per_ticket_cap_cny")
+
+    gw_settings = ModelGatewaySettings(config_dir=REPO_CONFIG_DIR)
+    assert gw_settings.daily_llm_budget_cny == Decimal("200.00")
+    assert gw_settings.monthly_llm_budget_cny == Decimal("3000.00")
+    assert not hasattr(gw_settings, "per_turn_budget_cny")
+    assert not hasattr(gw_settings, "per_ticket_budget_cny")
+
+    gw_zero = ModelGatewaySettings(
+        config_dir=REPO_CONFIG_DIR,
+        daily_llm_budget_cny=Decimal("0"),
+        monthly_llm_budget_cny=Decimal("0"),
+    )
+    assert gw_zero.daily_llm_budget_cny == Decimal("0")
+    assert gw_zero.monthly_llm_budget_cny == Decimal("0")
+
+    with pytest.raises(ValidationError):
+        ModelGatewaySettings(config_dir=REPO_CONFIG_DIR, daily_llm_budget_cny=Decimal("-1"))
+    with pytest.raises(ValidationError):
+        ModelGatewaySettings(config_dir=REPO_CONFIG_DIR, monthly_llm_budget_cny=Decimal("-0.01"))
+
+    app_settings = AppSettings(config_dir=REPO_CONFIG_DIR, frontend_dist_dir=None)
+    assert app_settings.daily_llm_budget_cny == Decimal("200.00")
+    assert app_settings.monthly_llm_budget_cny == Decimal("3000.00")
+
+    app_zero = AppSettings(
+        config_dir=REPO_CONFIG_DIR,
+        frontend_dist_dir=None,
+        daily_llm_budget_cny=Decimal("0"),
+        monthly_llm_budget_cny=Decimal("0"),
+    )
+    assert app_zero.to_model_gateway_settings().daily_llm_budget_cny == Decimal("0")
+    assert app_zero.to_model_gateway_settings().monthly_llm_budget_cny == Decimal("0")
+
+
+async def test_high_per_turn_and_per_ticket_spend_no_longer_aborts_calls() -> None:
     reader = InMemorySpendReader(daily_spend_cny=Decimal("1.00"), monthly_spend_cny=Decimal("10.0"))
     gateway, doubao = _make_budget_gateway(spend_reader=reader)
 
-    # 第 1 层：单轮成本上限（默认 ¥0.04）
-    with pytest.raises(BudgetCircuitOpenError) as turn_exc:
-        await gateway.invoke(
-            GatewayRequest(
-                tier=ModelTier.FAST,
-                messages=[GatewayMessage(role="user", content="check")],
-                turn_spent_cny=Decimal("0.04"),
-                ticket_spent_cny=Decimal("0.04"),
-            )
+    # 即使单轮与单工单累计费用远超旧阈值（¥0.04 / ¥0.08 / ¥0.10），也不再被细粒度熔断拦截
+    resp = await gateway.invoke(
+        GatewayRequest(
+            tier=ModelTier.FAST,
+            messages=[GatewayMessage(role="user", content="complex long investigation")],
+            turn_spent_cny=Decimal("0.50"),
+            ticket_spent_cny=Decimal("2.00"),
         )
-    assert turn_exc.value.reason == "budget_circuit_open"
-    assert turn_exc.value.code == "budget_circuit_open"
-    assert turn_exc.value.scope == "turn"
-    assert len(doubao.recorded_invocations) == 0
-
-    # 第 2 层：单张服务工单累计成本上限（默认 ¥0.08）
-    with pytest.raises(BudgetCircuitOpenError) as ticket_exc:
-        await gateway.invoke(
-            GatewayRequest(
-                tier=ModelTier.FAST,
-                messages=[GatewayMessage(role="user", content="check")],
-                turn_spent_cny=Decimal("0.01"),
-                ticket_spent_cny=Decimal("0.08"),
-            )
-        )
-    assert ticket_exc.value.reason == "budget_circuit_open"
-    assert ticket_exc.value.scope == "ticket"
-    assert len(doubao.recorded_invocations) == 0
+    )
+    assert resp.content == "ok"
+    assert len(doubao.recorded_invocations) == 1
 
 
 async def test_global_daily_and_monthly_caps_trip_fail_closed_circuit_breaker() -> None:
-    # 达到每日预算上限（¥20.00）
+    # 达到每日默认预算上限（¥200.00）
     daily_reader = InMemorySpendReader(
-        daily_spend_cny=Decimal("20.00"),
-        monthly_spend_cny=Decimal("50.00"),
+        daily_spend_cny=Decimal("200.00"),
+        monthly_spend_cny=Decimal("250.00"),
     )
     daily_gw, daily_doubao = _make_budget_gateway(spend_reader=daily_reader)
     with pytest.raises(BudgetCircuitOpenError) as daily_exc:
@@ -127,10 +153,10 @@ async def test_global_daily_and_monthly_caps_trip_fail_closed_circuit_breaker() 
     assert daily_exc.value.budget_status.circuit_open is True
     assert len(daily_doubao.recorded_invocations) == 0
 
-    # 即使当日支出较低，仍达到每月预算上限（¥300.00）
+    # 即使当日支出较低，仍达到每月默认预算上限（¥3000.00）
     monthly_reader = InMemorySpendReader(
-        daily_spend_cny=Decimal("2.00"),
-        monthly_spend_cny=Decimal("300.00"),
+        daily_spend_cny=Decimal("20.00"),
+        monthly_spend_cny=Decimal("3000.00"),
     )
     monthly_gw, monthly_doubao = _make_budget_gateway(spend_reader=monthly_reader)
     with pytest.raises(BudgetCircuitOpenError) as monthly_exc:
@@ -144,11 +170,81 @@ async def test_global_daily_and_monthly_caps_trip_fail_closed_circuit_breaker() 
     assert len(monthly_doubao.recorded_invocations) == 0
 
 
+async def test_zero_daily_or_monthly_budget_explicitly_disables_dimension() -> None:
+    # 日预算为 0 时关闭日拦截与日预警，但月预算仍生效
+    reader_daily_off = InMemorySpendReader(
+        daily_spend_cny=Decimal("999.00"),
+        monthly_spend_cny=Decimal("500.00"),
+    )
+    gw_daily_off, doubao_daily_off = _make_budget_gateway(
+        spend_reader=reader_daily_off,
+        policy=BudgetPolicy(daily_budget_cny=Decimal("0"), monthly_budget_cny=Decimal("3000.00")),
+    )
+    status = await gw_daily_off.get_budget_status()
+    assert status.daily_warning is False
+    assert status.monthly_warning is False
+    assert status.warning_active is False
+    assert status.circuit_open is False
+    resp = await gw_daily_off.invoke(
+        GatewayRequest(tier=ModelTier.FAST, messages=[GatewayMessage(role="user", content="ok")])
+    )
+    assert resp.content == "ok"
+    assert len(doubao_daily_off.recorded_invocations) == 1
+
+    # 日预算为 0 但月预算非零且超限 -> 仍触发月度熔断
+    reader_monthly_hit = InMemorySpendReader(
+        daily_spend_cny=Decimal("999.00"),
+        monthly_spend_cny=Decimal("3000.00"),
+    )
+    gw_monthly_hit, doubao_monthly_hit = _make_budget_gateway(
+        spend_reader=reader_monthly_hit,
+        policy=BudgetPolicy(daily_budget_cny=Decimal("0"), monthly_budget_cny=Decimal("3000.00")),
+    )
+    with pytest.raises(BudgetCircuitOpenError) as exc_m:
+        await gw_monthly_hit.invoke(
+            GatewayRequest(tier=ModelTier.FAST, messages=[GatewayMessage(role="user", content="x")])
+        )
+    assert exc_m.value.scope == "monthly"
+    assert len(doubao_monthly_hit.recorded_invocations) == 0
+
+    # 月预算为 0 时关闭月拦截与月预警，但日预算仍生效
+    reader_monthly_off = InMemorySpendReader(
+        daily_spend_cny=Decimal("50.00"),
+        monthly_spend_cny=Decimal("99999.00"),
+    )
+    gw_monthly_off, _ = _make_budget_gateway(
+        spend_reader=reader_monthly_off,
+        policy=BudgetPolicy(daily_budget_cny=Decimal("200.00"), monthly_budget_cny=Decimal("0")),
+    )
+    status_m = await gw_monthly_off.get_budget_status()
+    assert status_m.daily_warning is False
+    assert status_m.monthly_warning is False
+    assert status_m.circuit_open is False
+
+    # 两者均为 0 -> 完全关闭预算熔断与预警
+    reader_both_off = InMemorySpendReader(
+        daily_spend_cny=Decimal("99999.00"),
+        monthly_spend_cny=Decimal("999999.00"),
+    )
+    gw_both_off, doubao_both_off = _make_budget_gateway(
+        spend_reader=reader_both_off,
+        policy=BudgetPolicy(daily_budget_cny=Decimal("0"), monthly_budget_cny=Decimal("0")),
+    )
+    status_both = await gw_both_off.get_budget_status()
+    assert status_both.warning_active is False
+    assert status_both.circuit_open is False
+    resp_both = await gw_both_off.invoke(
+        GatewayRequest(tier=ModelTier.FAST, messages=[GatewayMessage(role="user", content="go")])
+    )
+    assert resp_both.content == "ok"
+    assert len(doubao_both_off.recorded_invocations) == 1
+
+
 async def test_exposes_80_percent_warning_threshold_before_circuit_opens() -> None:
-    # 每日预算 ¥20.00 的 80% = ¥16.00
+    # 每日预算 ¥200.00 的 80% = ¥160.00
     reader = InMemorySpendReader(
-        daily_spend_cny=Decimal("16.00"),
-        monthly_spend_cny=Decimal("100.00"),
+        daily_spend_cny=Decimal("160.00"),
+        monthly_spend_cny=Decimal("1000.00"),
     )
     gateway, _ = _make_budget_gateway(spend_reader=reader)
 
@@ -170,8 +266,8 @@ async def test_exposes_80_percent_warning_threshold_before_circuit_opens() -> No
 async def test_spend_reader_is_cached_for_5_seconds_and_refreshes_after_ttl() -> None:
     clock = _ManualClock(start=1000.0)
     reader = InMemorySpendReader(
-        daily_spend_cny=Decimal("5.00"),
-        monthly_spend_cny=Decimal("50.00"),
+        daily_spend_cny=Decimal("50.00"),
+        monthly_spend_cny=Decimal("500.00"),
     )
     gateway, _ = _make_budget_gateway(
         spend_reader=reader,
@@ -192,7 +288,7 @@ async def test_spend_reader_is_cached_for_5_seconds_and_refreshes_after_ttl() ->
     assert reader.monthly_calls == 1
 
     # 模拟 5 秒窗口内底层存储支出激增 -> 命中缓存，避免查询数据库
-    reader.daily_spend_cny = Decimal("25.00")
+    reader.daily_spend_cny = Decimal("250.00")
     clock.advance(4.9)
     await gateway.invoke(
         GatewayRequest(tier=ModelTier.FAST, messages=[GatewayMessage(role="user", content="c2")])

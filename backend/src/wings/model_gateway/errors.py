@@ -68,7 +68,7 @@ class ProviderTimeoutError(ProviderCallError):
 
 
 class BudgetCircuitOpenError(WingsError):
-    """Fail-Closed 预算熔断异常（单轮 / 服务工单 / 每日 / 每月）。"""
+    """Fail-Closed 全局粗粒度预算熔断异常（仅覆盖每日 / 每月维度）。"""
 
     default_code = "budget_circuit_open"
 
@@ -76,7 +76,7 @@ class BudgetCircuitOpenError(WingsError):
         self,
         message: str,
         *,
-        scope: Literal["turn", "ticket", "daily", "monthly"],
+        scope: Literal["daily", "monthly"],
         reason: str = "budget_circuit_open",
         budget_status: BudgetStatus | None = None,
         details: dict[str, Any] | None = None,

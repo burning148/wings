@@ -140,6 +140,7 @@ class GatewayRequest(BaseModel):
     tools: list[ToolDefinition] = Field(default_factory=_empty_tools)
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     max_tokens: int | None = Field(default=None, gt=0)
+    # 已废弃兼容字段：不再触发单轮/单工单细粒度硬熔断（ADR-0017），保留避免旧调用方报错
     turn_spent_cny: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
     ticket_spent_cny: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -206,6 +207,8 @@ class GatewayAttempt(BaseModel):
     succeeded: bool
     error_code: str | None = None
     error_message: str | None = None
+    skipped_by_circuit_breaker: bool = False
+    circuit_state: str | None = None
     latency_ms: int = Field(default=0, ge=0)
     estimated_cost_cny: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
     stripped_thought_signatures: bool = False

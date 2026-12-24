@@ -41,3 +41,17 @@ models:
       input_per_1m_tokens: 1.25
       cached_input_per_1m_tokens: 0.3125
       output_per_1m_tokens: 10.00
+
+# Embedding 模型定价（供后台纯记账使用，不触发预算熔断拦截；ADR-0014 / ADR-0017）
+embedding_models:
+  doubao_ark:
+    doubao-embedding-text-240715:
+      currency: "CNY"
+      input_per_1m_tokens: 0.50
+  google_gemini:
+    text-embedding-004:
+      currency: "USD"
+      input_per_1m_tokens: 0.025
+
+# 视觉模型定价预留配置槽位（Phase 3 多模态附件解析接入；ADR-0015）
+vision_models: {}

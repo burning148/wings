@@ -522,12 +522,12 @@ async def test_agent_loop_handles_policy_deny_and_budget_and_tool_call_caps() ->
     assert cap_outcome.status == "failed"
     assert cap_outcome.failure_reason == "max_tool_calls_exceeded"
 
-    # 3. 单实体成本上限熔断
+    # 3. 即使单轮调用费用超过旧单轮/单实体阈值，也不再被细粒度费用硬熔断拦截（ADR-0017）
     gw_budget, _ = _build_gateway(
         [
             ScriptedResponse(
-                content="expensive",
-                usage=TokenUsage(input_tokens=10_000, output_tokens=5_000),
+                content="expensive-but-allowed",
+                usage=TokenUsage(input_tokens=50_000, output_tokens=50_000),
             )
         ]
     )
@@ -536,10 +536,8 @@ async def test_agent_loop_handles_policy_deny_and_budget_and_tool_call_caps() ->
         messages=[GatewayMessage(role="user", content="budget")],
         session_provider=session,
         tool_ctx=scoped_ctx,
-        config=AgentLoopConfig(
-            per_entity_cap_cny=Decimal("0.0001"),
-            prior_entity_cost_cny=Decimal("0.0001"),
-        ),
+        config=AgentLoopConfig(max_steps=5, max_tool_calls=4),
     )
-    assert budget_outcome.status == "failed"
-    assert budget_outcome.failure_reason == "budget_circuit_open"
+    assert budget_outcome.status == "completed"
+    assert budget_outcome.final_text == "expensive-but-allowed"
+    assert budget_outcome.metrics.estimated_cost_cny > Decimal("0.04")

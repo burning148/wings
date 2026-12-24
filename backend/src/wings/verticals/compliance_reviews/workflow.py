@@ -421,7 +421,6 @@ async def run_compliance_review_turn(
         previous_review_id = review.previous_review_id
         city_code = review.city_code or client.city_code
         thread_id = f"compliance_review:{review.id}:turn:{run_input.turn_no}"
-        prior_review_cost = Decimal(review.cumulative_cost_cny)
         known_names = await _load_client_known_worker_names(session, client_id)
         previous_review_context = await _load_previous_review_context(session, previous_review_id)
         knowledge = ComplianceKnowledgeService(session)
@@ -602,8 +601,6 @@ async def run_compliance_review_turn(
             config=AgentLoopConfig(
                 max_steps=MAX_REASONING_STEPS,
                 max_tool_calls=MAX_TOOL_CALLS,
-                per_entity_cap_cny=None,
-                prior_entity_cost_cny=prior_review_cost,
                 tool_tags=COMPLIANCE_TOOL_TAGS,
                 include_write_tools=False,
                 response_schema=ComplianceDispositionDraft,

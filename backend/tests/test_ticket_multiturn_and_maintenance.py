@@ -898,10 +898,10 @@ async def test_fourth_turn_and_explicit_human_request_zero_token_circuit_breaker
         assert len(t4_audits) == 1
 
 
-async def test_per_ticket_cumulative_cost_cap_0_08_cny_triggers_fail_closed(
+async def test_per_ticket_cumulative_cost_over_0_08_cny_no_longer_aborts(
     eval_db: tuple[str, async_sessionmaker[AsyncSession]],
 ) -> None:
-    db_url, _ = eval_db
+    db_url, session_factory = eval_db
 
     def _costly_low_reply(msg: str, in_tok: int, out_tok: int) -> ScriptedResponse:
         return ScriptedResponse(
@@ -925,14 +925,8 @@ async def test_per_ticket_cumulative_cost_cap_0_08_cny_triggers_fail_closed(
             usage=TokenUsage(input_tokens=in_tok, output_tokens=out_tok),
         )
 
-    # 3 档定价：
-    # - FAST (doubao-1-5-lite-32k-250115)：输入=0.30、输出=0.60 CNY/1M
-    # - STANDARD (doubao-1-5-pro-32k-250115)：输入=0.80、输出=2.00 CNY/1M
-    # - REASONING (doubao-1-5-thinking-pro-250415)：输入=4.00、输出=16.00 CNY/1M
-    # 第 1 轮：FAST 工具 (10k/5k = 0.006) + STANDARD 回复 (15k/10k = 0.032) = 0.038 CNY (< 0.04)
-    # 第 2 轮：REASONING 回复 (3k/1.5k = 0.036 CNY) -> 累计 = 0.074 CNY (< 0.08 -> 已解决)
-    # 第 3 轮：REASONING 回复 (2k/1k = 0.024 CNY) -> 累计 = 0.098 CNY >= 0.08（轮中熔断）
-    # 工单 B 测试轮前熔断（初始已 >= 0.08 -> 零 LLM 调用）
+    # ADR-0017：单轮（¥0.04）与单工单（¥0.08 / ¥0.10）硬熔断已彻底移除，
+    # 复杂长轮次与多轮累计消费均正常完成，费用继续后台准确累计。
     fake = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
         script=[
@@ -948,11 +942,11 @@ async def test_per_ticket_cumulative_cost_cap_0_08_cny_triggers_fail_closed(
                 usage=TokenUsage(input_tokens=10_000, output_tokens=5_000),
             ),
             _costly_low_reply("第1轮确认672元。", 15_000, 10_000),
-            # 工单 A 第 2 轮（+0.036 = 0.074 CNY -> 仍已解决）
+            # 工单 A 第 2 轮（+0.036 = 0.074 CNY）
             _costly_low_reply("第2轮确认672元。", 3_000, 1_500),
-            # 工单 A 第 3 轮（+0.024 = 0.098 CNY >= 0.08 -> Fail-Closed 人工审批单）
+            # 工单 A 第 3 轮（+0.024 = 0.098 CNY > 0.08 -> 仍正常 resolved）
             _costly_low_reply("第3轮确认672元。", 2_000, 1_000),
-            # 工单 B 第 1 轮：FAST 0.036 + STANDARD 0.046 = 0.082 CNY -> 轮中熔断
+            # 工单 B 第 1 轮：单轮累计 0.082 CNY > 0.08 -> 仍正常 resolved
             ScriptedResponse(
                 tool_calls=[
                     ToolCall(
@@ -963,7 +957,7 @@ async def test_per_ticket_cumulative_cost_cap_0_08_cny_triggers_fail_closed(
                 ],
                 usage=TokenUsage(input_tokens=50_000, output_tokens=35_000),  # 成本 0.036 CNY
             ),
-            _costly_low_reply("B第1轮。", 25_000, 13_000),  # 累计 +0.046 = 0.082 CNY >= 0.08
+            _costly_low_reply("B第1轮。", 25_000, 13_000),  # 累计 +0.046 = 0.082 CNY
         ],
     )
     app = _make_test_app(db_url=db_url, fake_adapter=fake)
@@ -971,7 +965,6 @@ async def test_per_ticket_cumulative_cost_cap_0_08_cny_triggers_fail_closed(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        # 工单 A：第 1、2 轮均低于 ¥0.08 -> 已解决
         ra1 = await client.post(
             "/api/v1/events/ticket-messages",
             json={
@@ -1000,7 +993,6 @@ async def test_per_ticket_cumulative_cost_cap_0_08_cny_triggers_fail_closed(
         assert ra2.status_code == 200
         assert ra2.json()["status"] == TicketStatus.RESOLVED.value
 
-        # 工单 A 第 3 轮使累计成本 >= ¥0.08 -> Fail-Closed 人工审批单
         ra3 = await client.post(
             "/api/v1/events/ticket-messages",
             json={
@@ -1014,13 +1006,10 @@ async def test_per_ticket_cumulative_cost_cap_0_08_cny_triggers_fail_closed(
         )
         assert ra3.status_code == 200
         ba3 = ra3.json()
-        assert ba3["status"] == TicketStatus.PENDING_APPROVAL.value
-        assert "budget_circuit_open" in ba3["guardrail_reasons"]
-        assert "ticket_cost_cap_exceeded" in ba3["guardrail_reasons"]
-        assert ba3["approval_request_id"] is not None
+        assert ba3["status"] == TicketStatus.RESOLVED.value
+        assert "budget_circuit_open" not in ba3["guardrail_reasons"]
+        assert "ticket_cost_cap_exceeded" not in ba3["guardrail_reasons"]
 
-        # 工单 B：第 1 轮突破 ¥0.08 -> 待审批 -> 处置专员批准 -> 第 2 轮
-        # 起始 prior_ticket_cost >= ¥0.08 -> 触发轮前零 LLM 熔断
         rb1 = await client.post(
             "/api/v1/events/ticket-messages",
             json={
@@ -1033,38 +1022,13 @@ async def test_per_ticket_cumulative_cost_cap_0_08_cny_triggers_fail_closed(
         )
         assert rb1.status_code == 200
         bb1 = rb1.json()
-        tid_b = bb1["ticket_id"]
-        assert bb1["status"] == TicketStatus.PENDING_APPROVAL.value
-        assert "ticket_cost_cap_exceeded" in bb1["guardrail_reasons"]
+        assert bb1["status"] == TicketStatus.RESOLVED.value
+        assert "budget_circuit_open" not in bb1["guardrail_reasons"]
+        assert "ticket_cost_cap_exceeded" not in bb1["guardrail_reasons"]
 
-        appr_b = await client.post(
-            f"/api/v1/approvals/{bb1['approval_request_id']}/actions",
-            headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
-            json={"action": "approve"},
-        )
-        assert appr_b.status_code == 200
-        assert appr_b.json()["entity_status"] == TicketStatus.RESOLVED.value
-
-        invocations_before_b2 = len(fake.recorded_invocations)
-
-        rb2 = await client.post(
-            "/api/v1/events/ticket-messages",
-            json={
-                "event_id": f"evt-cost-b2-{uuid.uuid4().hex[:8]}",
-                "ticket_id": tid_b,
-                "worker_code": "WK-SH-001",
-                "content": "再问一下上次那笔工资。",
-                "occurred_at": "2026-04-15T14:00:00Z",
-                "execution": "sync",
-            },
-        )
-        assert rb2.status_code == 200
-        bb2 = rb2.json()
-        assert bb2["status"] == TicketStatus.PENDING_APPROVAL.value
-        assert "budget_circuit_open" in bb2["guardrail_reasons"]
-        assert "ticket_cost_cap_exceeded" in bb2["guardrail_reasons"]
-        # 第 2 轮零 LLM 调用，因轮前累计成本已 >= ¥0.08
-        assert len(fake.recorded_invocations) == invocations_before_b2
+    async with session_factory() as session:
+        ticket_a = (await session.execute(select(Ticket).where(Ticket.id == tid_a))).scalar_one()
+        assert Decimal(ticket_a.cumulative_cost_cny) >= Decimal("0.08")
 
 
 async def test_maintenance_prune_checkpoints_cli_deletes_only_old_terminal_langgraph_threads(

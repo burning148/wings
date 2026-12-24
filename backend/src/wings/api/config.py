@@ -9,7 +9,7 @@ from typing import Any, Literal
 from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from wings.model_gateway import ModelGatewaySettings
+from wings.model_gateway import ModelGatewaySettings, ProviderName
 from wings.model_gateway.config import DEFAULT_ARK_BASE_URL
 from wings.shared import ConfigurationError
 
@@ -122,9 +122,20 @@ class AppSettings(BaseSettings):
         ),
     )
 
-    # 全局 LLM 预算熔断阈值（单位：CNY）
-    daily_llm_budget_cny: Decimal = Field(default=Decimal("20.00"), gt=Decimal("0"))
-    monthly_llm_budget_cny: Decimal = Field(default=Decimal("300.00"), gt=Decimal("0"))
+    # 全局 LLM 粗粒度预算安全阀阈值（单位：CNY；设为 0 关闭对应维度）
+    daily_llm_budget_cny: Decimal = Field(default=Decimal("200.00"), ge=Decimal("0"))
+    monthly_llm_budget_cny: Decimal = Field(default=Decimal("3000.00"), ge=Decimal("0"))
+
+    # 供应商健康熔断器配置（ADR-0017）
+    provider_circuit_failure_threshold: int = Field(default=3, ge=1)
+    provider_circuit_cooldown_seconds: float = Field(default=60.0, gt=0.0)
+    provider_circuit_half_open_max_probes: int = Field(default=1, ge=1)
+
+    # Phase 3 预留：Embedding 与视觉模型配置槽位（ADR-0014 / ADR-0015）
+    embedding_model_provider: ProviderName | None = None
+    embedding_model_id: str | None = None
+    vision_model_provider: ProviderName | None = None
+    vision_model_id: str | None = None
 
     # 可选的 OTel OTLP HTTP 上报端点（如 http://phoenix:6006）；默认禁用
     otel_exporter_otlp_endpoint: str | None = None
@@ -264,4 +275,11 @@ class AppSettings(BaseSettings):
             use_fake_provider=self.use_fake_provider,
             daily_llm_budget_cny=self.daily_llm_budget_cny,
             monthly_llm_budget_cny=self.monthly_llm_budget_cny,
+            provider_circuit_failure_threshold=self.provider_circuit_failure_threshold,
+            provider_circuit_cooldown_seconds=self.provider_circuit_cooldown_seconds,
+            provider_circuit_half_open_max_probes=self.provider_circuit_half_open_max_probes,
+            embedding_model_provider=self.embedding_model_provider,
+            embedding_model_id=self.embedding_model_id,
+            vision_model_provider=self.vision_model_provider,
+            vision_model_id=self.vision_model_id,
         )
