@@ -83,6 +83,7 @@ from wings.platform.jobs import (
     CpuSubprocessPool,
     SingleLeaderPeriodicScheduler,
 )
+from wings.platform.rate_limit import RateLimiter
 from wings.platform.workspace import (
     AdminGovernanceService,
     AgUiRunService,
@@ -189,6 +190,7 @@ def create_app(
     max_active_sse_per_worker: int | None = None,
     run_runtime: ThreadRunRuntime | None = None,
     listen_poll_interval_seconds: float | None = None,
+    rate_limiter: RateLimiter | None = None,
 ) -> FastAPI:
     """创建并装配 Wings FastAPI 组合根。"""
     effective_settings = settings or AppSettings()
@@ -361,6 +363,14 @@ def create_app(
         return AdminGovernanceService(
             session_factory=get_session_factory(),
             org_catalog_reader=org_catalog_reader,
+        )
+
+    def get_rate_limiter() -> RateLimiter:
+        if rate_limiter is not None:
+            return rate_limiter
+        return RateLimiter(
+            session_factory=get_session_factory(),
+            policies=effective_settings.to_rate_limit_policies(),
         )
 
     def get_hitl_service() -> HitlApprovalService:
@@ -537,6 +547,9 @@ def create_app(
                     dead_letter_jobs_retention_days=(
                         effective_settings.dead_letter_jobs_retention_days
                     ),
+                    rate_limit_buckets_retention_hours=(
+                        effective_settings.rate_limit_buckets_retention_hours
+                    ),
                     checkpoints_retention_days=effective_settings.checkpoints_retention_days,
                     events_delete_batch_size=effective_settings.events_delete_batch_size,
                 )
@@ -685,6 +698,7 @@ def create_app(
             settings=effective_settings,
             get_auth_service=get_auth_service,
             require_staff=require_staff,
+            get_rate_limiter=get_rate_limiter,
         )
     )
     app.include_router(
@@ -699,6 +713,7 @@ def create_app(
             get_action_service=get_action_service,
             get_copilot_service=get_copilot_service,
             require_staff=require_staff,
+            get_rate_limiter=get_rate_limiter,
             keepalive_seconds=ag_ui_keepalive_seconds,
         )
     )
@@ -706,6 +721,7 @@ def create_app(
         build_copilot_router(
             get_copilot_service=get_copilot_service,
             require_staff=require_staff,
+            get_rate_limiter=get_rate_limiter,
         )
     )
     app.include_router(
@@ -713,6 +729,7 @@ def create_app(
             get_ticket_intake=get_ticket_intake,
             get_compliance_intake=get_compliance_intake,
             verify_token=verify_token,
+            get_rate_limiter=get_rate_limiter,
         )
     )
     app.include_router(

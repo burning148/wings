@@ -8,6 +8,7 @@ from fastapi import APIRouter, Body, Depends, Header, Query, Request, status
 from fastapi.responses import StreamingResponse
 
 from wings.platform.agent_runtime import DEFAULT_KEEPALIVE_SECONDS
+from wings.platform.rate_limit import RateLimiter
 from wings.platform.workspace import (
     ConfirmWorkThreadRequest,
     CopilotSessionService,
@@ -31,6 +32,7 @@ def build_workspace_router(
     get_action_service: Callable[[], WorkspaceActionService],
     get_copilot_service: Callable[[], CopilotSessionService],
     require_staff: Callable[[Request], Awaitable[StaffPrincipal]],
+    get_rate_limiter: Callable[[], RateLimiter] | None = None,
     keepalive_seconds: float = DEFAULT_KEEPALIVE_SECONDS,
 ) -> APIRouter:
     """创建受员工账号鉴权的工作会话（WorkThread）列表、创建、详情、流式与确认路由。"""
@@ -108,6 +110,8 @@ def build_workspace_router(
         payload: SendThreadMessageRequest,
         staff: StaffPrincipal = Depends(require_staff),
     ) -> StreamingResponse:
+        if get_rate_limiter is not None:
+            await get_rate_limiter().enforce_staff_message(staff_id=staff.id)
         iterator = await get_copilot_service().prepare_lazy_message_stream(
             payload=payload,
             staff=staff,
@@ -281,6 +285,8 @@ def build_workspace_router(
         payload: SendThreadMessageRequest,
         staff: StaffPrincipal = Depends(require_staff),
     ) -> WorkspaceThreadMutationResponse:
+        if get_rate_limiter is not None:
+            await get_rate_limiter().enforce_staff_message(staff_id=staff.id)
         return await get_action_service().send_thread_message(
             staff=staff,
             thread_id=thread_id,
@@ -303,6 +309,8 @@ def build_workspace_router(
         payload: SendThreadMessageRequest,
         staff: StaffPrincipal = Depends(require_staff),
     ) -> StreamingResponse:
+        if get_rate_limiter is not None:
+            await get_rate_limiter().enforce_staff_message(staff_id=staff.id)
         iterator = await get_action_service().prepare_thread_message_stream(
             staff=staff,
             thread_id=thread_id,
