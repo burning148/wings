@@ -82,8 +82,18 @@ def _build_cb_gateway(
     return gateway, doubao, gemini, cb
 
 
-def test_circuit_breaker_default_settings_wired_from_app_settings() -> None:
-    gw_settings = ModelGatewaySettings(config_dir=REPO_CONFIG_DIR)
+def test_circuit_breaker_default_settings_wired_from_app_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("PROVIDER_CIRCUIT_FAILURE_THRESHOLD", raising=False)
+    monkeypatch.delenv("PROVIDER_CIRCUIT_COOLDOWN_SECONDS", raising=False)
+    monkeypatch.delenv("PROVIDER_CIRCUIT_HALF_OPEN_MAX_PROBES", raising=False)
+
+    # pydantic-settings 运行时支持 `_env_file`，隔离开发者本地 .env 对默认值的覆盖
+    gw_settings = ModelGatewaySettings(
+        config_dir=REPO_CONFIG_DIR,
+        _env_file=None,  # pyright: ignore[reportCallIssue]
+    )
     assert gw_settings.provider_circuit_failure_threshold == 3
     assert gw_settings.provider_circuit_cooldown_seconds == 60.0
     assert gw_settings.provider_circuit_half_open_max_probes == 1
@@ -94,6 +104,7 @@ def test_circuit_breaker_default_settings_wired_from_app_settings() -> None:
         provider_circuit_failure_threshold=5,
         provider_circuit_cooldown_seconds=120.0,
         provider_circuit_half_open_max_probes=2,
+        _env_file=None,  # pyright: ignore[reportCallIssue]
     )
     mapped = app_settings.to_model_gateway_settings()
     assert mapped.provider_circuit_failure_threshold == 5

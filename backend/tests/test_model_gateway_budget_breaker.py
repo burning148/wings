@@ -79,14 +79,21 @@ def _make_budget_gateway(
     return gateway, doubao
 
 
-def test_coarse_budget_defaults_and_zero_validation() -> None:
+def test_coarse_budget_defaults_and_zero_validation(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DAILY_LLM_BUDGET_CNY", raising=False)
+    monkeypatch.delenv("MONTHLY_LLM_BUDGET_CNY", raising=False)
+
     policy = BudgetPolicy()
     assert policy.daily_budget_cny == Decimal("200.00")
     assert policy.monthly_budget_cny == Decimal("3000.00")
     assert not hasattr(policy, "per_turn_cap_cny")
     assert not hasattr(policy, "per_ticket_cap_cny")
 
-    gw_settings = ModelGatewaySettings(config_dir=REPO_CONFIG_DIR)
+    # pydantic-settings 运行时支持 `_env_file`，隔离开发者本地 .env 对默认值的覆盖
+    gw_settings = ModelGatewaySettings(
+        config_dir=REPO_CONFIG_DIR,
+        _env_file=None,  # pyright: ignore[reportCallIssue]
+    )
     assert gw_settings.daily_llm_budget_cny == Decimal("200.00")
     assert gw_settings.monthly_llm_budget_cny == Decimal("3000.00")
     assert not hasattr(gw_settings, "per_turn_budget_cny")
@@ -96,16 +103,29 @@ def test_coarse_budget_defaults_and_zero_validation() -> None:
         config_dir=REPO_CONFIG_DIR,
         daily_llm_budget_cny=Decimal("0"),
         monthly_llm_budget_cny=Decimal("0"),
+        _env_file=None,  # pyright: ignore[reportCallIssue]
     )
     assert gw_zero.daily_llm_budget_cny == Decimal("0")
     assert gw_zero.monthly_llm_budget_cny == Decimal("0")
 
     with pytest.raises(ValidationError):
-        ModelGatewaySettings(config_dir=REPO_CONFIG_DIR, daily_llm_budget_cny=Decimal("-1"))
+        ModelGatewaySettings(
+            config_dir=REPO_CONFIG_DIR,
+            daily_llm_budget_cny=Decimal("-1"),
+            _env_file=None,  # pyright: ignore[reportCallIssue]
+        )
     with pytest.raises(ValidationError):
-        ModelGatewaySettings(config_dir=REPO_CONFIG_DIR, monthly_llm_budget_cny=Decimal("-0.01"))
+        ModelGatewaySettings(
+            config_dir=REPO_CONFIG_DIR,
+            monthly_llm_budget_cny=Decimal("-0.01"),
+            _env_file=None,  # pyright: ignore[reportCallIssue]
+        )
 
-    app_settings = AppSettings(config_dir=REPO_CONFIG_DIR, frontend_dist_dir=None)
+    app_settings = AppSettings(
+        config_dir=REPO_CONFIG_DIR,
+        frontend_dist_dir=None,
+        _env_file=None,  # pyright: ignore[reportCallIssue]
+    )
     assert app_settings.daily_llm_budget_cny == Decimal("200.00")
     assert app_settings.monthly_llm_budget_cny == Decimal("3000.00")
 
@@ -114,6 +134,7 @@ def test_coarse_budget_defaults_and_zero_validation() -> None:
         frontend_dist_dir=None,
         daily_llm_budget_cny=Decimal("0"),
         monthly_llm_budget_cny=Decimal("0"),
+        _env_file=None,  # pyright: ignore[reportCallIssue]
     )
     assert app_zero.to_model_gateway_settings().daily_llm_budget_cny == Decimal("0")
     assert app_zero.to_model_gateway_settings().monthly_llm_budget_cny == Decimal("0")
