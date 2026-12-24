@@ -44,7 +44,10 @@ class ToolSpec:
     )
     subject_bound_fields: tuple[str, ...] = ()
     editable_fields: frozenset[str] = frozenset()
+    required_permission: str | None = None
     required_approval_role: ActorRole | None = None
+    required_approval_permission: str | None = None
+    requires_data_scope_check: bool = False
     continue_reasoning_after_approval: bool = False
     action_title: str | None = None
     tags: frozenset[str] = frozenset()

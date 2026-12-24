@@ -34,7 +34,6 @@ from wings.api.errors import register_domain_error_handlers
 from wings.api.intake import build_events_router
 from wings.api.probes import DatabaseReadinessProbe, ReadinessProbe
 from wings.api.registry import (
-    build_default_policy_gate,
     build_default_tool_registry,
     build_default_work_item_registry,
 )
@@ -57,6 +56,7 @@ from wings.delivery_and_audit import (
     NoOpTelemetryExporter,
     OtlpTelemetryExporter,
     PostgresSpendReader,
+    SecurityAuditService,
     TelemetryExporter,
     reset_sandbox_audit_and_traces,
 )
@@ -72,6 +72,9 @@ from wings.model_gateway import (
 from wings.platform.agent_runtime import (
     DEFAULT_KEEPALIVE_SECONDS,
     PromptRegistry,
+    ToolExecutionContext,
+    ToolPolicyGate,
+    ToolSpec,
     WorkflowDependencies,
     create_checkpointer_pool,
     resolve_git_sha,
@@ -249,7 +252,7 @@ def create_app(
 
     work_item_registry = build_default_work_item_registry()
     tool_registry = build_default_tool_registry()
-    tool_policy_gate = build_default_policy_gate(tool_registry)
+    security_audit = SecurityAuditService()
 
     lifespan_state: dict[
         str,
@@ -295,6 +298,33 @@ def create_app(
         new_factory = async_sessionmaker(engine, expire_on_commit=False)
         lifespan_state["session_factory"] = new_factory
         return new_factory
+
+    async def _on_policy_access_denied(
+        _session: AsyncSession,
+        ctx: ToolExecutionContext,
+        spec: ToolSpec,
+        reason: str,
+        required_permission: str | None,
+    ) -> None:
+        factory = get_session_factory()
+        async with factory() as audit_session, audit_session.begin():
+            await security_audit.record_access_denied(
+                audit_session,
+                actor_staff_id=ctx.staff_account_id,
+                actor_role=(ctx.resolve_actor_role_label() or "")[:32] or None,
+                resource_type="Tool",
+                resource_id=spec.name,
+                reason=reason,
+                required_permission=required_permission,
+                data_scope_summary=(
+                    ctx.data_scope.to_summary_dict() if ctx.data_scope is not None else None
+                ),
+            )
+
+    tool_policy_gate = ToolPolicyGate(
+        tool_registry,
+        on_access_denied=_on_policy_access_denied,
+    )
 
     def _build_default_run_runtime() -> PostgresThreadRunRuntime:
         return PostgresThreadRunRuntime(

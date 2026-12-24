@@ -3,6 +3,7 @@
 严格依赖 `wings.shared`（由 AST 模块依赖有向无环图守卫强制约束）。
 """
 
+from wings.domain_ledger.data_scope import build_data_scope_clause
 from wings.domain_ledger.internal_read_tools import (
     InternalHighRiskPendingOverviewInput,
     InternalSearchWorkersInput,
@@ -96,6 +97,7 @@ __all__ = [
     "WorkerLedgerTools",
     "WorkerPayoutBreakdownInput",
     "WorkerShiftAttendanceInput",
+    "build_data_scope_clause",
     "build_demo_seed_objects",
     "compute_identity_match_key",
     "get_high_risk_pending_overview",

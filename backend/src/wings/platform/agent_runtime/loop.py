@@ -43,8 +43,10 @@ from wings.shared import (
     ActorRole,
     AllowedEvidenceItem,
     AuthorizationError,
+    DataScope,
     DomainValidationError,
     PiiRedactor,
+    resolve_required_permission_for_role,
 )
 
 TierSelector = Callable[[int, int, RunMetricsAccumulator], ModelTier]
@@ -128,12 +130,47 @@ class AgentLoopConfig:
     metadata_base: dict[str, Any] = field(default_factory=_empty_metadata)
 
 
+def _proposal_authorized(
+    *,
+    proposal: ActionProposalPayload,
+    actor_role: ActorRole | None,
+    actor_permissions: frozenset[str] | None,
+    actor_data_scope: DataScope | None,
+    target_client_id: str | None,
+    target_site_id: str | None,
+) -> bool:
+    """按权限码（优先）AND 数据域校验审批恢复是否被授权。"""
+    required_perm = (
+        proposal.required_permission
+        or resolve_required_permission_for_role(proposal.required_role).value
+    )
+    if actor_permissions is not None:
+        if required_perm not in actor_permissions:
+            return False
+    elif actor_role is not None:
+        if not _role_satisfies(actor_role, proposal.required_role):
+            return False
+    else:
+        return False
+
+    if actor_data_scope is not None:
+        if actor_data_scope.is_empty:
+            return False
+        if (
+            target_client_id is not None or target_site_id is not None
+        ) and not actor_data_scope.covers(target_client_id, target_site_id):
+            return False
+    return True
+
+
 @dataclass(frozen=True, slots=True)
 class ApprovalResumeDecision:
     """用于恢复挂起图执行的人工批准/改参/驳回决策载荷。"""
 
     approved: bool
-    actor_role: ActorRole
+    actor_role: ActorRole | None = None
+    actor_permissions: frozenset[str] | None = None
+    actor_data_scope: DataScope | None = None
     edited_fields: Mapping[str, Any] | None = None
     decision_note: str | None = None
 
@@ -667,16 +704,44 @@ def _build_compiled_graph(runtime: _LoopRuntime, checkpointer: Any | None) -> An
         if proposal_raw is not None:
             proposal = ActionProposalPayload.model_validate(proposal_raw)
             raw_role = decision_dict.get("actor_role")
-            if not isinstance(raw_role, str) or not raw_role.strip():
-                raise AuthorizationError("Approval resume requires actor_role")
-            actor_role = ActorRole(raw_role)
-            if not _role_satisfies(actor_role, proposal.required_role):
+            actor_role = (
+                ActorRole(raw_role)
+                if isinstance(raw_role, str) and raw_role in {r.value for r in ActorRole}
+                else None
+            )
+            raw_perms = decision_dict.get("actor_permissions")
+            actor_perms = (
+                frozenset(str(p) for p in cast(list[Any], raw_perms))
+                if isinstance(raw_perms, list)
+                else None
+            )
+            raw_scope = decision_dict.get("actor_data_scope")
+            actor_scope: DataScope | None = None
+            if isinstance(raw_scope, Mapping):
+                scope_map = cast(Mapping[str, Any], raw_scope)
+                actor_scope = (
+                    DataScope.all_access()
+                    if bool(scope_map.get("is_all"))
+                    else DataScope.restricted(
+                        client_ids=cast(list[str], scope_map.get("client_ids", [])),
+                        site_ids=cast(list[str], scope_map.get("site_ids", [])),
+                    )
+                )
+            if not _proposal_authorized(
+                proposal=proposal,
+                actor_role=actor_role,
+                actor_permissions=actor_perms,
+                actor_data_scope=actor_scope,
+                target_client_id=runtime.tool_ctx.client_id,
+                target_site_id=runtime.tool_ctx.site_id,
+            ):
                 raise AuthorizationError(
-                    f"Role '{actor_role.value}' cannot approve proposal requiring "
-                    f"'{proposal.required_role.value}'",
+                    "Actor is not authorized to approve proposal "
+                    f"requiring '{proposal.required_permission or proposal.required_role.value}'",
                     details={
-                        "actor_role": actor_role.value,
+                        "actor_role": raw_role,
                         "required_role": proposal.required_role.value,
+                        "required_permission": proposal.required_permission,
                     },
                 )
 
@@ -698,16 +763,44 @@ def _build_compiled_graph(runtime: _LoopRuntime, checkpointer: Any | None) -> An
         decision = state["approval_decision"] or {}
 
         raw_role = decision.get("actor_role")
-        if not isinstance(raw_role, str) or not raw_role.strip():
-            raise AuthorizationError("Approval resume requires actor_role")
-        actor_role = ActorRole(raw_role)
-        if not _role_satisfies(actor_role, proposal.required_role):
+        actor_role = (
+            ActorRole(raw_role)
+            if isinstance(raw_role, str) and raw_role in {r.value for r in ActorRole}
+            else None
+        )
+        raw_perms = decision.get("actor_permissions")
+        actor_perms = (
+            frozenset(str(p) for p in cast(list[Any], raw_perms))
+            if isinstance(raw_perms, list)
+            else None
+        )
+        raw_scope = decision.get("actor_data_scope")
+        actor_scope: DataScope | None = None
+        if isinstance(raw_scope, Mapping):
+            scope_map = cast(Mapping[str, Any], raw_scope)
+            actor_scope = (
+                DataScope.all_access()
+                if bool(scope_map.get("is_all"))
+                else DataScope.restricted(
+                    client_ids=cast(list[str], scope_map.get("client_ids", [])),
+                    site_ids=cast(list[str], scope_map.get("site_ids", [])),
+                )
+            )
+        if not _proposal_authorized(
+            proposal=proposal,
+            actor_role=actor_role,
+            actor_permissions=actor_perms,
+            actor_data_scope=actor_scope,
+            target_client_id=runtime.tool_ctx.client_id,
+            target_site_id=runtime.tool_ctx.site_id,
+        ):
             raise AuthorizationError(
-                f"Role '{actor_role.value}' cannot approve proposal requiring "
-                f"'{proposal.required_role.value}'",
+                "Actor is not authorized to approve proposal "
+                f"requiring '{proposal.required_permission or proposal.required_role.value}'",
                 details={
-                    "actor_role": actor_role.value,
+                    "actor_role": raw_role,
                     "required_role": proposal.required_role.value,
+                    "required_permission": proposal.required_permission,
                 },
             )
 
@@ -717,7 +810,16 @@ def _build_compiled_graph(runtime: _LoopRuntime, checkpointer: Any | None) -> An
             if isinstance(edited_fields_raw, Mapping)
             else None
         )
-        exec_ctx = replace(runtime.tool_ctx, actor_role=actor_role)
+        exec_ctx = replace(
+            runtime.tool_ctx,
+            actor_role=actor_role,
+            staff_permissions=(
+                actor_perms if actor_perms is not None else runtime.tool_ctx.staff_permissions
+            ),
+            data_scope=(
+                actor_scope if actor_scope is not None else runtime.tool_ctx.data_scope
+            ),
+        )
 
         t_start = time.time_ns()
         async with _open_session(runtime.session_provider) as session:
@@ -1151,19 +1253,39 @@ class AgentLoopRunner:
             proposal_raw = state_values.get("pending_proposal")
             if isinstance(proposal_raw, Mapping):
                 proposal = ActionProposalPayload.model_validate(proposal_raw)
-                if not _role_satisfies(decision.actor_role, proposal.required_role):
+                if not _proposal_authorized(
+                    proposal=proposal,
+                    actor_role=decision.actor_role,
+                    actor_permissions=decision.actor_permissions,
+                    actor_data_scope=decision.actor_data_scope,
+                    target_client_id=tool_ctx.client_id,
+                    target_site_id=tool_ctx.site_id,
+                ):
                     raise AuthorizationError(
-                        f"Role '{decision.actor_role.value}' cannot approve proposal requiring "
-                        f"'{proposal.required_role.value}'",
+                        "Actor is not authorized to approve proposal requiring "
+                        f"'{proposal.required_permission or proposal.required_role.value}'",
                         details={
-                            "actor_role": decision.actor_role.value,
+                            "actor_role": (
+                                decision.actor_role.value if decision.actor_role else None
+                            ),
                             "required_role": proposal.required_role.value,
+                            "required_permission": proposal.required_permission,
                         },
                     )
 
         resume_payload: dict[str, Any] = {
             "approved": decision.approved,
-            "actor_role": decision.actor_role.value,
+            "actor_role": decision.actor_role.value if decision.actor_role is not None else None,
+            "actor_permissions": (
+                sorted(decision.actor_permissions)
+                if decision.actor_permissions is not None
+                else None
+            ),
+            "actor_data_scope": (
+                decision.actor_data_scope.to_summary_dict()
+                if decision.actor_data_scope is not None
+                else None
+            ),
             "edited_fields": dict(decision.edited_fields) if decision.edited_fields else None,
             "decision_note": decision.decision_note,
         }

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import cast
+from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,7 +34,7 @@ from wings.platform.agent_runtime import (
     ToolSideEffect,
     ToolSpec,
 )
-from wings.shared import ActorRole, AllowedEvidenceItem
+from wings.shared import ActorRole, AllowedEvidenceItem, DataScope, PermissionCode
 
 
 class UnifiedWorkerShiftAttendanceInput(BaseModel):
@@ -114,16 +114,24 @@ def _envelope_to_invocation_result(tool_name: str, envelope: ToolEnvelope) -> To
     )
 
 
+def _resolve_tool_data_scope(ctx: ToolExecutionContext) -> DataScope | None:
+    if ctx.trust_scope == CallerTrustScope.INTERNAL_STAFF:
+        return ctx.data_scope
+    return None
+
+
 async def _handle_worker_shift_attendance(
     ctx: ToolExecutionContext,
     session: AsyncSession,
     args: BaseModel,
 ) -> ToolInvocationResult:
-    del ctx
     parsed = cast(UnifiedWorkerShiftAttendanceInput, args)
     ledger = WorkerLedgerTools(
         session=session,
-        context=WorkerBoundContext(worker_id=parsed.worker_id),
+        context=WorkerBoundContext(
+            worker_id=parsed.worker_id,
+            data_scope=_resolve_tool_data_scope(ctx),
+        ),
     )
     envelope = await ledger.get_worker_shift_attendance(
         date_from=parsed.date_from,
@@ -138,11 +146,13 @@ async def _handle_worker_payout_breakdown(
     session: AsyncSession,
     args: BaseModel,
 ) -> ToolInvocationResult:
-    del ctx
     parsed = cast(UnifiedWorkerPayoutBreakdownInput, args)
     ledger = WorkerLedgerTools(
         session=session,
-        context=WorkerBoundContext(worker_id=parsed.worker_id),
+        context=WorkerBoundContext(
+            worker_id=parsed.worker_id,
+            data_scope=_resolve_tool_data_scope(ctx),
+        ),
     )
     envelope = await ledger.get_worker_payout_breakdown(
         date_from=parsed.date_from,
@@ -157,11 +167,13 @@ async def _handle_worker_engagement_summary(
     session: AsyncSession,
     args: BaseModel,
 ) -> ToolInvocationResult:
-    del ctx
     parsed = cast(UnifiedWorkerEngagementSummaryInput, args)
     ledger = WorkerLedgerTools(
         session=session,
-        context=WorkerBoundContext(worker_id=parsed.worker_id),
+        context=WorkerBoundContext(
+            worker_id=parsed.worker_id,
+            data_scope=_resolve_tool_data_scope(ctx),
+        ),
     )
     envelope = await ledger.get_worker_engagement_summary()
     return _envelope_to_invocation_result("get_worker_engagement_summary", envelope)
@@ -172,11 +184,13 @@ async def _handle_settlement_batch_audit(
     session: AsyncSession,
     args: BaseModel,
 ) -> ToolInvocationResult:
-    del ctx
     parsed = cast(UnifiedSettlementBatchAuditInput, args)
     ledger = ClientLedgerTools(
         session=session,
-        context=ClientBoundContext(client_id=parsed.client_id),
+        context=ClientBoundContext(
+            client_id=parsed.client_id,
+            data_scope=_resolve_tool_data_scope(ctx),
+        ),
     )
     envelope = await ledger.get_settlement_batch_audit(batch_id=parsed.batch_id)
     return _envelope_to_invocation_result("get_settlement_batch_audit", envelope)
@@ -187,11 +201,13 @@ async def _handle_client_compliance_profile(
     session: AsyncSession,
     args: BaseModel,
 ) -> ToolInvocationResult:
-    del ctx
     parsed = cast(UnifiedClientComplianceProfileInput, args)
     ledger = ClientLedgerTools(
         session=session,
-        context=ClientBoundContext(client_id=parsed.client_id),
+        context=ClientBoundContext(
+            client_id=parsed.client_id,
+            data_scope=_resolve_tool_data_scope(ctx),
+        ),
     )
     envelope = await ledger.get_client_compliance_profile()
     return _envelope_to_invocation_result("get_client_compliance_profile", envelope)
@@ -202,9 +218,22 @@ async def _handle_search_workers(
     session: AsyncSession,
     args: BaseModel,
 ) -> ToolInvocationResult:
-    del ctx
     parsed = cast(InternalSearchWorkersInput, args)
-    envelope = await search_workers_read_only(session, parsed.query)
+    data_scope = _resolve_tool_data_scope(ctx)
+    envelope = await search_workers_read_only(
+        session,
+        parsed.query,
+        data_scope=data_scope,
+    )
+    if ctx.on_bulk_query is not None:
+        raw_items: Any = envelope.data
+        result_count = len(cast(list[Any], raw_items)) if isinstance(raw_items, list) else 0
+        await ctx.on_bulk_query(
+            "search_workers_read_only",
+            {"query": parsed.query},
+            data_scope.to_summary_dict() if data_scope is not None else {"is_all": True},
+            result_count,
+        )
     return _envelope_to_invocation_result("search_workers_read_only", envelope)
 
 
@@ -213,12 +242,12 @@ async def _handle_worker_recent_shifts(
     session: AsyncSession,
     args: BaseModel,
 ) -> ToolInvocationResult:
-    del ctx
     parsed = cast(InternalWorkerRecentShiftsInput, args)
     envelope = await get_worker_recent_shifts_and_payouts(
         session,
         parsed.worker_query,
         days=parsed.days,
+        data_scope=_resolve_tool_data_scope(ctx),
     )
     return _envelope_to_invocation_result("get_worker_recent_shifts_and_payouts", envelope)
 
@@ -228,9 +257,22 @@ async def _handle_settlement_batch_summary(
     session: AsyncSession,
     args: BaseModel,
 ) -> ToolInvocationResult:
-    del ctx
     parsed = cast(InternalSettlementBatchSummaryInput, args)
-    envelope = await get_settlement_batch_summary(session, parsed.query)
+    data_scope = _resolve_tool_data_scope(ctx)
+    envelope = await get_settlement_batch_summary(
+        session,
+        parsed.query,
+        data_scope=data_scope,
+    )
+    if ctx.on_bulk_query is not None:
+        raw_items: Any = envelope.data
+        result_count = len(cast(list[Any], raw_items)) if isinstance(raw_items, list) else 0
+        await ctx.on_bulk_query(
+            "get_settlement_batch_summary",
+            {"query": parsed.query},
+            data_scope.to_summary_dict() if data_scope is not None else {"is_all": True},
+            result_count,
+        )
     return _envelope_to_invocation_result("get_settlement_batch_summary", envelope)
 
 
@@ -240,8 +282,13 @@ async def _handle_high_risk_pending_overview(
     args: BaseModel,
 ) -> ToolInvocationResult:
     del args
-    role = (ctx.actor_role or ActorRole.CASE_SPECIALIST).value
-    envelope = await get_high_risk_pending_overview(session, staff_role=role)
+    role = ctx.resolve_actor_role_label() or ActorRole.CASE_SPECIALIST.value
+    envelope = await get_high_risk_pending_overview(
+        session,
+        staff_role=role,
+        staff_permissions=ctx.staff_permissions,
+        data_scope=_resolve_tool_data_scope(ctx),
+    )
     return _envelope_to_invocation_result("get_high_risk_pending_overview", envelope)
 
 
@@ -262,6 +309,7 @@ def register_domain_ledger_tools(registry: ToolRegistry) -> None:
             side_effect=ToolSideEffect.READ_ONLY,
             allowed_scopes=both_scopes,
             subject_bound_fields=("worker_id",),
+            required_permission=PermissionCode.LEDGER_READ.value,
             tags=frozenset({"ticket", "copilot"}),
         ),
         ToolSpec(
@@ -275,6 +323,7 @@ def register_domain_ledger_tools(registry: ToolRegistry) -> None:
             side_effect=ToolSideEffect.READ_ONLY,
             allowed_scopes=both_scopes,
             subject_bound_fields=("worker_id",),
+            required_permission=PermissionCode.LEDGER_READ.value,
             tags=frozenset({"ticket", "copilot"}),
         ),
         ToolSpec(
@@ -288,6 +337,7 @@ def register_domain_ledger_tools(registry: ToolRegistry) -> None:
             side_effect=ToolSideEffect.READ_ONLY,
             allowed_scopes=both_scopes,
             subject_bound_fields=("worker_id",),
+            required_permission=PermissionCode.LEDGER_READ.value,
             tags=frozenset({"ticket", "copilot"}),
         ),
         ToolSpec(
@@ -301,6 +351,8 @@ def register_domain_ledger_tools(registry: ToolRegistry) -> None:
             side_effect=ToolSideEffect.READ_ONLY,
             allowed_scopes=both_scopes,
             subject_bound_fields=("client_id",),
+            required_permission=PermissionCode.LEDGER_READ.value,
+            requires_data_scope_check=True,
             tags=frozenset({"compliance_review", "copilot"}),
         ),
         ToolSpec(
@@ -314,6 +366,8 @@ def register_domain_ledger_tools(registry: ToolRegistry) -> None:
             side_effect=ToolSideEffect.READ_ONLY,
             allowed_scopes=both_scopes,
             subject_bound_fields=("client_id",),
+            required_permission=PermissionCode.LEDGER_READ.value,
+            requires_data_scope_check=True,
             tags=frozenset({"compliance_review", "copilot"}),
         ),
         ToolSpec(
@@ -323,6 +377,7 @@ def register_domain_ledger_tools(registry: ToolRegistry) -> None:
             handler=_handle_search_workers,
             side_effect=ToolSideEffect.READ_ONLY,
             allowed_scopes=internal_only,
+            required_permission=PermissionCode.LEDGER_READ.value,
             tags=frozenset({"copilot", "copilot_free"}),
         ),
         ToolSpec(
@@ -334,6 +389,7 @@ def register_domain_ledger_tools(registry: ToolRegistry) -> None:
             handler=_handle_worker_recent_shifts,
             side_effect=ToolSideEffect.READ_ONLY,
             allowed_scopes=internal_only,
+            required_permission=PermissionCode.LEDGER_READ.value,
             tags=frozenset({"copilot", "copilot_free"}),
         ),
         ToolSpec(
@@ -345,6 +401,7 @@ def register_domain_ledger_tools(registry: ToolRegistry) -> None:
             handler=_handle_settlement_batch_summary,
             side_effect=ToolSideEffect.READ_ONLY,
             allowed_scopes=internal_only,
+            required_permission=PermissionCode.LEDGER_READ.value,
             tags=frozenset({"copilot", "copilot_free"}),
         ),
         ToolSpec(
@@ -354,6 +411,7 @@ def register_domain_ledger_tools(registry: ToolRegistry) -> None:
             handler=_handle_high_risk_pending_overview,
             side_effect=ToolSideEffect.READ_ONLY,
             allowed_scopes=internal_only,
+            required_permission=PermissionCode.LEDGER_READ.value,
             tags=frozenset({"copilot", "copilot_free"}),
         ),
     )

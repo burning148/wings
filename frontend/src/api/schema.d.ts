@@ -2064,6 +2064,13 @@ export interface components {
              * @default false
              */
             title_locked: boolean;
+            /** Uncovered Scope Message */
+            uncovered_scope_message?: string | null;
+            /**
+             * Uncovered Scope Warning
+             * @default false
+             */
+            uncovered_scope_warning: boolean;
             /**
              * Updated At
              * Format: date-time
@@ -2185,6 +2192,13 @@ export interface components {
              * @default false
              */
             title_locked: boolean;
+            /** Uncovered Scope Message */
+            uncovered_scope_message?: string | null;
+            /**
+             * Uncovered Scope Warning
+             * @default false
+             */
+            uncovered_scope_warning: boolean;
             /**
              * Updated At
              * Format: date-time

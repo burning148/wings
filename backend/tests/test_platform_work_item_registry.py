@@ -76,6 +76,14 @@ class _StubWorkItemHandle:
         return "虹桥枢纽站"
 
     @property
+    def client_id(self) -> str | None:
+        return "CLI-001"
+
+    @property
+    def site_id(self) -> str | None:
+        return "SITE-SH-01"
+
+    @property
     def client_code(self) -> str | None:
         return "CL-001"
 

@@ -16,7 +16,7 @@ from wings.platform.agent_runtime import (
     ToolSideEffect,
     ToolSpec,
 )
-from wings.shared import ActorRole
+from wings.shared import ActorRole, PermissionCode
 
 
 class EscalateWorkItemInput(BaseModel):
@@ -126,7 +126,9 @@ def register_staff_copilot_write_tools(registry: ToolRegistry) -> None:
             risk_tier=ToolRiskTier.MEDIUM,
             allowed_scopes=internal_only,
             editable_fields=frozenset({"reason"}),
+            required_permission=PermissionCode.WORKSPACE_USE.value,
             required_approval_role=ActorRole.CASE_SPECIALIST,
+            required_approval_permission=PermissionCode.APPROVAL_TICKET_STANDARD.value,
             action_title="升级转交风控审核员",
             tags=copilot_tags,
         ),
@@ -139,7 +141,9 @@ def register_staff_copilot_write_tools(registry: ToolRegistry) -> None:
             risk_tier=ToolRiskTier.HIGH,
             allowed_scopes=internal_only,
             editable_fields=frozenset({"reason"}),
+            required_permission=PermissionCode.WORKSPACE_USE.value,
             required_approval_role=ActorRole.CASE_SPECIALIST,
+            required_approval_permission=PermissionCode.APPROVAL_TICKET_STANDARD.value,
             action_title="转为人工接管",
             tags=copilot_tags,
         ),
@@ -152,7 +156,9 @@ def register_staff_copilot_write_tools(registry: ToolRegistry) -> None:
             risk_tier=ToolRiskTier.HIGH,
             allowed_scopes=internal_only,
             editable_fields=frozenset({"amended_content", "reason"}),
+            required_permission=PermissionCode.WORKSPACE_USE.value,
             required_approval_role=ActorRole.COMPLIANCE_REVIEWER,
+            required_approval_permission=PermissionCode.WORK_ITEM_REOPEN_AMEND.value,
             action_title="重开并追加更正答复",
             tags=copilot_tags,
         ),

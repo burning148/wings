@@ -173,6 +173,11 @@ from wings.platform.workspace.schemas import (
     WorkThreadTrace,
     WorkThreadTraceStep,
 )
+from wings.platform.workspace.scope_coverage import (
+    UNCOVERED_SCOPE_WARNING_MESSAGE,
+    UncoveredScopeIndex,
+    load_uncovered_scope_index,
+)
 from wings.platform.workspace.service import WorkspaceService
 from wings.platform.workspace.title_service import (
     JOB_TYPE_AUTO_TITLE,
@@ -210,6 +215,7 @@ __all__ = [
     "RISK_SORT_ORDER",
     "RUN_CANCEL_NOTIFY_CHANNEL",
     "RUN_EVENTS_NOTIFY_CHANNEL",
+    "UNCOVERED_SCOPE_WARNING_MESSAGE",
     "WORKER_CRASHED_EMPTY_PLACEHOLDER",
     "ActiveThreadRun",
     "ActiveThreadRunManager",
@@ -292,6 +298,7 @@ __all__ = [
     "TraceStepCollector",
     "TraceStepKind",
     "TraceStepStatus",
+    "UncoveredScopeIndex",
     "UpdateRoleRequest",
     "UpdateStaffAccountRequest",
     "UpdateStaffDataScopeRequest",
@@ -332,6 +339,7 @@ __all__ = [
     "humanize_evidence",
     "load_entity_aux",
     "load_staff_principal",
+    "load_uncovered_scope_index",
     "make_entity_thread_id",
     "message_from_row",
     "parse_entity_thread_id",

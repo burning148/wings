@@ -309,6 +309,8 @@ class WorkThreadSummary(BaseModel):
     is_running: bool = False
     run_status: WorkThreadRunStatus = "idle"
     match_snippet: str | None = None
+    uncovered_scope_warning: bool = False
+    uncovered_scope_message: str | None = None
 
 
 class WorkThreadListResponse(BaseModel):
@@ -358,6 +360,8 @@ class WorkThreadDetail(BaseModel):
     archived_at: datetime | None = None
     is_running: bool = False
     run_status: WorkThreadRunStatus = "idle"
+    uncovered_scope_warning: bool = False
+    uncovered_scope_message: str | None = None
 
 
 class CreateWorkThreadRequest(BaseModel):

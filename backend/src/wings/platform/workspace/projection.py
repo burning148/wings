@@ -35,11 +35,13 @@ from wings.shared import (
     ActorRole,
     ApprovalStatus,
     ComplianceReviewStatus,
+    DataScope,
     DomainValidationError,
     EvidenceCitation,
     EvidenceSourceType,
     PiiRedactor,
     TicketStatus,
+    resolve_required_permission_for_role,
 )
 
 CST_OFFSET = timedelta(hours=8)
@@ -468,17 +470,34 @@ def resolve_entity_lifecycle(
     raw_risk: str,
     latest_appr: ApprovalRequest | None,
     audits: Sequence[AuditEventRecord],
-    staff_role: ActorRole,
+    staff_role: ActorRole | None,
     explicit_thread: WorkThread | None,
+    staff_permissions: frozenset[str] | None = None,
+    staff_data_scope: DataScope | None = None,
+    client_id: str | None = None,
+    site_id: str | None = None,
+    is_uncovered: bool = False,
 ) -> tuple[ThreadStatus, ThreadRiskLevel, ActorRole | None, str | None, bool]:
-    """返回 `(thread_status, risk_level, assigned_role, read_only_reason, include_in_list)`。"""
+    """返回 `(thread_status, risk_level, assigned_role, read_only_reason, include_in_list)`。
+
+    同时支持基于标准 `PermissionCode` + 三级 `DataScope` 的双重判定与未覆盖范围全局兜底。
+    """
     risk_val = cast(
         ThreadRiskLevel,
         raw_risk if raw_risk in ("low", "medium", "high") else "medium",
     )
-    was_escalated_by_me = any(
-        ev.event_type == "approval_escalated" and ev.actor_role == staff_role.value
-        for ev in audits
+    role_value = staff_role.value if staff_role is not None else None
+    was_escalated_by_me = bool(
+        role_value
+        and any(
+            ev.event_type == "approval_escalated" and ev.actor_role == role_value
+            for ev in audits
+        )
+    )
+    scope_covered = (
+        True
+        if staff_data_scope is None
+        else staff_data_scope.covers(client_id, site_id)
     )
 
     if (
@@ -486,10 +505,36 @@ def resolve_entity_lifecycle(
         and latest_appr is not None
         and latest_appr.status == ApprovalStatus.PENDING.value
     ):
-        assigned = ActorRole(latest_appr.assigned_role)
+        assigned = (
+            ActorRole(latest_appr.assigned_role)
+            if latest_appr.assigned_role in {r.value for r in ActorRole}
+            else None
+        )
         risk_val = cast(ThreadRiskLevel, latest_appr.risk_level)
-        if assigned == staff_role:
-            return "pending", risk_val, assigned, None, True
+        required_perm = (
+            latest_appr.required_permission
+            or resolve_required_permission_for_role(latest_appr.assigned_role).value
+        )
+        has_perm = (
+            (required_perm in staff_permissions)
+            if staff_permissions is not None
+            else (assigned is not None and assigned == staff_role)
+        )
+        if not scope_covered:
+            return (
+                "pending",
+                risk_val,
+                assigned,
+                "该事项不在你的数据域范围内，无权访问。",
+                False,
+            )
+        if has_perm:
+            # 内置岗位分流：风控审核员默认聚焦高危/已升级单（不被常规专员单刷屏）；
+            # 自定义角色（staff_role 为 None）按权限码直接纳入待办。
+            same_builtin_queue = (
+                staff_role is None or assigned is None or assigned == staff_role
+            )
+            return "pending", risk_val, assigned, None, same_builtin_queue
         if was_escalated_by_me:
             return (
                 "escalated",
@@ -511,20 +556,42 @@ def resolve_entity_lifecycle(
         if latest_appr is None:
             assigned_auto = (
                 ActorRole(explicit_thread.assigned_role)
-                if explicit_thread is not None and explicit_thread.assigned_role
+                if explicit_thread is not None
+                and explicit_thread.assigned_role in {r.value for r in ActorRole}
                 else (
                     ActorRole.COMPLIANCE_REVIEWER
                     if risk_val == "high"
                     else ActorRole.CASE_SPECIALIST
                 )
             )
-            relevant = assigned_auto == staff_role
+            if not scope_covered:
+                return "auto_closed", risk_val, assigned_auto, None, False
+            if staff_permissions is not None:
+                auto_perm = resolve_required_permission_for_role(assigned_auto).value
+                relevant = auto_perm in staff_permissions
+            else:
+                relevant = assigned_auto == staff_role
             return "auto_closed", risk_val, assigned_auto, None, relevant
 
-        assigned_done = ActorRole(latest_appr.assigned_role)
+        assigned_done = (
+            ActorRole(latest_appr.assigned_role)
+            if latest_appr.assigned_role in {r.value for r in ActorRole}
+            else None
+        )
+        if not scope_covered:
+            return "resolved", risk_val, assigned_done, None, False
+        required_perm = (
+            latest_appr.required_permission
+            or resolve_required_permission_for_role(latest_appr.assigned_role).value
+        )
+        has_perm = (
+            (required_perm in staff_permissions)
+            if staff_permissions is not None
+            else (assigned_done == staff_role)
+        )
         relevant = (
-            assigned_done == staff_role
-            or latest_appr.decided_by_role == staff_role.value
+            has_perm
+            or (role_value is not None and latest_appr.decided_by_role == role_value)
             or was_escalated_by_me
         )
         escalated_ro = (
@@ -535,11 +602,26 @@ def resolve_entity_lifecycle(
         return "resolved", risk_val, assigned_done, escalated_ro, relevant
 
     if raw_status == TicketStatus.HUMAN_TAKEOVER.value:
+        if not scope_covered:
+            return "human_takeover", risk_val, None, None, False
         if latest_appr is not None:
-            assigned_tk = ActorRole(latest_appr.assigned_role)
+            assigned_tk = (
+                ActorRole(latest_appr.assigned_role)
+                if latest_appr.assigned_role in {r.value for r in ActorRole}
+                else None
+            )
+            required_perm = (
+                latest_appr.required_permission
+                or resolve_required_permission_for_role(latest_appr.assigned_role).value
+            )
+            has_perm = (
+                (required_perm in staff_permissions)
+                if staff_permissions is not None
+                else (assigned_tk == staff_role)
+            )
             relevant = (
-                assigned_tk == staff_role
-                or latest_appr.decided_by_role == staff_role.value
+                has_perm
+                or (role_value is not None and latest_appr.decided_by_role == role_value)
                 or was_escalated_by_me
             )
             escalated_ro = (
@@ -551,11 +633,15 @@ def resolve_entity_lifecycle(
         assigned_tk = (
             ActorRole.COMPLIANCE_REVIEWER if risk_val == "high" else ActorRole.CASE_SPECIALIST
         )
+        if staff_permissions is not None:
+            tk_perm = resolve_required_permission_for_role(assigned_tk).value
+            return "human_takeover", risk_val, assigned_tk, None, tk_perm in staff_permissions
         return "human_takeover", risk_val, assigned_tk, None, assigned_tk == staff_role
 
     assigned_proc = (
         ActorRole(explicit_thread.assigned_role)
-        if explicit_thread is not None and explicit_thread.assigned_role
+        if explicit_thread is not None
+        and explicit_thread.assigned_role in {r.value for r in ActorRole}
         else (ActorRole.COMPLIANCE_REVIEWER if risk_val == "high" else ActorRole.CASE_SPECIALIST)
     )
     return "chatting", risk_val, assigned_proc, None, False
