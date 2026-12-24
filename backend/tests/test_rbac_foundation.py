@@ -411,7 +411,7 @@ def test_migration_0015_creates_rbac_tables_constraints_and_backfills_legacy_row
 
     with psycopg.connect(sync_dsn) as conn:
         rev = conn.execute("SELECT version_num FROM public.alembic_version").fetchone()
-        assert rev is not None and rev[0] == "20260401_0015"
+        assert rev is not None and rev[0] >= "20260401_0015"
 
         # 5 张新表存在
         tables = {

@@ -75,3 +75,16 @@ class TooManyRequestsError(WingsError):
     """当触发单账号并发上限或频率保护时抛出。"""
 
     default_code = "too_many_requests"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str | None = None,
+        details: dict[str, Any] | None = None,
+        retry_after_seconds: int | None = None,
+    ) -> None:
+        super().__init__(message, code=code, details=details)
+        self.retry_after_seconds: int | None = (
+            max(1, int(retry_after_seconds)) if retry_after_seconds is not None else None
+        )
