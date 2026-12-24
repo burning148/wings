@@ -87,7 +87,7 @@ class WorkspaceService:
             await self._security_audit.record_access_denied(
                 audit_session,
                 actor_staff_id=staff.id,
-                actor_role=staff.display_role_code[:32] or None,
+                actor_role=staff.audit_actor_role,
                 resource_type=resource_type,
                 resource_id=resource_id,
                 reason=reason,

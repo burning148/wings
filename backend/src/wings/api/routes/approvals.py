@@ -16,7 +16,7 @@ from wings.platform.hitl import (
     TakeoverReplyResponse,
 )
 from wings.platform.workspace import StaffPrincipal
-from wings.shared import ActorRole, PermissionCode
+from wings.shared import ActorRole, AuthorizationError, PermissionCode
 
 _HITL_APPROVAL_PERMISSIONS: tuple[PermissionCode, ...] = (
     PermissionCode.APPROVAL_TICKET_STANDARD,
@@ -34,16 +34,21 @@ async def _resolve_hitl_actor(
     resource_type: str,
     resource_id: str,
 ) -> tuple[StaffPrincipal | None, ActorRole | None]:
-    """解析 HITL 操作主体；已认证时拒绝伪造角色头与无业务审批权账号（防 ID 枚举）。"""
+    """解析 HITL 操作主体；已认证时强制执行改密门禁、角色头校验与审批权校验（防 ID 枚举）。"""
     if staff is not None:
-        if header_role is not None and (staff.role is None or header_role != staff.role):
+        if staff.must_change_password:
+            raise AuthorizationError(
+                "请先修改初始密码后再继续访问系统",
+                code="password_change_required",
+            )
+        if header_role is not None and header_role.value not in staff.roles:
             reason = (
                 f"伪造或冲突的 X-Wings-Actor-Role 请求头 '{header_role.value}' "
                 f"与当前员工账号角色 '{staff.display_role_code}' 不符"
             )
             await hitl_service.record_access_denied(
                 actor_staff_id=staff.id,
-                actor_role=staff.display_role_code[:32] or None,
+                actor_role=staff.audit_actor_role,
                 resource_type=resource_type,
                 resource_id=resource_id,
                 reason=reason,
@@ -57,7 +62,7 @@ async def _resolve_hitl_actor(
             reason = "当前账号缺少一线业务审批权限（三权分立），禁止访问 HITL 审批接口"
             await hitl_service.record_access_denied(
                 actor_staff_id=staff.id,
-                actor_role=staff.display_role_code[:32] or None,
+                actor_role=staff.audit_actor_role,
                 resource_type=resource_type,
                 resource_id=resource_id,
                 reason=reason,
@@ -67,7 +72,7 @@ async def _resolve_hitl_actor(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Authenticated StaffAccount lacks frontline approval permission",
             )
-        return staff, staff.role
+        return staff, header_role if header_role is not None else staff.role
     if header_role is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

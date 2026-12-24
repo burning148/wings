@@ -8,9 +8,56 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import ColumnElement, false, or_
+from sqlalchemy import ColumnElement, exists, false, or_
 
 from wings.shared import DataScope
+
+
+def build_worker_data_scope_clause(
+    data_scope: DataScope | None,
+) -> ColumnElement[bool] | None:
+    """构建零工（Worker）三级数据域可见性过滤条件（要求查询已 outerjoin Site）。
+
+    语义：
+    - `data_scope is None` 或 `data_scope.is_all`：返回 `None`（不施加额外 SQL 过滤）。
+    - `data_scope.is_empty`：返回 `false()`（Fail-Closed，零行返回）。
+    - 若零工在授权范围内存在任一 `ShiftRecord`、`PayoutItem`，
+      或其主站点 `Site` 在授权范围内，则可见。
+    """
+    if data_scope is None or data_scope.is_all:
+        return None
+    if data_scope.is_empty:
+        return false()
+
+    from wings.domain_ledger.models import PayoutItem, ShiftRecord, Site, Worker
+
+    shift_cond = build_data_scope_clause(
+        data_scope,
+        client_col=ShiftRecord.client_id,
+        site_col=ShiftRecord.site_id,
+    )
+    payout_cond = build_data_scope_clause(
+        data_scope,
+        client_col=PayoutItem.client_id,
+        site_col=PayoutItem.site_id,
+    )
+    site_cond = build_data_scope_clause(
+        data_scope,
+        client_col=Site.client_id,
+        site_col=Site.id,
+    )
+    clauses: list[ColumnElement[bool]] = []
+    if shift_cond is not None:
+        clauses.append(exists().where(ShiftRecord.worker_id == Worker.id, shift_cond))
+    if payout_cond is not None:
+        clauses.append(exists().where(PayoutItem.worker_id == Worker.id, payout_cond))
+    if site_cond is not None:
+        clauses.append(site_cond)
+    if not clauses:
+        return false()
+    if len(clauses) == 1:
+        return clauses[0]
+    return or_(*clauses)
 
 
 def build_data_scope_clause(

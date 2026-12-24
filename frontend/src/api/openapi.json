@@ -5300,7 +5300,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Change password for the authenticated StaffAccount, clear must_change_password, bump auth_version, and reissue HttpOnly session cookie",
+        "summary": "Change password for the authenticated StaffAccount and reissue session cookie",
         "tags": [
           "auth"
         ]

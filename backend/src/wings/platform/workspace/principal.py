@@ -51,6 +51,11 @@ class StaffPrincipal:
             return self.roles[0]
         return ""
 
+    @property
+    def audit_actor_role(self) -> str | None:
+        """返回截断至 32 字符的审计角色标签，空串返回 None。"""
+        return self.display_role_code[:32] or None
+
     def has_permission(self, permission: str | PermissionCode) -> bool:
         """判定当前员工是否持有指定功能权限点（Permission）。"""
         code = permission.value if isinstance(permission, PermissionCode) else permission

@@ -161,10 +161,7 @@ def build_auth_router(
         "/change-password",
         response_model=StaffProfileResponse,
         operation_id="changeStaffPassword",
-        summary=(
-            "Change password for the authenticated StaffAccount, clear must_change_password, "
-            "bump auth_version, and reissue HttpOnly session cookie"
-        ),
+        summary="Change password for the authenticated StaffAccount and reissue session cookie",
     )
     async def change_staff_password(
         payload: StaffChangePasswordRequest,

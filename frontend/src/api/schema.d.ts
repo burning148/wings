@@ -238,7 +238,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Change password for the authenticated StaffAccount, clear must_change_password, bump auth_version, and reissue HttpOnly session cookie */
+        /** Change password for the authenticated StaffAccount and reissue session cookie */
         post: operations["changeStaffPassword"];
         delete?: never;
         options?: never;

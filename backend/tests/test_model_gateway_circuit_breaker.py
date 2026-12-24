@@ -489,3 +489,35 @@ async def test_embedding_circuit_breaker_forbids_cross_provider_fallback_and_emi
     assert recorder.total_estimated_cost_cny > 0
     assert isinstance(primary.recorded_invocations[-1], EmbeddingInvocation)
 
+
+def test_open_state_late_failure_does_not_extend_cooldown() -> None:
+    clock = _ManualClock(start=1000.0)
+    cb = ProviderHealthCircuitBreaker(
+        config=ProviderCircuitBreakerConfig(failure_threshold=2, cooldown_seconds=60.0),
+        clock=clock,
+    )
+
+    cb.record_failure(ProviderName.DOUBAO_ARK, retryable=True)
+    cb.record_failure(ProviderName.DOUBAO_ARK, retryable=True)
+    snap_opened = cb.get_snapshot(ProviderName.DOUBAO_ARK)
+    assert snap_opened.state == CircuitState.OPEN
+    assert snap_opened.cooldown_until == 1060.0
+
+    # 在途并发请求在 OPEN 期间延迟失败：不得无限延长 cooldown_until
+    clock.advance(25.0)
+    cb.record_failure(ProviderName.DOUBAO_ARK, retryable=True)
+    snap_after_late = cb.get_snapshot(ProviderName.DOUBAO_ARK)
+    assert snap_after_late.state == CircuitState.OPEN
+    assert snap_after_late.cooldown_until == 1060.0
+    assert snap_after_late.opened_at == 1000.0
+    assert snap_after_late.consecutive_failures == 3
+
+    # 到期后按原定冷却窗口准时进入 Half-Open；探测失败才重新计时冷却
+    clock.advance(35.0)
+    assert cb.get_state(ProviderName.DOUBAO_ARK) == CircuitState.HALF_OPEN
+    cb.record_failure(ProviderName.DOUBAO_ARK, retryable=True)
+    snap_reopened = cb.get_snapshot(ProviderName.DOUBAO_ARK)
+    assert snap_reopened.state == CircuitState.OPEN
+    assert snap_reopened.cooldown_until == 1120.0
+
+

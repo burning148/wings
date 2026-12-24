@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import exists, or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wings.compliance_knowledge import ComplianceKnowledgeService
@@ -21,11 +21,9 @@ from wings.delivery_and_audit import (
     VersionAttribution,
 )
 from wings.domain_ledger import (
-    PayoutItem,
-    ShiftRecord,
     Site,
     Worker,
-    build_data_scope_clause,
+    build_worker_data_scope_clause,
     get_high_risk_pending_overview,
     get_settlement_batch_summary,
     get_worker_recent_shifts_and_payouts,
@@ -836,43 +834,13 @@ async def run_internal_copilot_turn(
         visible_stmt = select(Worker.worker_code, Worker.real_name).outerjoin(
             Site, Worker.primary_site_id == Site.id
         )
-        if data_scope is not None and not data_scope.is_all:
-            if data_scope.is_empty:
-                visible_rows: list[tuple[str, str]] = []
-            else:
-                shift_cond = build_data_scope_clause(
-                    data_scope,
-                    client_col=ShiftRecord.client_id,
-                    site_col=ShiftRecord.site_id,
-                )
-                payout_cond = build_data_scope_clause(
-                    data_scope,
-                    client_col=PayoutItem.client_id,
-                    site_col=PayoutItem.site_id,
-                )
-                site_cond = build_data_scope_clause(
-                    data_scope,
-                    client_col=Site.client_id,
-                    site_col=Site.id,
-                )
-                vis_clauses = [
-                    cond
-                    for cond in (
-                        exists().where(ShiftRecord.worker_id == Worker.id, shift_cond)
-                        if shift_cond is not None
-                        else None,
-                        exists().where(PayoutItem.worker_id == Worker.id, payout_cond)
-                        if payout_cond is not None
-                        else None,
-                        site_cond,
-                    )
-                    if cond is not None
-                ]
-                visible_rows = (
-                    list((await read_session.execute(visible_stmt.where(or_(*vis_clauses)))).all())
-                    if vis_clauses
-                    else []
-                )
+        worker_scope = build_worker_data_scope_clause(data_scope)
+        if data_scope is not None and data_scope.is_empty:
+            visible_rows: list[tuple[str, str]] = []
+        elif worker_scope is not None:
+            visible_rows = list(
+                (await read_session.execute(visible_stmt.where(worker_scope))).all()
+            )
         else:
             visible_rows = list((await read_session.execute(visible_stmt)).all())
 
