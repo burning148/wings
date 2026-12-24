@@ -30,6 +30,11 @@ class UncoveredScopeIndex:
 
     scoped_staff_by_permission: dict[str, tuple[DataScope, ...]]
 
+    def has_scoped_staff(self, required_permission: str) -> bool:
+        """判断当前系统中是否已存在至少 1 名持有该权限的非全局视野活跃员工。"""
+        scopes = self.scoped_staff_by_permission.get(required_permission)
+        return bool(scopes)
+
     def is_uncovered(
         self,
         *,

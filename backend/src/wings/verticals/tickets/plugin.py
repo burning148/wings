@@ -333,6 +333,7 @@ class TicketWorkItemPlugin:
             latest_appr = t_apprs.get(ticket.id)
             audits = t_audits.get(ticket.id, [])
             is_uncovered = False
+            has_scoped_staff_for_perm = False
             if (
                 ticket.status == "pending_approval"
                 and latest_appr is not None
@@ -343,6 +344,7 @@ class TicketWorkItemPlugin:
                     latest_appr.required_permission
                     or resolve_required_permission_for_role(latest_appr.assigned_role).value
                 )
+                has_scoped_staff_for_perm = uncovered_index.has_scoped_staff(req_perm)
                 is_uncovered = uncovered_index.is_uncovered(
                     client_id=ticket.client_id,
                     site_id=ticket.site_id,
@@ -360,6 +362,7 @@ class TicketWorkItemPlugin:
                 client_id=ticket.client_id,
                 site_id=ticket.site_id,
                 is_uncovered=is_uncovered,
+                has_scoped_staff_for_permission=has_scoped_staff_for_perm,
             )
             if not include:
                 continue
@@ -518,6 +521,7 @@ class TicketWorkItemPlugin:
         )
 
         is_uncovered = False
+        has_scoped_staff_for_perm = False
         if (
             ticket.status == "pending_approval"
             and latest_appr is not None
@@ -528,6 +532,7 @@ class TicketWorkItemPlugin:
                 latest_appr.required_permission
                 or resolve_required_permission_for_role(latest_appr.assigned_role).value
             )
+            has_scoped_staff_for_perm = uncovered_index.has_scoped_staff(req_perm)
             is_uncovered = uncovered_index.is_uncovered(
                 client_id=ticket.client_id,
                 site_id=ticket.site_id,
@@ -546,6 +551,7 @@ class TicketWorkItemPlugin:
             client_id=ticket.client_id,
             site_id=ticket.site_id,
             is_uncovered=is_uncovered,
+            has_scoped_staff_for_permission=has_scoped_staff_for_perm,
         )
         show_uncovered = (
             is_uncovered

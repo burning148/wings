@@ -351,6 +351,7 @@ class ComplianceReviewWorkItemPlugin:
             latest_appr = cr_apprs.get(cr_id)
             audits = cr_audits.get(cr_id, [])
             is_uncovered = False
+            has_scoped_staff_for_perm = False
             if (
                 str(cr.status) == "pending_approval"
                 and latest_appr is not None
@@ -361,6 +362,7 @@ class ComplianceReviewWorkItemPlugin:
                     latest_appr.required_permission
                     or resolve_required_permission_for_role(latest_appr.assigned_role).value
                 )
+                has_scoped_staff_for_perm = uncovered_index.has_scoped_staff(req_perm)
                 is_uncovered = uncovered_index.is_uncovered(
                     client_id=cr.client_id,
                     site_id=cr.site_id,
@@ -378,6 +380,7 @@ class ComplianceReviewWorkItemPlugin:
                 client_id=cr.client_id,
                 site_id=cr.site_id,
                 is_uncovered=is_uncovered,
+                has_scoped_staff_for_permission=has_scoped_staff_for_perm,
             )
             if not include:
                 continue
@@ -529,6 +532,7 @@ class ComplianceReviewWorkItemPlugin:
         )
 
         is_uncovered = False
+        has_scoped_staff_for_perm = False
         if (
             str(cr.status) == "pending_approval"
             and latest_appr is not None
@@ -539,6 +543,7 @@ class ComplianceReviewWorkItemPlugin:
                 latest_appr.required_permission
                 or resolve_required_permission_for_role(latest_appr.assigned_role).value
             )
+            has_scoped_staff_for_perm = uncovered_index.has_scoped_staff(req_perm)
             is_uncovered = uncovered_index.is_uncovered(
                 client_id=cr.client_id,
                 site_id=cr.site_id,
@@ -557,6 +562,7 @@ class ComplianceReviewWorkItemPlugin:
             client_id=cr.client_id,
             site_id=cr.site_id,
             is_uncovered=is_uncovered,
+            has_scoped_staff_for_permission=has_scoped_staff_for_perm,
         )
         show_uncovered = (
             is_uncovered

@@ -319,8 +319,8 @@ async def test_ticket_workflow_budget_circuit_open_fails_closed_to_approval_with
 
     fake = FakeLLMProviderAdapter(provider_name=ProviderName.DOUBAO_ARK)
     exhausted_spend = InMemorySpendReader(
-        daily_spend_cny=Decimal("25.00"),
-        monthly_spend_cny=Decimal("25.00"),
+        daily_spend_cny=Decimal("250.00"),
+        monthly_spend_cny=Decimal("250.00"),
     )
     deps = WorkflowDependencies(
         session_factory=session_factory,

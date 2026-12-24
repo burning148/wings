@@ -477,6 +477,7 @@ def resolve_entity_lifecycle(
     client_id: str | None = None,
     site_id: str | None = None,
     is_uncovered: bool = False,
+    has_scoped_staff_for_permission: bool = False,
 ) -> tuple[ThreadStatus, ThreadRiskLevel, ActorRole | None, str | None, bool]:
     """返回 `(thread_status, risk_level, assigned_role, read_only_reason, include_in_list)`。
 
@@ -529,12 +530,15 @@ def resolve_entity_lifecycle(
                 False,
             )
         if has_perm:
-            # 内置岗位分流：已覆盖单据下风控审核员默认聚焦高危/已升级单（不被常规专员单刷屏）；
-            # 若企业/站点无任何非全局专员覆盖（is_uncovered），
-            # 则兜底推送给所有具备对应权限的全局视野账号；
+            # 内置岗位分流：默认或已覆盖单据下风控审核员聚焦高危/已升级单（不被常规专员单刷屏）；
+            # 当系统已启用非全局专员分工且当前企业/站点无人覆盖（is_uncovered）时，
+            # 兜底推送给所有具备对应权限的全局视野账号；
             # 自定义角色（staff_role 为 None）按权限码直接纳入待办。
             uncovered_global_fallback = (
-                is_uncovered and staff_data_scope is not None and staff_data_scope.is_all
+                is_uncovered
+                and has_scoped_staff_for_permission
+                and staff_data_scope is not None
+                and staff_data_scope.is_all
             )
             same_builtin_queue = (
                 uncovered_global_fallback
