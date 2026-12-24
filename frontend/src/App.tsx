@@ -1667,6 +1667,7 @@ export function App() {
                 is_running: true,
                 run_status: "running",
                 match_snippet: null,
+                uncovered_scope_warning: false,
               };
               setRecentThreads((prev) =>
                 prev.some((item) => item.id === newId) ? prev : [stubSummary, ...prev],
