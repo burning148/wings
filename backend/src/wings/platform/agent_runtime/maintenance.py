@@ -32,6 +32,7 @@ DEFAULT_RUN_STREAM_EVENTS_RETENTION_HOURS = 24.0
 DEFAULT_COMPLETED_JOBS_RETENTION_DAYS = 7
 DEFAULT_DEAD_LETTER_JOBS_RETENTION_DAYS = 30
 DEFAULT_CHECKPOINTS_RETENTION_DAYS = 7
+DEFAULT_RATE_LIMIT_BUCKETS_RETENTION_HOURS = 1.0
 DEFAULT_EVENTS_DELETE_BATCH_SIZE = 5000
 
 ACTIVE_RUN_STATUSES: tuple[str, ...] = ("reserved", "running", "cancelling")
@@ -41,6 +42,7 @@ TtlTarget = Literal[
     "active_thread_runs",
     "completed_jobs",
     "dead_letter_jobs",
+    "rate_limit_buckets",
     "checkpoints",
 ]
 ALL_TTL_TARGETS: tuple[TtlTarget, ...] = (
@@ -48,6 +50,7 @@ ALL_TTL_TARGETS: tuple[TtlTarget, ...] = (
     "active_thread_runs",
     "completed_jobs",
     "dead_letter_jobs",
+    "rate_limit_buckets",
     "checkpoints",
 )
 
@@ -123,6 +126,7 @@ class TtlCleanupReport(BaseModel):
     active_thread_runs: TableCleanupReport | None = None
     completed_jobs: TableCleanupReport | None = None
     dead_letter_jobs: TableCleanupReport | None = None
+    rate_limit_buckets: TableCleanupReport | None = None
     checkpoints: PruneCheckpointsReport | None = None
 
 
@@ -716,6 +720,67 @@ def prune_expired_background_jobs(
         )
 
 
+def prune_expired_rate_limit_buckets(
+    database_url: str,
+    *,
+    older_than_hours: float = DEFAULT_RATE_LIMIT_BUCKETS_RETENTION_HOURS,
+    dry_run: bool = False,
+    now_utc: datetime | None = None,
+) -> TableCleanupReport:
+    """清理 `public.platform_rate_limit_buckets` 中已过期的限流窗口计数桶。"""
+    if older_than_hours < 0:
+        raise ValueError("older_than_hours must be >= 0")
+
+    effective_now = _effective_now(now_utc)
+    cutoff_utc = effective_now - timedelta(hours=older_than_hours)
+    dsn = to_libpq_dsn(database_url)
+
+    with psycopg.connect(dsn) as conn:
+        if not _table_exists(conn, "public", "platform_rate_limit_buckets"):
+            return TableCleanupReport(
+                target="rate_limit_buckets",
+                cutoff_utc=cutoff_utc,
+                dry_run=dry_run,
+                deleted_rows=0,
+                batches=0,
+            )
+
+        if dry_run:
+            row = conn.execute(
+                """
+                SELECT COUNT(*)
+                FROM public.platform_rate_limit_buckets
+                WHERE expires_at < %s
+                """,
+                (cutoff_utc,),
+            ).fetchone()
+            deleted = int(row[0]) if row is not None else 0
+            return TableCleanupReport(
+                target="rate_limit_buckets",
+                cutoff_utc=cutoff_utc,
+                dry_run=True,
+                deleted_rows=deleted,
+                batches=1 if deleted > 0 else 0,
+            )
+
+        cur = conn.execute(
+            """
+            DELETE FROM public.platform_rate_limit_buckets
+            WHERE expires_at < %s
+            """,
+            (cutoff_utc,),
+        )
+        deleted = max(int(cur.rowcount), 0)
+        conn.commit()
+        return TableCleanupReport(
+            target="rate_limit_buckets",
+            cutoff_utc=cutoff_utc,
+            dry_run=False,
+            deleted_rows=deleted,
+            batches=1 if deleted > 0 else 0,
+        )
+
+
 def _resolve_targets(targets: Sequence[str] | None) -> list[TtlTarget]:
     if not targets:
         return list(ALL_TTL_TARGETS)
@@ -746,13 +811,17 @@ def run_ttl_cleanup(
     run_stream_events_retention_hours: float = DEFAULT_RUN_STREAM_EVENTS_RETENTION_HOURS,
     completed_jobs_retention_days: int = DEFAULT_COMPLETED_JOBS_RETENTION_DAYS,
     dead_letter_jobs_retention_days: int = DEFAULT_DEAD_LETTER_JOBS_RETENTION_DAYS,
+    rate_limit_buckets_retention_hours: float = DEFAULT_RATE_LIMIT_BUCKETS_RETENTION_HOURS,
     checkpoints_retention_days: int = DEFAULT_CHECKPOINTS_RETENTION_DAYS,
     events_delete_batch_size: int = DEFAULT_EVENTS_DELETE_BATCH_SIZE,
     schema: str = "langgraph",
     dry_run: bool = False,
     now_utc: datetime | None = None,
 ) -> TtlCleanupReport:
-    """按分级 TTL 策略统一执行全量或单项清理（默认顺序：事件流 -> 租约 -> 作业 -> 检查点）。"""
+    """按分级 TTL 策略统一执行全量或单项清理。
+
+    默认顺序：事件流 -> 租约 -> 作业 -> 限流桶 -> 检查点。
+    """
     effective_now = _effective_now(now_utc)
     selected_targets = _resolve_targets(targets)
 
@@ -760,6 +829,7 @@ def run_ttl_cleanup(
     leases_report: TableCleanupReport | None = None
     completed_jobs_report: TableCleanupReport | None = None
     dead_letter_jobs_report: TableCleanupReport | None = None
+    rate_limit_buckets_report: TableCleanupReport | None = None
     checkpoints_report: PruneCheckpointsReport | None = None
 
     if "run_stream_events" in selected_targets:
@@ -793,6 +863,13 @@ def run_ttl_cleanup(
             dry_run=dry_run,
             now_utc=effective_now,
         )
+    if "rate_limit_buckets" in selected_targets:
+        rate_limit_buckets_report = prune_expired_rate_limit_buckets(
+            database_url,
+            older_than_hours=rate_limit_buckets_retention_hours,
+            dry_run=dry_run,
+            now_utc=effective_now,
+        )
     if "checkpoints" in selected_targets:
         checkpoints_report = prune_expired_checkpoints(
             database_url,
@@ -811,6 +888,7 @@ def run_ttl_cleanup(
         active_thread_runs=leases_report,
         completed_jobs=completed_jobs_report,
         dead_letter_jobs=dead_letter_jobs_report,
+        rate_limit_buckets=rate_limit_buckets_report,
         checkpoints=checkpoints_report,
     )
 
@@ -823,6 +901,7 @@ async def run_ttl_cleanup_async(
     run_stream_events_retention_hours: float = DEFAULT_RUN_STREAM_EVENTS_RETENTION_HOURS,
     completed_jobs_retention_days: int = DEFAULT_COMPLETED_JOBS_RETENTION_DAYS,
     dead_letter_jobs_retention_days: int = DEFAULT_DEAD_LETTER_JOBS_RETENTION_DAYS,
+    rate_limit_buckets_retention_hours: float = DEFAULT_RATE_LIMIT_BUCKETS_RETENTION_HOURS,
     checkpoints_retention_days: int = DEFAULT_CHECKPOINTS_RETENTION_DAYS,
     events_delete_batch_size: int = DEFAULT_EVENTS_DELETE_BATCH_SIZE,
     schema: str = "langgraph",
@@ -838,6 +917,7 @@ async def run_ttl_cleanup_async(
         run_stream_events_retention_hours=run_stream_events_retention_hours,
         completed_jobs_retention_days=completed_jobs_retention_days,
         dead_letter_jobs_retention_days=dead_letter_jobs_retention_days,
+        rate_limit_buckets_retention_hours=rate_limit_buckets_retention_hours,
         checkpoints_retention_days=checkpoints_retention_days,
         events_delete_batch_size=events_delete_batch_size,
         schema=schema,

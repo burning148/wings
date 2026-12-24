@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 
+from wings.platform.rate_limit import RateLimiter
 from wings.platform.workspace import (
     CopilotMessageRequest,
     CopilotMessageResponse,
@@ -19,6 +20,7 @@ def build_copilot_router(
     *,
     get_copilot_service: Callable[[], CopilotSessionService],
     require_staff: Callable[[Request], Awaitable[StaffPrincipal]],
+    get_rate_limiter: Callable[[], RateLimiter] | None = None,
 ) -> APIRouter:
     """创建受员工账号（StaffAccount）鉴权的轻量级内部 Copilot 对话路由。"""
     router = APIRouter(prefix="/api/v1/workspace/copilot", tags=["workspace"])
@@ -34,6 +36,8 @@ def build_copilot_router(
         payload: CopilotMessageRequest,
         staff: StaffPrincipal = Depends(require_staff),
     ) -> CopilotMessageResponse:
+        if get_rate_limiter is not None:
+            await get_rate_limiter().enforce_staff_message(staff_id=staff.id)
         return await get_copilot_service().send_message(
             thread_id=thread_id,
             payload=payload,
@@ -56,6 +60,8 @@ def build_copilot_router(
         payload: CopilotMessageRequest,
         staff: StaffPrincipal = Depends(require_staff),
     ) -> StreamingResponse:
+        if get_rate_limiter is not None:
+            await get_rate_limiter().enforce_staff_message(staff_id=staff.id)
         iterator = await get_copilot_service().prepare_message_stream(
             thread_id=thread_id,
             payload=payload,
