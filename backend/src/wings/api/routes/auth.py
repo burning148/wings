@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from wings.api.auth import SESSION_COOKIE_NAME, create_session_token
 from wings.api.config import AppSettings
+from wings.api.rate_limit import extract_client_ip
+from wings.platform.rate_limit import RateLimiter
 from wings.platform.workspace import StaffAuthService, StaffPrincipal
 from wings.shared import ActorRole
 
@@ -57,6 +59,7 @@ def build_auth_router(
     settings: AppSettings,
     get_auth_service: Callable[[], StaffAuthService],
     require_staff: Callable[[Request], Awaitable[StaffPrincipal]],
+    get_rate_limiter: Callable[[], RateLimiter] | None = None,
 ) -> APIRouter:
     """创建员工账号（StaffAccount）会话登录、当前用户与登出接口路由。"""
     router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -72,8 +75,18 @@ def build_auth_router(
     )
     async def login_staff_account(
         payload: StaffLoginRequest,
+        request: Request,
         response: Response,
     ) -> StaffProfileResponse:
+        if get_rate_limiter is not None:
+            client_ip = extract_client_ip(
+                request,
+                trust_proxy_headers=settings.rate_limit_trust_proxy_headers,
+            )
+            await get_rate_limiter().enforce_login(
+                client_ip=client_ip,
+                account=payload.account,
+            )
         staff = await get_auth_service().authenticate(
             account=payload.account,
             password=payload.password,

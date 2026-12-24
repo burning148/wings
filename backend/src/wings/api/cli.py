@@ -120,6 +120,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Retention days for dead_letter background jobs (default from AppSettings: 30).",
     )
     ttl_parser.add_argument(
+        "--rate-limit-buckets-retention-hours",
+        type=float,
+        default=None,
+        help="Retention hours for expired rate limit buckets (default from AppSettings: 1.0).",
+    )
+    ttl_parser.add_argument(
         "--checkpoints-retention-days",
         type=int,
         default=None,
@@ -199,6 +205,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.dead_letter_jobs_retention_days is not None
             else settings.dead_letter_jobs_retention_days
         )
+        rate_limit_hours = (
+            args.rate_limit_buckets_retention_hours
+            if args.rate_limit_buckets_retention_hours is not None
+            else settings.rate_limit_buckets_retention_hours
+        )
         checkpoints_days = (
             args.checkpoints_retention_days
             if args.checkpoints_retention_days is not None
@@ -218,6 +229,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error("--completed-jobs-retention-days must be >= 0")
         if dead_letter_days < 0:
             parser.error("--dead-letter-jobs-retention-days must be >= 0")
+        if rate_limit_hours < 0:
+            parser.error("--rate-limit-buckets-retention-hours must be >= 0")
         if checkpoints_days < 0:
             parser.error("--checkpoints-retention-days must be >= 0")
         if batch_size < 1:
@@ -231,6 +244,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 run_stream_events_retention_hours=events_hours,
                 completed_jobs_retention_days=completed_days,
                 dead_letter_jobs_retention_days=dead_letter_days,
+                rate_limit_buckets_retention_hours=rate_limit_hours,
                 checkpoints_retention_days=checkpoints_days,
                 events_delete_batch_size=batch_size,
                 schema=args.schema,
@@ -255,6 +269,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 parts.append(f"completed_jobs={ttl_report.completed_jobs.deleted_rows}")
             if ttl_report.dead_letter_jobs is not None:
                 parts.append(f"dead_letter_jobs={ttl_report.dead_letter_jobs.deleted_rows}")
+            if ttl_report.rate_limit_buckets is not None:
+                parts.append(f"rate_limit_buckets={ttl_report.rate_limit_buckets.deleted_rows}")
             if ttl_report.checkpoints is not None:
                 parts.append(
                     f"checkpoints={ttl_report.checkpoints.deleted_checkpoints}"

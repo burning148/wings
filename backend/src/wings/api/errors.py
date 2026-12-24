@@ -85,7 +85,11 @@ def register_domain_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(TooManyRequestsError)
     async def handle_too_many_requests(request: Request, exc: TooManyRequestsError) -> JSONResponse:
         del request
+        headers: dict[str, str] | None = None
+        if exc.retry_after_seconds is not None:
+            headers = {"Retry-After": str(max(1, int(exc.retry_after_seconds)))}
         return JSONResponse(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             content={"detail": exc.message},
+            headers=headers,
         )
