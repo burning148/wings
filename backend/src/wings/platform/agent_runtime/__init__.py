@@ -53,7 +53,7 @@ from wings.platform.agent_runtime.maintenance import (
     run_ttl_cleanup,
     run_ttl_cleanup_async,
 )
-from wings.platform.agent_runtime.policy_gate import ToolPolicyGate
+from wings.platform.agent_runtime.policy_gate import AccessDeniedAuditCallback, ToolPolicyGate
 from wings.platform.agent_runtime.prompts import PromptRegistry, PromptTemplate
 from wings.platform.agent_runtime.stream import (
     TOOL_DONE_LABELS,
@@ -81,6 +81,7 @@ from wings.platform.agent_runtime.tool_registry import (
 from wings.platform.agent_runtime.trace import RunMetricsAccumulator, TraceRecorder
 from wings.platform.agent_runtime.types import (
     ActionProposalPayload,
+    BulkQueryAuditCallback,
     CallerTrustScope,
     PolicyDecision,
     PolicyVerdict,
@@ -101,12 +102,14 @@ __all__ = [
     "DEFAULT_RUN_STREAM_EVENTS_RETENTION_HOURS",
     "TOOL_DONE_LABELS",
     "TOOL_PROGRESS_LABELS",
+    "AccessDeniedAuditCallback",
     "ActionProposalPayload",
     "AgUiEventCallback",
     "AgentLoopConfig",
     "AgentLoopOutcome",
     "AgentLoopRunner",
     "ApprovalResumeDecision",
+    "BulkQueryAuditCallback",
     "CallbackStreamSink",
     "CallerTrustScope",
     "DeltaCallback",

@@ -16,7 +16,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wings.compliance_knowledge import ComplianceKnowledgeService
-from wings.delivery_and_audit import TelemetrySpan, VersionAttribution
+from wings.delivery_and_audit import (
+    SecurityAuditService,
+    TelemetrySpan,
+    VersionAttribution,
+)
 from wings.domain_ledger import (
     ClientBoundContext,
     ClientLedgerTools,
@@ -53,9 +57,11 @@ from wings.shared import (
     ActorRole,
     AllowedEvidenceItem,
     AuthorizationError,
+    DataScope,
     EvidenceCitation,
     IdempotencyConflictError,
     IdempotencyKey,
+    PermissionCode,
     PiiRedactor,
     RiskLevel,
 )
@@ -223,20 +229,32 @@ def classify_thread_command_intent(
 def enforce_intent_guardrails(
     *,
     intent: ThreadCommandIntent,
-    staff_role: ActorRole,
+    staff_role: ActorRole | None,
     thread_status: str,
     risk_level: RiskLevel,
     is_read_only: bool,
     read_only_reason: str | None = None,
     has_pending_approval: bool,
     is_closed: bool,
+    staff_permissions: frozenset[str] | None = None,
 ) -> None:
     """在执行变更或生成确认卡片前强制校验只读态、生命周期与角色权限不变量。"""
     if is_read_only and intent != "read_only_followup":
         raise AuthorizationError(read_only_reason or "当前工作会话为只读状态，不可发起操作指令。")
 
+    has_high_risk_perm = (
+        PermissionCode.APPROVAL_RISK_HIGH.value in staff_permissions
+        if staff_permissions is not None
+        else staff_role == ActorRole.COMPLIANCE_REVIEWER
+    )
+    has_amend_perm = (
+        PermissionCode.WORK_ITEM_REOPEN_AMEND.value in staff_permissions
+        if staff_permissions is not None
+        else staff_role == ActorRole.COMPLIANCE_REVIEWER
+    )
+
     if intent == "escalate":
-        if staff_role != ActorRole.CASE_SPECIALIST:
+        if has_high_risk_perm:
             raise AuthorizationError("风控审核员无需再次升级转交风控。")
         if not has_pending_approval or thread_status != "pending":
             raise IdempotencyConflictError("当前事项没有待确认的人工审批单，无法发起升级转交。")
@@ -260,7 +278,7 @@ def enforce_intent_guardrails(
             raise IdempotencyConflictError(
                 "仅已闭环或已自动发出的记录支持追加更正说明（Append-Only）。"
             )
-        if risk_level == RiskLevel.HIGH and staff_role != ActorRole.COMPLIANCE_REVIEWER:
+        if risk_level == RiskLevel.HIGH and not has_amend_perm:
             raise AuthorizationError("高风险已闭环事项仅风控审核员可追加更正说明。")
 
 
@@ -435,14 +453,19 @@ async def _deterministic_followup_lookup(
     worker_id: str | None,
     client_id: str | None,
     settlement_batch_code: str | None,
+    data_scope: DataScope | None = None,
 ) -> tuple[str, CopilotFactCard, list[AllowedEvidenceItem]]:
-    """针对服务工单与合规预审单追问的纯只读查证逻辑。"""
+    """针对服务工单与合规预审单追问的纯只读查证逻辑（注入 DataScope SQL 过滤）。"""
     evidence: list[AllowedEvidenceItem] = []
 
     if entity_type == "Ticket" and worker_id:
         tools = WorkerLedgerTools(
             session,
-            WorkerBoundContext(worker_id=worker_id, as_of=datetime.now(tz=UTC)),
+            WorkerBoundContext(
+                worker_id=worker_id,
+                as_of=datetime.now(tz=UTC),
+                data_scope=data_scope,
+            ),
         )
         shift_env = await tools.get_worker_shift_attendance(
             date_from=date(2026, 1, 1),
@@ -507,7 +530,11 @@ async def _deterministic_followup_lookup(
     if client_id:
         c_tools = ClientLedgerTools(
             session,
-            ClientBoundContext(client_id=client_id, as_of=datetime.now(tz=UTC)),
+            ClientBoundContext(
+                client_id=client_id,
+                as_of=datetime.now(tz=UTC),
+                data_scope=data_scope,
+            ),
         )
         prof_env = await c_tools.get_client_compliance_profile()
         evidence.extend(
@@ -617,7 +644,7 @@ def _build_confirm_card(
 async def run_thread_command(
     *,
     deps: WorkflowDependencies,
-    staff_role: ActorRole,
+    staff_role: ActorRole | None,
     entity_type: str,
     entity_id: str,
     thread_status: str,
@@ -637,6 +664,10 @@ async def run_thread_command(
     settlement_batch_code: str | None = None,
     sent_summary: str | None = None,
     thread_id: str | None = None,
+    staff_account_id: str | None = None,
+    staff_permissions: frozenset[str] | None = None,
+    data_scope: DataScope | None = None,
+    actor_role_label: str | None = None,
     on_progress: ProgressCallback | None = None,
     on_delta: DeltaCallback | None = None,
     on_step: StepEventCallback | None = None,
@@ -651,10 +682,29 @@ async def run_thread_command(
     resolved_thread_id = thread_id or f"{resolved_entity_type.lower()}:{entity_id}"
     trace_turn_no = max(sum(1 for h in history if h.get("sender_type") == "user") + 1, 1)
     effective_is_read_only = is_read_only or bool(read_only_reason)
+    effective_role_label = actor_role_label or (staff_role.value if staff_role else "")
 
     tool_registry = deps.tool_registry or _build_default_command_registry()
     policy_gate = deps.policy_gate or ToolPolicyGate(tool_registry)
     redactor = PiiRedactor()
+    security_audit = SecurityAuditService(audit_repo=deps.audit_repo, redactor=redactor)
+
+    async def _on_bulk_query(
+        tool_name: str,
+        criteria: Mapping[str, Any],
+        scope_summary: Mapping[str, Any],
+        result_count: int,
+    ) -> None:
+        async with deps.session_factory() as audit_session, audit_session.begin():
+            await security_audit.record_bulk_data_query(
+                audit_session,
+                actor_staff_id=staff_account_id,
+                actor_role=effective_role_label[:32] or None,
+                tool_name=tool_name,
+                query_criteria=criteria,
+                data_scope_summary=scope_summary,
+                result_count=result_count,
+            )
 
     async with deps.session_factory() as read_session:
         all_worker_names = list(
@@ -676,6 +726,7 @@ async def run_thread_command(
     enforce_intent_guardrails(
         intent=intent_hint,
         staff_role=staff_role,
+        staff_permissions=staff_permissions,
         thread_status=thread_status,
         risk_level=risk_level,
         is_read_only=effective_is_read_only,
@@ -712,7 +763,7 @@ async def run_thread_command(
         prompt_version = prompt_tpl.prompt_version
 
     context_lines = [
-        f"staff_role: {staff_role.value}",
+        f"staff_role: {effective_role_label}",
         f"entity_type: {resolved_entity_type}",
         f"entity_id: {entity_id}",
         f"thread_status: {thread_status}",
@@ -769,6 +820,10 @@ async def run_thread_command(
         tool_ctx=ToolExecutionContext(
             trust_scope=CallerTrustScope.INTERNAL_STAFF,
             actor_role=staff_role,
+            staff_account_id=staff_account_id,
+            staff_permissions=staff_permissions,
+            data_scope=data_scope,
+            actor_role_label=effective_role_label or None,
             worker_id=worker_id,
             client_id=client_id,
             work_item_type=resolved_entity_type,
@@ -777,6 +832,7 @@ async def run_thread_command(
             turn_no=trace_turn_no,
             known_names=tuple(scrub_names),
             prescreen_risk_level=risk_level,
+            on_bulk_query=_on_bulk_query,
         ),
         config=AgentLoopConfig(
             max_steps=MAX_COMMAND_STEPS,
@@ -790,7 +846,7 @@ async def run_thread_command(
                 "entity_type": "ThreadCommand",
                 "thread_entity_type": resolved_entity_type,
                 "entity_id": entity_id,
-                "staff_role": staff_role.value,
+                "staff_role": effective_role_label,
                 "intent_hint": intent_hint,
                 "thread_status": thread_status,
                 "current_draft": current_draft or "",
@@ -912,6 +968,7 @@ async def run_thread_command(
     enforce_intent_guardrails(
         intent=effective_intent,
         staff_role=staff_role,
+        staff_permissions=staff_permissions,
         thread_status=thread_status,
         risk_level=risk_level,
         is_read_only=effective_is_read_only,
@@ -960,6 +1017,7 @@ async def run_thread_command(
                     worker_id=worker_id,
                     client_id=client_id,
                     settlement_batch_code=settlement_batch_code,
+                    data_scope=data_scope,
                 )
                 allowed_evidence.extend(fb_ev)
                 if not raw_reply.strip():

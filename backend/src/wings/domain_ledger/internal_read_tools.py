@@ -15,9 +15,10 @@ from decimal import Decimal
 from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from wings.domain_ledger.data_scope import build_data_scope_clause
 from wings.domain_ledger.models import (
     Client,
     ClientEmployeeDirectory,
@@ -38,7 +39,11 @@ from wings.domain_ledger.tools import (
     scrub_envelope,
 )
 from wings.platform.hitl import ApprovalRequest, DispositionPlan
-from wings.shared import EvidenceSourceType
+from wings.shared import (
+    DataScope,
+    EvidenceSourceType,
+    resolve_required_permission_for_role,
+)
 
 _APPROVED_INVOICE_KEYWORDS: tuple[str, ...] = ("灵活用工", "人力", "外包服务")
 _RISK_SORT_ORDER: dict[str, int] = {"high": 0, "medium": 1, "low": 2}
@@ -86,16 +91,52 @@ class InternalHighRiskPendingOverviewInput(BaseModel):
 
 
 async def _find_matching_workers(
-    session: AsyncSession, query: str, *, limit: int = 10
+    session: AsyncSession,
+    query: str,
+    *,
+    limit: int = 10,
+    data_scope: DataScope | None = None,
 ) -> list[tuple[Worker, Site | None]]:
-    rows = (
-        await session.execute(
-            select(Worker, Site)
-            .outerjoin(Site, Worker.primary_site_id == Site.id)
-            .order_by(Worker.worker_code.asc())
-            .limit(200)
+    stmt = (
+        select(Worker, Site)
+        .outerjoin(Site, Worker.primary_site_id == Site.id)
+        .order_by(Worker.worker_code.asc())
+        .limit(200)
+    )
+    if data_scope is not None and not data_scope.is_all:
+        if data_scope.is_empty:
+            return []
+        shift_cond = build_data_scope_clause(
+            data_scope,
+            client_col=ShiftRecord.client_id,
+            site_col=ShiftRecord.site_id,
         )
-    ).all()
+        payout_cond = build_data_scope_clause(
+            data_scope,
+            client_col=PayoutItem.client_id,
+            site_col=PayoutItem.site_id,
+        )
+        site_cond = build_data_scope_clause(
+            data_scope,
+            client_col=Site.client_id,
+            site_col=Site.id,
+        )
+        visibility_clauses: list[Any] = []
+        if shift_cond is not None:
+            visibility_clauses.append(
+                exists().where(ShiftRecord.worker_id == Worker.id, shift_cond)
+            )
+        if payout_cond is not None:
+            visibility_clauses.append(
+                exists().where(PayoutItem.worker_id == Worker.id, payout_cond)
+            )
+        if site_cond is not None:
+            visibility_clauses.append(site_cond)
+        if not visibility_clauses:
+            return []
+        stmt = stmt.where(or_(*visibility_clauses))
+
+    rows = (await session.execute(stmt)).all()
 
     cleaned = query.strip()
     if not cleaned:
@@ -173,10 +214,15 @@ def _resolve_activity_window(
 # ---------------------------------------------------------------------------
 
 
-async def search_workers_read_only(session: AsyncSession, query: str) -> ToolEnvelope:
-    """跨用工站点/城市检索零工（Worker），返回脱敏身份与近期履约摘要。"""
+async def search_workers_read_only(
+    session: AsyncSession,
+    query: str,
+    *,
+    data_scope: DataScope | None = None,
+) -> ToolEnvelope:
+    """跨用工站点/城市检索零工（Worker），在 SQL 层强制注入 DataScope 过滤。"""
     as_of = datetime.now(tz=UTC)
-    matched = await _find_matching_workers(session, query, limit=10)
+    matched = await _find_matching_workers(session, query, limit=10, data_scope=data_scope)
     if not matched:
         return ToolEnvelope(
             tool="search_workers_read_only",
@@ -187,28 +233,33 @@ async def search_workers_read_only(session: AsyncSession, query: str) -> ToolEnv
         )
 
     worker_ids = [w.id for w, _ in matched]
-    shifts = list(
-        (
-            await session.execute(
-                select(ShiftRecord)
-                .where(ShiftRecord.worker_id.in_(worker_ids))
-                .order_by(ShiftRecord.shift_date.desc())
-            )
-        )
-        .scalars()
-        .all()
+    shifts_stmt = (
+        select(ShiftRecord)
+        .where(ShiftRecord.worker_id.in_(worker_ids))
+        .order_by(ShiftRecord.shift_date.desc())
     )
-    payouts = list(
-        (
-            await session.execute(
-                select(PayoutItem)
-                .where(PayoutItem.worker_id.in_(worker_ids))
-                .order_by(PayoutItem.period_end.desc())
-            )
-        )
-        .scalars()
-        .all()
+    shift_scope = build_data_scope_clause(
+        data_scope,
+        client_col=ShiftRecord.client_id,
+        site_col=ShiftRecord.site_id,
     )
+    if shift_scope is not None:
+        shifts_stmt = shifts_stmt.where(shift_scope)
+    shifts = list((await session.execute(shifts_stmt)).scalars().all())
+
+    payouts_stmt = (
+        select(PayoutItem)
+        .where(PayoutItem.worker_id.in_(worker_ids))
+        .order_by(PayoutItem.period_end.desc())
+    )
+    payout_scope = build_data_scope_clause(
+        data_scope,
+        client_col=PayoutItem.client_id,
+        site_col=PayoutItem.site_id,
+    )
+    if payout_scope is not None:
+        payouts_stmt = payouts_stmt.where(payout_scope)
+    payouts = list((await session.execute(payouts_stmt)).scalars().all())
 
     shifts_by_w: dict[str, list[ShiftRecord]] = {}
     for s in shifts:
@@ -241,6 +292,9 @@ async def search_workers_read_only(session: AsyncSession, query: str) -> ToolEnv
         latest_shift = w_shifts[0] if w_shifts else None
         latest_payout = w_payouts[0] if w_payouts else None
 
+        primary_site_visible = site is not None and (
+            data_scope is None or data_scope.covers(site.client_id, site.id)
+        )
         results.append(
             {
                 "worker_code": worker.worker_code,
@@ -250,8 +304,8 @@ async def search_workers_read_only(session: AsyncSession, query: str) -> ToolEnv
                 "bank_card_status": worker.bank_card_status,
                 "engagement_status": worker.engagement_status,
                 "primary_city_code": worker.primary_city_code,
-                "primary_site_code": site.site_code if site else None,
-                "primary_site_name": site.name if site else None,
+                "primary_site_code": site.site_code if site and primary_site_visible else None,
+                "primary_site_name": site.name if site and primary_site_visible else None,
                 "recent_shift_count": len(w_shifts),
                 "anomaly_shift_count": anomaly_shifts,
                 "total_approved_hours": dec_to_float(approved_hours),
@@ -312,10 +366,12 @@ async def get_worker_recent_shifts_and_payouts(
     session: AsyncSession,
     worker_query: str,
     days: int = 7,
+    *,
+    data_scope: DataScope | None = None,
 ) -> ToolEnvelope:
-    """返回指定零工（Worker）近期的班次记录与结算明细事实及异常标记（已脱敏）。"""
+    """返回指定零工（Worker）在授权 DataScope 内的近期班次与结算明细（已脱敏）。"""
     as_of = datetime.now(tz=UTC)
-    matched = await _find_matching_workers(session, worker_query, limit=1)
+    matched = await _find_matching_workers(session, worker_query, limit=1, data_scope=data_scope)
     if not matched:
         return ToolEnvelope(
             tool="get_worker_recent_shifts_and_payouts",
@@ -326,25 +382,40 @@ async def get_worker_recent_shifts_and_payouts(
         )
 
     worker, primary_site = matched[0]
+    primary_site_visible = primary_site is not None and (
+        data_scope is None or data_scope.covers(primary_site.client_id, primary_site.id)
+    )
     known_names = [worker.real_name]
 
-    all_shift_rows = (
-        await session.execute(
-            select(ShiftRecord, Site)
-            .join(Site, ShiftRecord.site_id == Site.id)
-            .where(ShiftRecord.worker_id == worker.id)
-            .order_by(ShiftRecord.shift_date.desc(), ShiftRecord.scheduled_start_at.desc())
-        )
-    ).all()
+    shift_stmt = (
+        select(ShiftRecord, Site)
+        .join(Site, ShiftRecord.site_id == Site.id)
+        .where(ShiftRecord.worker_id == worker.id)
+        .order_by(ShiftRecord.shift_date.desc(), ShiftRecord.scheduled_start_at.desc())
+    )
+    shift_scope = build_data_scope_clause(
+        data_scope,
+        client_col=ShiftRecord.client_id,
+        site_col=ShiftRecord.site_id,
+    )
+    if shift_scope is not None:
+        shift_stmt = shift_stmt.where(shift_scope)
+    all_shift_rows = (await session.execute(shift_stmt)).all()
 
-    all_payout_rows = (
-        await session.execute(
-            select(PayoutItem, Site)
-            .join(Site, PayoutItem.site_id == Site.id)
-            .where(PayoutItem.worker_id == worker.id)
-            .order_by(PayoutItem.period_end.desc(), PayoutItem.id.desc())
-        )
-    ).all()
+    payout_stmt = (
+        select(PayoutItem, Site)
+        .join(Site, PayoutItem.site_id == Site.id)
+        .where(PayoutItem.worker_id == worker.id)
+        .order_by(PayoutItem.period_end.desc(), PayoutItem.id.desc())
+    )
+    payout_scope = build_data_scope_clause(
+        data_scope,
+        client_col=PayoutItem.client_id,
+        site_col=PayoutItem.site_id,
+    )
+    if payout_scope is not None:
+        payout_stmt = payout_stmt.where(payout_scope)
+    all_payout_rows = (await session.execute(payout_stmt)).all()
 
     activity_dates = [s.shift_date for s, _ in all_shift_rows] + [
         p.period_end for p, _ in all_payout_rows
@@ -369,7 +440,9 @@ async def get_worker_recent_shifts_and_payouts(
                     "masked_phone": worker.masked_phone,
                     "masked_bank_card": worker.masked_bank_card,
                     "primary_city_code": worker.primary_city_code,
-                    "primary_site_name": primary_site.name if primary_site else None,
+                    "primary_site_name": (
+                        primary_site.name if primary_site and primary_site_visible else None
+                    ),
                 },
                 "window_start": win_start.isoformat(),
                 "window_end": win_end.isoformat(),
@@ -506,8 +579,12 @@ async def get_worker_recent_shifts_and_payouts(
             "bank_card_status": worker.bank_card_status,
             "engagement_status": worker.engagement_status,
             "primary_city_code": worker.primary_city_code,
-            "primary_site_code": primary_site.site_code if primary_site else None,
-            "primary_site_name": primary_site.name if primary_site else None,
+            "primary_site_code": (
+                primary_site.site_code if primary_site and primary_site_visible else None
+            ),
+            "primary_site_name": (
+                primary_site.name if primary_site and primary_site_visible else None
+            ),
         },
         "window_start": win_start.isoformat(),
         "window_end": win_end.isoformat(),
@@ -525,17 +602,28 @@ async def get_worker_recent_shifts_and_payouts(
     )
 
 
-async def get_settlement_batch_summary(session: AsyncSession, query: str) -> ToolEnvelope:
-    """查询匹配的结算批次（SettlementBatch）记录，附带确定性四流合一与重叠标记。"""
+async def get_settlement_batch_summary(
+    session: AsyncSession,
+    query: str,
+    *,
+    data_scope: DataScope | None = None,
+) -> ToolEnvelope:
+    """查询授权 DataScope 内的结算批次（SettlementBatch）记录，附带四流合一与重叠标记。"""
     as_of = datetime.now(tz=UTC)
-    rows = (
-        await session.execute(
-            select(SettlementBatch, Client, Site)
-            .join(Client, SettlementBatch.client_id == Client.id)
-            .outerjoin(Site, SettlementBatch.site_id == Site.id)
-            .order_by(SettlementBatch.period_end.desc(), SettlementBatch.batch_code.asc())
-        )
-    ).all()
+    stmt = (
+        select(SettlementBatch, Client, Site)
+        .join(Client, SettlementBatch.client_id == Client.id)
+        .outerjoin(Site, SettlementBatch.site_id == Site.id)
+        .order_by(SettlementBatch.period_end.desc(), SettlementBatch.batch_code.asc())
+    )
+    scope_clause = build_data_scope_clause(
+        data_scope,
+        client_col=SettlementBatch.client_id,
+        site_col=SettlementBatch.site_id,
+    )
+    if scope_clause is not None:
+        stmt = stmt.where(scope_clause)
+    rows = (await session.execute(stmt)).all()
 
     cleaned = query.strip()
     q_lower = cleaned.lower()
@@ -617,34 +705,39 @@ async def get_settlement_batch_summary(session: AsyncSession, query: str) -> Too
             four_flow_gaps.append("INVOICE_ENTITY_OR_CATEGORY_MISMATCH")
         four_flow_passed = len(four_flow_gaps) == 0
 
-        payout_worker_ids = set(
-            (
-                await session.execute(
-                    select(PayoutItem.worker_id)
-                    .where(
-                        PayoutItem.settlement_batch_id == batch.id,
-                        PayoutItem.client_id == client.id,
-                    )
-                    .distinct()
-                )
+        payout_w_stmt = (
+            select(PayoutItem.worker_id)
+            .where(
+                PayoutItem.settlement_batch_id == batch.id,
+                PayoutItem.client_id == client.id,
             )
-            .scalars()
-            .all()
+            .distinct()
         )
-        shift_worker_ids = set(
-            (
-                await session.execute(
-                    select(ShiftRecord.worker_id)
-                    .where(
-                        ShiftRecord.settlement_batch_id == batch.id,
-                        ShiftRecord.client_id == client.id,
-                    )
-                    .distinct()
-                )
+        p_scope = build_data_scope_clause(
+            data_scope,
+            client_col=PayoutItem.client_id,
+            site_col=PayoutItem.site_id,
+        )
+        if p_scope is not None:
+            payout_w_stmt = payout_w_stmt.where(p_scope)
+        payout_worker_ids = set((await session.execute(payout_w_stmt)).scalars().all())
+
+        shift_w_stmt = (
+            select(ShiftRecord.worker_id)
+            .where(
+                ShiftRecord.settlement_batch_id == batch.id,
+                ShiftRecord.client_id == client.id,
             )
-            .scalars()
-            .all()
+            .distinct()
         )
+        s_scope = build_data_scope_clause(
+            data_scope,
+            client_col=ShiftRecord.client_id,
+            site_col=ShiftRecord.site_id,
+        )
+        if s_scope is not None:
+            shift_w_stmt = shift_w_stmt.where(s_scope)
+        shift_worker_ids = set((await session.execute(shift_w_stmt)).scalars().all())
         batch_worker_ids = sorted(payout_worker_ids | shift_worker_ids)
 
         active_overlaps: list[dict[str, str]] = []
@@ -737,8 +830,11 @@ async def get_settlement_batch_summary(session: AsyncSession, query: str) -> Too
 async def get_high_risk_pending_overview(
     session: AsyncSession,
     staff_role: str,
+    *,
+    staff_permissions: frozenset[str] | None = None,
+    data_scope: DataScope | None = None,
 ) -> ToolEnvelope:
-    """按风险等级优先汇总待审人工审批单（服务工单与合规预审单）。"""
+    """按风险等级优先汇总授权 DataScope 内的待审人工审批单。"""
     as_of = datetime.now(tz=UTC)
     pending_rows = (
         await session.execute(
@@ -771,34 +867,74 @@ async def get_high_risk_pending_overview(
     cr_ids = [appr.entity_id for appr, _ in pending_rows if appr.entity_type == "ComplianceReview"]
 
     ticket_labels: dict[str, str] = {}
+    visible_ticket_ids: set[str] = set()
     known_names: list[str] = []
     if ticket_ids:
-        t_rows = (
-            await session.execute(
-                select(Ticket, Worker, Site)
-                .join(Worker, Ticket.worker_id == Worker.id)
-                .outerjoin(Site, Ticket.site_id == Site.id)
-                .where(Ticket.id.in_(ticket_ids))
-            )
-        ).all()
+        t_stmt = (
+            select(Ticket, Worker, Site)
+            .join(Worker, Ticket.worker_id == Worker.id)
+            .outerjoin(Site, Ticket.site_id == Site.id)
+            .where(Ticket.id.in_(ticket_ids))
+        )
+        t_scope = build_data_scope_clause(
+            data_scope,
+            client_col=Ticket.client_id,
+            site_col=Ticket.site_id,
+        )
+        if t_scope is not None:
+            t_stmt = t_stmt.where(t_scope)
+        t_rows = (await session.execute(t_stmt)).all()
         for ticket, worker, site in t_rows:
+            visible_ticket_ids.add(ticket.id)
             known_names.append(worker.real_name)
             site_label = site.name if site else "服务工单"
             ticket_labels[ticket.id] = f"{worker.masked_name}（{worker.worker_code}）· {site_label}"
 
     cr_labels: dict[str, str] = {}
+    visible_cr_ids: set[str] = set()
     if cr_ids:
-        cr_rows = (
-            await session.execute(
-                select(ComplianceReview, Client, Site)
-                .join(Client, ComplianceReview.client_id == Client.id)
-                .outerjoin(Site, ComplianceReview.site_id == Site.id)
-                .where(ComplianceReview.id.in_(cr_ids))
-            )
-        ).all()
+        cr_stmt = (
+            select(ComplianceReview, Client, Site)
+            .join(Client, ComplianceReview.client_id == Client.id)
+            .outerjoin(Site, ComplianceReview.site_id == Site.id)
+            .where(ComplianceReview.id.in_(cr_ids))
+        )
+        cr_scope = build_data_scope_clause(
+            data_scope,
+            client_col=ComplianceReview.client_id,
+            site_col=ComplianceReview.site_id,
+        )
+        if cr_scope is not None:
+            cr_stmt = cr_stmt.where(cr_scope)
+        cr_rows = (await session.execute(cr_stmt)).all()
         for cr, client, site in cr_rows:
+            visible_cr_ids.add(cr.id)
             site_suffix = f" · {site.name}" if site else ""
             cr_labels[cr.id] = f"{client.name}{site_suffix}（{cr.review_code}）"
+
+    filtered_pending_rows = [
+        (appr, plan)
+        for appr, plan in pending_rows
+        if (appr.entity_type == "Ticket" and appr.entity_id in visible_ticket_ids)
+        or (appr.entity_type == "ComplianceReview" and appr.entity_id in visible_cr_ids)
+    ]
+    if not filtered_pending_rows:
+        return ToolEnvelope(
+            tool="get_high_risk_pending_overview",
+            as_of=as_of,
+            data={
+                "staff_role": staff_role,
+                "total_pending_count": 0,
+                "role_pending_count": 0,
+                "high_risk_pending_count": 0,
+                "medium_risk_pending_count": 0,
+                "low_risk_pending_count": 0,
+                "by_role": {"CaseSpecialist": 0, "ComplianceReviewer": 0},
+                "items": [],
+            },
+            empty_reason="no_records_in_range",
+            evidence_index=[],
+        )
 
     items: list[dict[str, Any]] = []
     high_cnt = 0
@@ -809,7 +945,7 @@ async def get_high_risk_pending_overview(
     evidence_index: list[EvidenceIndexItem] = []
 
     sorted_rows = sorted(
-        pending_rows,
+        filtered_pending_rows,
         key=lambda pair: (
             _RISK_SORT_ORDER.get(pair[0].risk_level, 9),
             pair[0].due_at,
@@ -826,7 +962,15 @@ async def get_high_risk_pending_overview(
             low_cnt += 1
 
         by_role[appr.assigned_role] = by_role.get(appr.assigned_role, 0) + 1
-        belongs_to_role = appr.assigned_role == staff_role
+        required_perm = (
+            appr.required_permission
+            or resolve_required_permission_for_role(appr.assigned_role).value
+        )
+        belongs_to_role = (
+            (required_perm in staff_permissions)
+            if staff_permissions is not None
+            else (appr.assigned_role == staff_role)
+        )
         if belongs_to_role:
             role_cnt += 1
 

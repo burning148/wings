@@ -23,7 +23,8 @@ from wings.platform.workspace.schemas import (
     WorkThreadDetail,
     WorkThreadSummary,
 )
-from wings.shared import ActorRole, EvidenceCitation, RiskLevel
+from wings.platform.workspace.scope_coverage import UncoveredScopeIndex
+from wings.shared import ActorRole, DataScope, EvidenceCitation, RiskLevel
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,8 +65,11 @@ class WorkItemWorkspacePlugin(WorkItemPlugin, Protocol):
         self,
         session: AsyncSession,
         *,
-        staff_role: ActorRole,
+        staff_role: ActorRole | None,
         explicit_by_id: Mapping[str, WorkThread],
+        staff_permissions: frozenset[str] | None = None,
+        data_scope: DataScope | None = None,
+        uncovered_index: UncoveredScopeIndex | None = None,
     ) -> list[WorkThreadSummary]: ...
 
     async def build_workspace_detail(
@@ -73,8 +77,11 @@ class WorkItemWorkspacePlugin(WorkItemPlugin, Protocol):
         session: AsyncSession,
         *,
         work_item_id: str,
-        staff_role: ActorRole,
+        staff_role: ActorRole | None,
         explicit_thread: WorkThread | None,
+        staff_permissions: frozenset[str] | None = None,
+        data_scope: DataScope | None = None,
+        uncovered_index: UncoveredScopeIndex | None = None,
     ) -> WorkThreadDetail: ...
 
     async def load_summary_hints(
@@ -120,9 +127,10 @@ class WorkItemWorkspacePlugin(WorkItemPlugin, Protocol):
         session: AsyncSession,
         *,
         query: str,
+        data_scope: DataScope | None = None,
     ) -> dict[str, str]:
-        """在垂直领域表中按 pg_trgm 检索命中项，返回 `entity_id -> match_snippet`。"""
-        del session, query
+        """在垂直领域表中按 pg_trgm 检索命中项（注入 DataScope），返回片段映射。"""
+        del session, query, data_scope
         return {}
 
 
@@ -133,7 +141,7 @@ class ThreadCommandRunner(Protocol):
         self,
         *,
         deps: WorkflowDependencies,
-        staff_role: ActorRole,
+        staff_role: ActorRole | None,
         entity_type: str,
         entity_id: str,
         thread_status: str,
@@ -153,6 +161,10 @@ class ThreadCommandRunner(Protocol):
         settlement_batch_code: str | None = None,
         sent_summary: str | None = None,
         thread_id: str | None = None,
+        staff_account_id: str | None = None,
+        staff_permissions: frozenset[str] | None = None,
+        data_scope: DataScope | None = None,
+        actor_role_label: str | None = None,
         on_progress: ProgressCallback | None = None,
         on_delta: DeltaCallback | None = None,
         on_step: StepEventCallback | None = None,
@@ -166,10 +178,14 @@ class CopilotTurnRunner(Protocol):
         self,
         *,
         deps: WorkflowDependencies,
-        staff_role: ActorRole,
+        staff_role: ActorRole | None,
         user_message: str,
         history: Sequence[Mapping[str, str]] = (),
         thread_id: str | None = None,
+        staff_account_id: str | None = None,
+        staff_permissions: frozenset[str] | None = None,
+        data_scope: DataScope | None = None,
+        actor_role_label: str | None = None,
         on_progress: ProgressCallback | None = None,
         on_delta: DeltaCallback | None = None,
         on_step: StepEventCallback | None = None,

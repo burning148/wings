@@ -11,16 +11,21 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wings.compliance_knowledge import ComplianceKnowledgeService
 from wings.delivery_and_audit import (
+    SecurityAuditService,
     TelemetrySpan,
     VersionAttribution,
 )
 from wings.domain_ledger import (
+    PayoutItem,
+    ShiftRecord,
+    Site,
     Worker,
+    build_data_scope_clause,
     get_high_risk_pending_overview,
     get_settlement_batch_summary,
     get_worker_recent_shifts_and_payouts,
@@ -56,6 +61,7 @@ from wings.shared import (
     ActorRole,
     AllowedEvidenceItem,
     ComplianceReviewType,
+    DataScope,
     EvidenceSourceType,
     IdempotencyKey,
     PiiRedactor,
@@ -473,7 +479,12 @@ def _build_adhoc_diffs_and_rewrite(
 async def _deterministic_copilot_fallback(
     *,
     session: AsyncSession,
-    staff_role: ActorRole,
+    staff_role: ActorRole | None,
+    staff_permissions: frozenset[str] | None = None,
+    data_scope: DataScope | None = None,
+    actor_staff_id: str | None = None,
+    actor_role_label: str | None = None,
+    security_audit: SecurityAuditService | None = None,
     redacted_message: str,
     mode_hint: Literal["factual_lookup", "ad_hoc_compliance"],
     adhoc_findings: tuple[RiskLevel, list[dict[str, Any]], list[AllowedEvidenceItem], str],
@@ -531,7 +542,12 @@ async def _deterministic_copilot_fallback(
         )
 
     if any(kw in redacted_message for kw in ("高危", "待办", "待确认", "拦截", "拍板")):
-        env = await get_high_risk_pending_overview(session, staff_role=staff_role.value)
+        env = await get_high_risk_pending_overview(
+            session,
+            staff_role=actor_role_label or (staff_role.value if staff_role else ""),
+            staff_permissions=staff_permissions,
+            data_scope=data_scope,
+        )
         data = cast(dict[str, Any], env.data or {})
         total_cnt = int(data.get("total_pending_count", 0))
         high_cnt = int(data.get("high_risk_pending_count", 0))
@@ -587,8 +603,24 @@ async def _deterministic_copilot_fallback(
         )
 
     if any(kw in redacted_message for kw in ("批次", "四流", "BATCH-", "SB-")):
-        env = await get_settlement_batch_summary(session, effective_lookup)
+        env = await get_settlement_batch_summary(
+            session,
+            effective_lookup,
+            data_scope=data_scope,
+        )
         rows = cast(list[dict[str, Any]], env.data or [])
+        if security_audit is not None:
+            await security_audit.record_bulk_data_query(
+                session,
+                actor_staff_id=actor_staff_id,
+                actor_role=(actor_role_label or (staff_role.value if staff_role else None)),
+                tool_name="get_settlement_batch_summary",
+                query_criteria={"query": effective_lookup},
+                data_scope_summary=(
+                    data_scope.to_summary_dict() if data_scope is not None else {"is_all": True}
+                ),
+                result_count=len(rows),
+            )
         ev_list = [
             AllowedEvidenceItem(
                 source_type=e.source_type,
@@ -644,7 +676,12 @@ async def _deterministic_copilot_fallback(
             ev_list,
         )
 
-    env = await get_worker_recent_shifts_and_payouts(session, effective_lookup, days=7)
+    env = await get_worker_recent_shifts_and_payouts(
+        session,
+        effective_lookup,
+        days=7,
+        data_scope=data_scope,
+    )
     ev_list = [
         AllowedEvidenceItem(
             source_type=e.source_type,
@@ -738,23 +775,46 @@ async def _deterministic_copilot_fallback(
 async def run_internal_copilot_turn(
     *,
     deps: WorkflowDependencies,
-    staff_role: ActorRole,
+    staff_role: ActorRole | None,
     user_message: str,
     history: Sequence[Mapping[str, str]] = (),
     thread_id: str | None = None,
+    staff_account_id: str | None = None,
+    staff_permissions: frozenset[str] | None = None,
+    data_scope: DataScope | None = None,
+    actor_role_label: str | None = None,
     on_progress: ProgressCallback | None = None,
     on_delta: DeltaCallback | None = None,
     on_step: StepEventCallback | None = None,
 ) -> CopilotTurnResult:
-    """通过统一 AgentLoopRunner 执行一轮纯只读内部 Copilot 对话。"""
+    """通过统一 AgentLoopRunner 执行一轮纯只读内部 Copilot 对话（注入 DataScope 与审计）。"""
     turn_started_mono = time.monotonic()
     turn_started_ns = time.time_ns()
     otel_trace_id = uuid.uuid4().hex
     resolved_thread_id = thread_id or f"copilot-{uuid.uuid4().hex[:12]}"
     trace_turn_no = max(sum(1 for h in history if h.get("sender_type") == "user") + 1, 1)
     redactor = PiiRedactor()
+    security_audit = SecurityAuditService(audit_repo=deps.audit_repo, redactor=redactor)
+    effective_role_label = actor_role_label or (staff_role.value if staff_role else "")
     tool_registry = deps.tool_registry or _build_default_copilot_registry()
     policy_gate = deps.policy_gate or ToolPolicyGate(tool_registry)
+
+    async def _on_bulk_query(
+        tool_name: str,
+        criteria: Mapping[str, Any],
+        scope_summary: Mapping[str, Any],
+        result_count: int,
+    ) -> None:
+        async with deps.session_factory() as audit_session, audit_session.begin():
+            await security_audit.record_bulk_data_query(
+                audit_session,
+                actor_staff_id=staff_account_id,
+                actor_role=effective_role_label[:32] or None,
+                tool_name=tool_name,
+                query_criteria=criteria,
+                data_scope_summary=scope_summary,
+                result_count=result_count,
+            )
 
     await emit_step_event(
         step_id="understand",
@@ -766,13 +826,59 @@ async def run_internal_copilot_turn(
     )
 
     async with deps.session_factory() as read_session:
-        worker_rows = (
+        all_worker_rows = (
             await read_session.execute(select(Worker.worker_code, Worker.real_name))
         ).all()
-        mentioned_workers = [
-            (code, name) for code, name in worker_rows if name and name in user_message
+        mentioned_real_names = [
+            name for _, name in all_worker_rows if name and name in user_message
         ]
-        mentioned_real_names = [name for _, name in mentioned_workers]
+        # 仅将授权 DataScope 内可见零工写入提示上下文，杜绝跨企业 worker_code 侧信道泄漏
+        visible_stmt = select(Worker.worker_code, Worker.real_name).outerjoin(
+            Site, Worker.primary_site_id == Site.id
+        )
+        if data_scope is not None and not data_scope.is_all:
+            if data_scope.is_empty:
+                visible_rows: list[tuple[str, str]] = []
+            else:
+                shift_cond = build_data_scope_clause(
+                    data_scope,
+                    client_col=ShiftRecord.client_id,
+                    site_col=ShiftRecord.site_id,
+                )
+                payout_cond = build_data_scope_clause(
+                    data_scope,
+                    client_col=PayoutItem.client_id,
+                    site_col=PayoutItem.site_id,
+                )
+                site_cond = build_data_scope_clause(
+                    data_scope,
+                    client_col=Site.client_id,
+                    site_col=Site.id,
+                )
+                vis_clauses = [
+                    cond
+                    for cond in (
+                        exists().where(ShiftRecord.worker_id == Worker.id, shift_cond)
+                        if shift_cond is not None
+                        else None,
+                        exists().where(PayoutItem.worker_id == Worker.id, payout_cond)
+                        if payout_cond is not None
+                        else None,
+                        site_cond,
+                    )
+                    if cond is not None
+                ]
+                visible_rows = (
+                    list((await read_session.execute(visible_stmt.where(or_(*vis_clauses)))).all())
+                    if vis_clauses
+                    else []
+                )
+        else:
+            visible_rows = list((await read_session.execute(visible_stmt)).all())
+
+        mentioned_workers = [
+            (code, name) for code, name in visible_rows if name and name in user_message
+        ]
         redacted_user = redactor.redact_text(user_message, known_names=mentioned_real_names)
         suggested_title = _trim_thread_title(redacted_user)
         llm_query_raw = user_message
@@ -798,7 +904,7 @@ async def run_internal_copilot_turn(
         prompt_version = prompt_tpl.prompt_version
 
     context_lines = [
-        f"staff_role: {staff_role.value}",
+        f"staff_role: {effective_role_label}",
         f"mode_hint: {mode_hint}",
         f"prescreen_risk_floor: {risk_floor.value}",
     ]
@@ -868,12 +974,17 @@ async def run_internal_copilot_turn(
         tool_ctx=ToolExecutionContext(
             trust_scope=CallerTrustScope.INTERNAL_STAFF,
             actor_role=staff_role,
+            staff_account_id=staff_account_id,
+            staff_permissions=staff_permissions,
+            data_scope=data_scope,
+            actor_role_label=effective_role_label or None,
             work_item_type="Copilot",
             work_item_id=resolved_thread_id,
             thread_id=resolved_thread_id,
             turn_no=trace_turn_no,
             known_names=tuple(mentioned_real_names),
             prescreen_risk_level=risk_floor,
+            on_bulk_query=_on_bulk_query,
         ),
         config=AgentLoopConfig(
             max_steps=MAX_COPILOT_STEPS,
@@ -886,7 +997,7 @@ async def run_internal_copilot_turn(
             metadata_base={
                 "entity_type": "Copilot",
                 "entity_id": resolved_thread_id,
-                "staff_role": staff_role.value,
+                "staff_role": effective_role_label,
                 "mode_hint": mode_hint,
             },
         ),
@@ -920,10 +1031,15 @@ async def run_internal_copilot_turn(
     )
 
     if draft is None:
-        async with deps.session_factory() as read_session:
+        async with deps.session_factory() as read_session, read_session.begin():
             draft, fallback_ev = await _deterministic_copilot_fallback(
                 session=read_session,
                 staff_role=staff_role,
+                staff_permissions=staff_permissions,
+                data_scope=data_scope,
+                actor_staff_id=staff_account_id,
+                actor_role_label=effective_role_label,
+                security_audit=security_audit,
                 redacted_message=redacted_user,
                 mode_hint=mode_hint,
                 adhoc_findings=adhoc_findings,

@@ -37,6 +37,8 @@ from wings.model_gateway import FakeLLMProviderAdapter, ProviderName
 from wings.platform.hitl import ApprovalRequest, DispositionPlan
 from wings.platform.workspace import (
     StaffAccount,
+    StaffDataScopeRecord,
+    StaffRoleRecord,
     StaffThreadState,
     WorkThread,
     WorkThreadMessage,
@@ -836,6 +838,24 @@ async def test_thread_view_state_lifecycle_and_two_same_role_accounts_isolation(
                     is_active=True,
                     created_at=now,
                     updated_at=now,
+                )
+            )
+            await session.flush()
+            session.add(
+                StaffRoleRecord(
+                    staff_id="STAFF-CS-002",
+                    role_id="ROLE-CASE-SPECIALIST",
+                    created_at=now,
+                )
+            )
+            session.add(
+                StaffDataScopeRecord(
+                    id="SDS-TEST-CS-002",
+                    staff_id="STAFF-CS-002",
+                    scope_type="all",
+                    client_id=None,
+                    site_id=None,
+                    created_at=now,
                 )
             )
         for idx, (tid, risk, updated) in enumerate(

@@ -2566,6 +2566,22 @@
             "title": "Title Locked",
             "type": "boolean"
           },
+          "uncovered_scope_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uncovered Scope Message"
+          },
+          "uncovered_scope_warning": {
+            "default": false,
+            "title": "Uncovered Scope Warning",
+            "type": "boolean"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -2878,6 +2894,22 @@
           "title_locked": {
             "default": false,
             "title": "Title Locked",
+            "type": "boolean"
+          },
+          "uncovered_scope_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uncovered Scope Message"
+          },
+          "uncovered_scope_warning": {
+            "default": false,
+            "title": "Uncovered Scope Warning",
             "type": "boolean"
           },
           "updated_at": {

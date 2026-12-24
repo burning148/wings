@@ -11,7 +11,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wings.delivery_and_audit import AuditEventRecord, OutboundMessageRecord
-from wings.domain_ledger import Client, Site, Ticket, TicketMessage, Worker
+from wings.domain_ledger import Client, Site, Ticket, TicketMessage, Worker, build_data_scope_clause
 from wings.platform.agent_runtime import AgUiEventCallback, WorkflowDependencies
 from wings.platform.hitl import (
     ApprovalRequest,
@@ -20,7 +20,9 @@ from wings.platform.hitl import (
     WorkItemSummaryProjection,
 )
 from wings.platform.workspace import (
+    UNCOVERED_SCOPE_WARNING_MESSAGE,
     ClaimedRunTarget,
+    UncoveredScopeIndex,
     WorkItemCommandContext,
     WorkspaceDraftView,
     WorkspaceEvidenceItem,
@@ -45,12 +47,15 @@ from wings.platform.workspace import (
 from wings.shared import (
     ActorRole,
     ApprovalStatus,
+    AuthorizationError,
     ComplianceVerdict,
+    DataScope,
     EntityNotFoundError,
     EvidenceCitation,
     IdempotencyConflictError,
     RiskLevel,
     TicketStatus,
+    resolve_required_permission_for_role,
 )
 from wings.verticals.tickets.workflow import TicketTurnInput, run_ticket_turn
 
@@ -120,6 +125,14 @@ class TicketWorkItemHandle:
     @property
     def site_name(self) -> str | None:
         return self._site_name
+
+    @property
+    def client_id(self) -> str | None:
+        return self._record.client_id
+
+    @property
+    def site_id(self) -> str | None:
+        return self._record.site_id
 
     @property
     def client_code(self) -> str | None:
@@ -270,17 +283,26 @@ class TicketWorkItemPlugin:
         self,
         session: AsyncSession,
         *,
-        staff_role: ActorRole,
+        staff_role: ActorRole | None,
         explicit_by_id: Mapping[str, WorkThread],
+        staff_permissions: frozenset[str] | None = None,
+        data_scope: DataScope | None = None,
+        uncovered_index: UncoveredScopeIndex | None = None,
     ) -> list[WorkThreadSummary]:
-        ticket_rows = (
-            await session.execute(
-                select(Ticket, Worker, Site)
-                .join(Worker, Ticket.worker_id == Worker.id)
-                .outerjoin(Site, Ticket.site_id == Site.id)
-                .order_by(Ticket.updated_at.desc())
-            )
-        ).all()
+        stmt = (
+            select(Ticket, Worker, Site)
+            .join(Worker, Ticket.worker_id == Worker.id)
+            .outerjoin(Site, Ticket.site_id == Site.id)
+            .order_by(Ticket.updated_at.desc())
+        )
+        scope_clause = build_data_scope_clause(
+            data_scope,
+            client_col=Ticket.client_id,
+            site_col=Ticket.site_id,
+        )
+        if scope_clause is not None:
+            stmt = stmt.where(scope_clause)
+        ticket_rows = (await session.execute(stmt)).all()
         ticket_ids = [t.id for t, _, _ in ticket_rows]
         t_apprs, t_plans, t_audits = await load_entity_aux(
             session, entity_type="Ticket", entity_ids=ticket_ids
@@ -310,6 +332,22 @@ class TicketWorkItemPlugin:
             explicit = explicit_by_id.get(ticket.id)
             latest_appr = t_apprs.get(ticket.id)
             audits = t_audits.get(ticket.id, [])
+            is_uncovered = False
+            if (
+                ticket.status == "pending_approval"
+                and latest_appr is not None
+                and latest_appr.status == ApprovalStatus.PENDING.value
+                and uncovered_index is not None
+            ):
+                req_perm = (
+                    latest_appr.required_permission
+                    or resolve_required_permission_for_role(latest_appr.assigned_role).value
+                )
+                is_uncovered = uncovered_index.is_uncovered(
+                    client_id=ticket.client_id,
+                    site_id=ticket.site_id,
+                    required_permission=req_perm,
+                )
             thread_status, risk_val, assigned_role, _, include = resolve_entity_lifecycle(
                 raw_status=ticket.status,
                 raw_risk=ticket.risk_level,
@@ -317,9 +355,21 @@ class TicketWorkItemPlugin:
                 audits=audits,
                 staff_role=staff_role,
                 explicit_thread=explicit,
+                staff_permissions=staff_permissions,
+                staff_data_scope=data_scope,
+                client_id=ticket.client_id,
+                site_id=ticket.site_id,
+                is_uncovered=is_uncovered,
             )
             if not include:
                 continue
+
+            show_uncovered = (
+                is_uncovered
+                and thread_status == "pending"
+                and data_scope is not None
+                and data_scope.is_all
+            )
 
             plan = t_plans.get(ticket.id)
             site_label = site.name if site is not None else "服务工单"
@@ -353,6 +403,10 @@ class TicketWorkItemPlugin:
                     risk_label=resolve_risk_label(thread_status, risk_val),
                     updated_at=ticket.updated_at,
                     updated_at_label=format_hhmm(ticket.updated_at),
+                    uncovered_scope_warning=show_uncovered,
+                    uncovered_scope_message=(
+                        UNCOVERED_SCOPE_WARNING_MESSAGE if show_uncovered else None
+                    ),
                 )
             )
         return summaries
@@ -362,8 +416,11 @@ class TicketWorkItemPlugin:
         session: AsyncSession,
         *,
         work_item_id: str,
-        staff_role: ActorRole,
+        staff_role: ActorRole | None,
         explicit_thread: WorkThread | None,
+        staff_permissions: frozenset[str] | None = None,
+        data_scope: DataScope | None = None,
+        uncovered_index: UncoveredScopeIndex | None = None,
     ) -> WorkThreadDetail:
         row = (
             await session.execute(
@@ -376,6 +433,12 @@ class TicketWorkItemPlugin:
         if row is None:
             raise EntityNotFoundError(f"WorkThread for Ticket '{work_item_id}' not found")
         ticket, worker, site_raw = row
+        if data_scope is not None and not data_scope.covers(ticket.client_id, ticket.site_id):
+            raise AuthorizationError(
+                f"数据域范围未覆盖服务工单 '{work_item_id}' "
+                f"(client_id={ticket.client_id}, site_id={ticket.site_id})",
+                code="data_scope_denied",
+            )
         site = cast(Site | None, site_raw)
 
         ticket_msgs = (
@@ -454,6 +517,23 @@ class TicketWorkItemPlugin:
             .all()
         )
 
+        is_uncovered = False
+        if (
+            ticket.status == "pending_approval"
+            and latest_appr is not None
+            and latest_appr.status == ApprovalStatus.PENDING.value
+            and uncovered_index is not None
+        ):
+            req_perm = (
+                latest_appr.required_permission
+                or resolve_required_permission_for_role(latest_appr.assigned_role).value
+            )
+            is_uncovered = uncovered_index.is_uncovered(
+                client_id=ticket.client_id,
+                site_id=ticket.site_id,
+                required_permission=req_perm,
+            )
+
         thread_status, risk_val, assigned_role, read_only_reason, _ = resolve_entity_lifecycle(
             raw_status=ticket.status,
             raw_risk=ticket.risk_level,
@@ -461,6 +541,17 @@ class TicketWorkItemPlugin:
             audits=audits,
             staff_role=staff_role,
             explicit_thread=explicit_thread,
+            staff_permissions=staff_permissions,
+            staff_data_scope=data_scope,
+            client_id=ticket.client_id,
+            site_id=ticket.site_id,
+            is_uncovered=is_uncovered,
+        )
+        show_uncovered = (
+            is_uncovered
+            and thread_status == "pending"
+            and data_scope is not None
+            and data_scope.is_all
         )
 
         citations = (
@@ -560,11 +651,25 @@ class TicketWorkItemPlugin:
                 )
 
         draft: WorkspaceDraftView | None = None
+        can_approve_pending = (
+            latest_appr is not None
+            and latest_appr.status == ApprovalStatus.PENDING.value
+            and (
+                (
+                    (
+                        latest_appr.required_permission
+                        or resolve_required_permission_for_role(latest_appr.assigned_role).value
+                    )
+                    in staff_permissions
+                )
+                if staff_permissions is not None
+                else (staff_role is not None and latest_appr.assigned_role == staff_role.value)
+            )
+        )
         if (
             thread_status == "pending"
+            and can_approve_pending
             and latest_appr is not None
-            and latest_appr.status == ApprovalStatus.PENDING.value
-            and latest_appr.assigned_role == staff_role.value
             and latest_plan is not None
         ):
             edited_content: str | None = None
@@ -623,6 +728,10 @@ class TicketWorkItemPlugin:
             sent_messages=sent_messages,
             sent_summary=sent_summary,
             read_only_reason=read_only_reason,
+            uncovered_scope_warning=show_uncovered,
+            uncovered_scope_message=(
+                UNCOVERED_SCOPE_WARNING_MESSAGE if show_uncovered else None
+            ),
         )
 
     async def load_summary_hints(
@@ -780,19 +889,27 @@ class TicketWorkItemPlugin:
         session: AsyncSession,
         *,
         query: str,
+        data_scope: DataScope | None = None,
     ) -> dict[str, str]:
-        """基于 `ticket_messages.content_redacted` 的 pg_trgm 索引检索服务工单消息正文。"""
+        """基于 `ticket_messages.content_redacted` 的 pg_trgm 索引检索（注入 DataScope 过滤）。"""
         q_clean = query.strip()
         if not q_clean:
             return {}
         pattern = f"%{escape_ilike_pattern(q_clean)}%"
-        rows = (
-            await session.execute(
-                select(TicketMessage.ticket_id, TicketMessage.content_redacted)
-                .where(TicketMessage.content_redacted.ilike(pattern, escape="\\"))
-                .order_by(TicketMessage.created_at.desc(), TicketMessage.id.desc())
-            )
-        ).all()
+        stmt = (
+            select(TicketMessage.ticket_id, TicketMessage.content_redacted)
+            .join(Ticket, TicketMessage.ticket_id == Ticket.id)
+            .where(TicketMessage.content_redacted.ilike(pattern, escape="\\"))
+            .order_by(TicketMessage.created_at.desc(), TicketMessage.id.desc())
+        )
+        scope_clause = build_data_scope_clause(
+            data_scope,
+            client_col=Ticket.client_id,
+            site_col=Ticket.site_id,
+        )
+        if scope_clause is not None:
+            stmt = stmt.where(scope_clause)
+        rows = (await session.execute(stmt)).all()
         matches: dict[str, str] = {}
         for ticket_id, content_redacted in rows:
             if ticket_id in matches:

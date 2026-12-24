@@ -17,7 +17,7 @@ from wings.platform.agent_runtime.deps import WorkflowDependencies
 from wings.platform.hitl.work_item import WorkItemRegistry
 from wings.platform.workspace.models import WorkThread, WorkThreadMessage
 from wings.platform.workspace.plugin import CopilotTurnRunner
-from wings.platform.workspace.principal import StaffPrincipal, require_workspace_role
+from wings.platform.workspace.principal import StaffPrincipal
 from wings.platform.workspace.projection import truncate_text
 from wings.platform.workspace.run_runtime import (
     InMemoryThreadRunRuntime,
@@ -44,6 +44,7 @@ from wings.shared import (
     DomainValidationError,
     EntityNotFoundError,
     InvalidOperationError,
+    PermissionCode,
     PiiRedactor,
     WingsError,
 )
@@ -91,6 +92,11 @@ class CopilotSessionService:
         cleaned_content = raw_content.strip()
         if not cleaned_content:
             raise DomainValidationError("消息内容不能为空")
+        if not staff.has_permission(PermissionCode.WORKSPACE_USE):
+            raise AuthorizationError(
+                "当前账号缺少 workspace:use 权限，无法访问工作空间",
+                code="workspace_role_required",
+            )
 
         async with self._session_factory() as session:
             thread = (
@@ -332,10 +338,14 @@ class CopilotSessionService:
         trace_collector = TraceStepCollector()
         turn_result = await self._copilot_runner(
             deps=deps,
-            staff_role=require_workspace_role(staff),
+            staff_role=staff.role,
             user_message=cleaned_content,
             history=history,
             thread_id=thread_id,
+            staff_account_id=staff.id,
+            staff_permissions=staff.permissions,
+            data_scope=staff.data_scope,
+            actor_role_label=staff.display_role_code,
             on_step=trace_collector.record_async,
         )
         trace_json = sanitize_trace_for_persistence(
@@ -379,10 +389,14 @@ class CopilotSessionService:
             try:
                 turn_result = await self._copilot_runner(
                     deps=deps,
-                    staff_role=require_workspace_role(staff),
+                    staff_role=staff.role,
                     user_message=cleaned_content,
                     history=history,
                     thread_id=thread_id,
+                    staff_account_id=staff.id,
+                    staff_permissions=staff.permissions,
+                    data_scope=staff.data_scope,
+                    actor_role_label=staff.display_role_code,
                     on_progress=_on_progress,
                     on_delta=_on_delta,
                     on_step=_on_step,
@@ -511,6 +525,11 @@ class CopilotSessionService:
         cleaned_content = payload.content.strip()
         if not cleaned_content:
             raise DomainValidationError("消息内容不能为空")
+        if not staff.has_permission(PermissionCode.WORKSPACE_USE):
+            raise AuthorizationError(
+                "当前账号缺少 workspace:use 权限，无法访问工作空间",
+                code="workspace_role_required",
+            )
         new_thread_id = f"WT-{uuid.uuid4().hex[:12]}"
         self._run_runtime.acquire_sse_slot()
         slot_reserved = False
@@ -530,7 +549,7 @@ class CopilotSessionService:
                         entity_type=None,
                         entity_id=None,
                         owner_staff_id=staff.id,
-                        assigned_role=require_workspace_role(staff).value,
+                        assigned_role=staff.role.value if staff.role is not None else None,
                         title=placeholder_title,
                         subtitle="随时查证班次结算或检查文案合规",
                         status="chatting",

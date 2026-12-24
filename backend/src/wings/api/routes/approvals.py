@@ -16,32 +16,64 @@ from wings.platform.hitl import (
     TakeoverReplyResponse,
 )
 from wings.platform.workspace import StaffPrincipal
-from wings.shared import ActorRole
+from wings.shared import ActorRole, PermissionCode
+
+_HITL_APPROVAL_PERMISSIONS: tuple[PermissionCode, ...] = (
+    PermissionCode.APPROVAL_TICKET_STANDARD,
+    PermissionCode.APPROVAL_RISK_HIGH,
+    PermissionCode.APPROVAL_LEDGER_WRITE,
+    PermissionCode.WORK_ITEM_REOPEN_AMEND,
+)
 
 
-def _resolve_hitl_actor_role(
+async def _resolve_hitl_actor(
+    *,
     staff: StaffPrincipal | None,
     header_role: ActorRole | None,
-) -> ActorRole:
-    """已认证时强制使用服务端绑定的员工账号（StaffAccount）角色，拒绝伪造不匹配。"""
+    hitl_service: HitlApprovalService,
+    resource_type: str,
+    resource_id: str,
+) -> tuple[StaffPrincipal | None, ActorRole | None]:
+    """解析 HITL 操作主体；已认证时拒绝伪造角色头与无业务审批权账号（防 ID 枚举）。"""
     if staff is not None:
-        if staff.role is None:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Authenticated StaffAccount lacks frontline approval role",
+        if header_role is not None and (staff.role is None or header_role != staff.role):
+            reason = (
+                f"伪造或冲突的 X-Wings-Actor-Role 请求头 '{header_role.value}' "
+                f"与当前员工账号角色 '{staff.display_role_code}' 不符"
             )
-        if header_role is not None and header_role != staff.role:
+            await hitl_service.record_access_denied(
+                actor_staff_id=staff.id,
+                actor_role=staff.display_role_code[:32] or None,
+                resource_type=resource_type,
+                resource_id=resource_id,
+                reason=reason,
+                data_scope=staff.data_scope,
+            )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Forged role header conflicts with authenticated StaffAccount",
             )
-        return staff.role
+        if not staff.has_any_permission(*_HITL_APPROVAL_PERMISSIONS):
+            reason = "当前账号缺少一线业务审批权限（三权分立），禁止访问 HITL 审批接口"
+            await hitl_service.record_access_denied(
+                actor_staff_id=staff.id,
+                actor_role=staff.display_role_code[:32] or None,
+                resource_type=resource_type,
+                resource_id=resource_id,
+                reason=reason,
+                data_scope=staff.data_scope,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Authenticated StaffAccount lacks frontline approval permission",
+            )
+        return staff, staff.role
     if header_role is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Authentication session or X-Wings-Actor-Role header is required",
         )
-    return header_role
+    return None, header_role
 
 
 def build_hitl_router(
@@ -84,10 +116,18 @@ def build_hitl_router(
         ),
         staff: StaffPrincipal | None = Depends(_optional_staff_dep),
     ) -> ApprovalActionResponse:
-        effective_role = _resolve_hitl_actor_role(staff, x_wings_actor_role)
-        return await get_hitl_service().execute_approval_action(
+        hitl_service = get_hitl_service()
+        resolved_staff, effective_role = await _resolve_hitl_actor(
+            staff=staff,
+            header_role=x_wings_actor_role,
+            hitl_service=hitl_service,
+            resource_type="ApprovalRequest",
+            resource_id=approval_id,
+        )
+        return await hitl_service.execute_approval_action(
             approval_id=approval_id,
             actor_role=effective_role,
+            staff=resolved_staff,
             payload=payload,
         )
 
@@ -111,11 +151,19 @@ def build_hitl_router(
         ),
         staff: StaffPrincipal | None = Depends(_optional_staff_dep),
     ) -> TakeoverReplyResponse:
-        effective_role = _resolve_hitl_actor_role(staff, x_wings_actor_role)
-        return await get_hitl_service().submit_takeover_reply(
+        hitl_service = get_hitl_service()
+        resolved_staff, effective_role = await _resolve_hitl_actor(
+            staff=staff,
+            header_role=x_wings_actor_role,
+            hitl_service=hitl_service,
+            resource_type=entity_type,
+            resource_id=entity_id,
+        )
+        return await hitl_service.submit_takeover_reply(
             raw_entity_type=entity_type,
             entity_id=entity_id,
             actor_role=effective_role,
+            staff=resolved_staff,
             payload=payload,
         )
 
@@ -142,11 +190,19 @@ def build_hitl_router(
         ),
         staff: StaffPrincipal | None = Depends(_optional_staff_dep),
     ) -> ReopenAmendResponse:
-        effective_role = _resolve_hitl_actor_role(staff, x_wings_actor_role)
-        return await get_hitl_service().reopen_and_amend(
+        hitl_service = get_hitl_service()
+        resolved_staff, effective_role = await _resolve_hitl_actor(
+            staff=staff,
+            header_role=x_wings_actor_role,
+            hitl_service=hitl_service,
+            resource_type=entity_type,
+            resource_id=entity_id,
+        )
+        return await hitl_service.reopen_and_amend(
             raw_entity_type=entity_type,
             entity_id=entity_id,
             actor_role=effective_role,
+            staff=resolved_staff,
             payload=payload,
         )
 
