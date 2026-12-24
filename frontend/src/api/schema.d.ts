@@ -4,6 +4,197 @@
  */
 
 export interface paths {
+    "/api/v1/admin/audit-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按 4 类高敏事件、操作者、目标实体与时间范围分页检索安全审计台（需 admin:audit:read） */
+        get: operations["listAdminSecurityAuditEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/org-tree": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取只读 Client -> Site 组织目录树（需 admin:data_scope:manage） */
+        get: operations["getAdminOrgTree"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询系统标准功能权限点（Permission）字典（需 admin:role:manage） */
+        get: operations["listAdminPermissions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询所有内置与自定义权限角色（Role）列表（需 admin:role:manage） */
+        get: operations["listAdminRoles"];
+        put?: never;
+        /** 创建自定义权限角色（Role）并配置权限包（需 admin:role:manage） */
+        post: operations["createAdminRole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/roles/{role_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除未被绑定的自定义权限角色，内置角色禁删（需 admin:role:manage） */
+        delete: operations["deleteAdminRole"];
+        options?: never;
+        head?: never;
+        /** 编辑权限角色资料与权限包，保护内置编码与核心治理权限（需 admin:role:manage） */
+        patch: operations["updateAdminRole"];
+        trace?: never;
+    };
+    "/api/v1/admin/staff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页搜索员工账号（StaffAccount）列表（需 admin:staff:manage） */
+        get: operations["listAdminStaff"];
+        put?: never;
+        /** 新建员工账号（强制首登改密、多角色与初始数据域）（需 admin:staff:manage） */
+        post: operations["createAdminStaff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/staff/{staff_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询指定员工账号（StaffAccount）详情（需 admin:staff:manage） */
+        get: operations["getAdminStaff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 编辑员工资料与多角色分配，保护最后一名活跃系统管理员（需 admin:staff:manage） */
+        patch: operations["updateAdminStaff"];
+        trace?: never;
+    };
+    "/api/v1/admin/staff/{staff_id}/data-scope": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 更新指定员工的三级数据域树形授权（需 admin:data_scope:manage） */
+        put: operations["updateAdminStaffDataScope"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/staff/{staff_id}/effective-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 聚合查询员工生效角色、合并权限码与生效数据域总览（需 admin:data_scope:manage 或 admin:staff:manage） */
+        get: operations["getAdminStaffEffectiveAccess"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/staff/{staff_id}/reset-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 重置员工密码（强制改密 + 递增 auth_version 秒级踢下线）（需 admin:staff:manage） */
+        post: operations["resetAdminStaffPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/staff/{staff_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 停用或启用员工账号（不物理删除，停用秒级踢下线）（需 admin:staff:manage） */
+        post: operations["setAdminStaffStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ag-ui/runs": {
         parameters: {
             query?: never;
@@ -796,12 +987,65 @@ export interface components {
             thread: components["schemas"]["WorkThreadDetail"];
         };
         /**
+         * CreateRoleRequest
+         * @description 创建自定义权限角色（Role）请求载荷。
+         */
+        CreateRoleRequest: {
+            /** Code */
+            code: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Name */
+            name: string;
+            /** Permission Codes */
+            permission_codes?: string[];
+            /** Reason */
+            reason?: string | null;
+        };
+        /**
+         * CreateStaffAccountRequest
+         * @description 新建员工账号（StaffAccount）请求载荷。
+         */
+        CreateStaffAccountRequest: {
+            data_scope?: components["schemas"]["DataScopePayload"] | null;
+            /** Display Name */
+            display_name: string;
+            /** Email */
+            email: string;
+            /** Initial Password */
+            initial_password: string;
+            /** Phone */
+            phone?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Role Codes */
+            role_codes: string[];
+        };
+        /**
          * CreateWorkThreadRequest
          * @description 创建新 Copilot 工作会话（WorkThread）的可选请求载荷。
          */
         CreateWorkThreadRequest: {
             /** Title */
             title?: string | null;
+        };
+        /**
+         * DataScopePayload
+         * @description 员工账号级数据域范围（DataScope）配置载荷。
+         */
+        DataScopePayload: {
+            /** Client Ids */
+            client_ids?: string[];
+            /**
+             * Is All
+             * @default false
+             */
+            is_all: boolean;
+            /** Site Ids */
+            site_ids?: string[];
         };
         /**
          * DataScopeSummaryResponse
@@ -842,6 +1086,48 @@ export interface components {
             similarity_ratio: number;
             /** Unified Diff */
             unified_diff?: string[];
+        };
+        /**
+         * EffectiveClientSummary
+         * @description 生效权限总览中的已覆盖用工企业（Client）摘要。
+         */
+        EffectiveClientSummary: {
+            /** Client Code */
+            client_code: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * EffectiveRoleDetail
+         * @description 生效权限总览中的单个角色及其贡献权限码明细。
+         */
+        EffectiveRoleDetail: {
+            /** Code */
+            code: string;
+            /** Id */
+            id: string;
+            /** Is Builtin */
+            is_builtin: boolean;
+            /** Name */
+            name: string;
+            /** Permission Codes */
+            permission_codes: string[];
+        };
+        /**
+         * EffectiveSiteSummary
+         * @description 生效权限总览中的已覆盖用工站点（Site）摘要（含企业级动态继承站点）。
+         */
+        EffectiveSiteSummary: {
+            /** Client Id */
+            client_id: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Site Code */
+            site_code: string;
         };
         /**
          * EvidenceCitation
@@ -893,11 +1179,87 @@ export interface components {
             version: string;
         };
         /**
+         * OrgClientItem
+         * @description 组织目录树中的用工企业（`Client`）响应项。
+         */
+        OrgClientItem: {
+            /** City Code */
+            city_code: string;
+            /** City Name */
+            city_name: string;
+            /** Client Code */
+            client_code: string;
+            /** Contract Status */
+            contract_status: string;
+            /** Id */
+            id: string;
+            /** Industry */
+            industry: string;
+            /** Name */
+            name: string;
+            /** Sites */
+            sites: components["schemas"]["OrgSiteItem"][];
+        };
+        /**
+         * OrgSiteItem
+         * @description 组织目录树中的用工站点（`Site`）响应项。
+         */
+        OrgSiteItem: {
+            /** City Code */
+            city_code: string;
+            /** City Name */
+            city_name: string;
+            /** Client Id */
+            client_id: string;
+            /** District */
+            district: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Site Code */
+            site_code: string;
+            /** Status */
+            status: string;
+        };
+        /**
+         * OrgTreeResponse
+         * @description `Client` -> `Site` 只读组织目录树响应。
+         */
+        OrgTreeResponse: {
+            /** Clients */
+            clients: components["schemas"]["OrgClientItem"][];
+        };
+        /**
          * OutboundOrigin
          * @description 不可变对外答复（OutboundMessage）的来源标识，用于决定强制 AI 显式标识。
          * @enum {string}
          */
         OutboundOrigin: "ai_auto" | "ai_approved" | "ai_edited_approved" | "human_takeover" | "human_amend";
+        /**
+         * PermissionItem
+         * @description 标准原子级功能权限点（Permission）字典条目。
+         */
+        PermissionItem: {
+            /** Category */
+            category: string;
+            /** Code */
+            code: string;
+            /** Description */
+            description: string;
+            /** Is Builtin */
+            is_builtin: boolean;
+            /** Name */
+            name: string;
+        };
+        /**
+         * PermissionListResponse
+         * @description 功能权限点（Permission）字典列表响应。
+         */
+        PermissionListResponse: {
+            /** Items */
+            items: components["schemas"]["PermissionItem"][];
+        };
         /**
          * PreviousViolationCheck
          * @description 针对关联前序合规预审单（ComplianceReview）的逐项整改核验结果。
@@ -1002,11 +1364,59 @@ export interface components {
             turn_no: number;
         };
         /**
+         * ResetStaffPasswordRequest
+         * @description 管理员重置员工密码请求载荷（强制首登改密 + 递增 auth_version）。
+         */
+        ResetStaffPasswordRequest: {
+            /** New Password */
+            new_password: string;
+            /** Reason */
+            reason?: string | null;
+        };
+        /**
          * RiskLevel
          * @description 决定自动闭环或人工审批（HITL）路由的合规与争议严重度分级。
          * @enum {string}
          */
         RiskLevel: "low" | "medium" | "high";
+        /**
+         * RoleListResponse
+         * @description 权限角色（Role）列表响应。
+         */
+        RoleListResponse: {
+            /** Items */
+            items: components["schemas"]["RoleSummary"][];
+        };
+        /**
+         * RoleSummary
+         * @description 权限角色（Role）详情（含绑定权限码与活跃/历史绑定账号数）。
+         */
+        RoleSummary: {
+            /** Code */
+            code: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Description */
+            description: string;
+            /** Id */
+            id: string;
+            /** Is Builtin */
+            is_builtin: boolean;
+            /** Name */
+            name: string;
+            /** Permission Codes */
+            permission_codes: string[];
+            /** Staff Count */
+            staff_count: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
         /**
          * SandboxResetResponse
          * @description 幂等演示沙盒重置完成后返回的响应载荷。
@@ -1090,12 +1500,120 @@ export interface components {
             total: number;
         };
         /**
+         * SecurityAuditEventItem
+         * @description 安全与权限审计台单条高敏不可变审计事件（含脱敏字段级 Diff）。
+         */
+        SecurityAuditEventItem: {
+            /** Actor Role */
+            actor_role: string | null;
+            /** Actor Staff Id */
+            actor_staff_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Entity Id */
+            entity_id: string;
+            /** Entity Type */
+            entity_type: string;
+            /** Event Type */
+            event_type: string;
+            /** Field Diff */
+            field_diff: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            } | null;
+            /** Id */
+            id: string;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Security Category */
+            security_category: string;
+        };
+        /**
+         * SecurityAuditEventListResponse
+         * @description 安全与权限审计台分页查询响应。
+         */
+        SecurityAuditEventListResponse: {
+            /** Items */
+            items: components["schemas"]["SecurityAuditEventItem"][];
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Total */
+            total: number;
+        };
+        /**
          * SendThreadMessageRequest
          * @description 服务工单或合规预审单会话上的自然语言对话操作指令。
          */
         SendThreadMessageRequest: {
             /** Content */
             content: string;
+        };
+        /**
+         * SetStaffStatusRequest
+         * @description 停用或启用员工账号请求载荷（不物理删除）。
+         */
+        SetStaffStatusRequest: {
+            /** Is Active */
+            is_active: boolean;
+            /** Reason */
+            reason?: string | null;
+        };
+        /**
+         * StaffAccountListResponse
+         * @description 管理端员工账号分页列表响应。
+         */
+        StaffAccountListResponse: {
+            /** Items */
+            items: components["schemas"]["StaffAccountSummary"][];
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Total */
+            total: number;
+        };
+        /**
+         * StaffAccountSummary
+         * @description 管理端员工账号（StaffAccount）详情与授权摘要。
+         */
+        StaffAccountSummary: {
+            /** Auth Version */
+            auth_version: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            data_scope: components["schemas"]["DataScopePayload"];
+            /** Display Name */
+            display_name: string;
+            /** Email */
+            email: string;
+            /** Id */
+            id: string;
+            /** Is Active */
+            is_active: boolean;
+            /** Must Change Password */
+            must_change_password: boolean;
+            /** Phone */
+            phone: string | null;
+            /** Primary Role */
+            primary_role: string;
+            /** Roles */
+            roles: string[];
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /**
          * StaffChangePasswordRequest
@@ -1106,6 +1624,47 @@ export interface components {
             current_password: string;
             /** New Password */
             new_password: string;
+        };
+        /**
+         * StaffDataScopeResponse
+         * @description 员工数据域范围（DataScope）更新响应。
+         */
+        StaffDataScopeResponse: {
+            data_scope: components["schemas"]["DataScopePayload"];
+            /** Staff Id */
+            staff_id: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * StaffEffectiveAccessResponse
+         * @description 聚合展示指定员工生效角色、合并权限码与生效数据域总览响应。
+         */
+        StaffEffectiveAccessResponse: {
+            /** Auth Version */
+            auth_version: number;
+            data_scope: components["schemas"]["DataScopePayload"];
+            /** Display Name */
+            display_name: string;
+            /** Effective Clients */
+            effective_clients: components["schemas"]["EffectiveClientSummary"][];
+            /** Effective Permissions */
+            effective_permissions: string[];
+            /** Effective Sites */
+            effective_sites: components["schemas"]["EffectiveSiteSummary"][];
+            /** Email */
+            email: string;
+            /** Is Active */
+            is_active: boolean;
+            /** Must Change Password */
+            must_change_password: boolean;
+            /** Roles */
+            roles: components["schemas"]["EffectiveRoleDetail"][];
+            /** Staff Id */
+            staff_id: string;
         };
         /**
          * StaffLoginRequest
@@ -1337,6 +1896,58 @@ export interface components {
          * @enum {string}
          */
         TicketStatus: "processing" | "pending_approval" | "resolved" | "human_takeover";
+        /**
+         * UpdateRoleRequest
+         * @description 编辑权限角色（Role）与权限包请求载荷。
+         */
+        UpdateRoleRequest: {
+            /** Code */
+            code?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Permission Codes */
+            permission_codes?: string[] | null;
+            /** Reason */
+            reason?: string | null;
+        };
+        /**
+         * UpdateStaffAccountRequest
+         * @description 编辑员工资料与多角色分配请求载荷。
+         */
+        UpdateStaffAccountRequest: {
+            /** Display Name */
+            display_name?: string | null;
+            /** Phone */
+            phone?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Role Codes */
+            role_codes?: string[] | null;
+            /**
+             * Update Phone
+             * @default false
+             */
+            update_phone: boolean;
+        };
+        /**
+         * UpdateStaffDataScopeRequest
+         * @description 更新指定员工三级数据域范围（DataScope）树形授权载荷。
+         */
+        UpdateStaffDataScopeRequest: {
+            /** Client Ids */
+            client_ids?: string[];
+            /**
+             * Is All
+             * @default false
+             */
+            is_all: boolean;
+            /** Reason */
+            reason?: string | null;
+            /** Site Ids */
+            site_ids?: string[];
+        };
         /**
          * UpdateThreadViewStateRequest
          * @description 按员工账号更新工作会话（WorkThread）个人视图状态（ThreadViewState）的请求载荷。
@@ -1740,6 +2351,474 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    listAdminSecurityAuditEvents: {
+        parameters: {
+            query?: {
+                category?: string | null;
+                event_type?: string | null;
+                actor_staff_id?: string | null;
+                target_type?: string | null;
+                target_id?: string | null;
+                since?: string | null;
+                until?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityAuditEventListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getAdminOrgTree: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgTreeResponse"];
+                };
+            };
+        };
+    };
+    listAdminPermissions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PermissionListResponse"];
+                };
+            };
+        };
+    };
+    listAdminRoles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleListResponse"];
+                };
+            };
+        };
+    };
+    createAdminRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRoleRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deleteAdminRole: {
+        parameters: {
+            query?: {
+                reason?: string | null;
+            };
+            header?: never;
+            path: {
+                role_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateAdminRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                role_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRoleRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listAdminStaff: {
+        parameters: {
+            query?: {
+                q?: string | null;
+                is_active?: boolean | null;
+                role_code?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffAccountListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createAdminStaff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateStaffAccountRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffAccountSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getAdminStaff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                staff_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffAccountSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateAdminStaff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                staff_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateStaffAccountRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffAccountSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateAdminStaffDataScope: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                staff_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateStaffDataScopeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffDataScopeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getAdminStaffEffectiveAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                staff_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffEffectiveAccessResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resetAdminStaffPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                staff_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetStaffPasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffAccountSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setAdminStaffStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                staff_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetStaffStatusRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffAccountSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     streamAgUiRun: {
         parameters: {
             query?: never;

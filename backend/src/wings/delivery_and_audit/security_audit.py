@@ -16,7 +16,7 @@ from typing import Any, cast
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wings.delivery_and_audit.models import AuditEventRecord
-from wings.delivery_and_audit.repository import DeliveryAuditRepository
+from wings.delivery_and_audit.repository import DeliveryAuditRepository, SecurityAuditPage
 from wings.shared import IdempotencyKey, PiiRedactor
 
 security_audit_logger = logging.getLogger("wings.security.audit")
@@ -350,4 +350,33 @@ class SecurityAuditService:
             idempotency_key=idempotency_key,
             known_names=known_names,
             created_at=created_at,
+        )
+
+    async def list_security_events(
+        self,
+        session: AsyncSession,
+        *,
+        category: str | None = None,
+        event_type: str | None = None,
+        actor_staff_id: str | None = None,
+        target_type: str | None = None,
+        target_id: str | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> SecurityAuditPage:
+        """按高敏分类、事件类型、操作者、目标实体与时间范围分页检索安全审计事件。"""
+        return await self._audit_repo.query_security_audit_events(
+            session,
+            allowed_event_types=sorted(SECURITY_AUDIT_EVENT_TYPES),
+            category=category,
+            event_type=event_type,
+            actor_staff_id=actor_staff_id,
+            target_type=target_type,
+            target_id=target_id,
+            since=since,
+            until=until,
+            limit=limit,
+            offset=offset,
         )

@@ -33,6 +33,7 @@ from wings.domain_ledger.models import (
     TicketMessage,
     Worker,
 )
+from wings.domain_ledger.org_catalog import SqlOrgCatalogReader
 from wings.domain_ledger.sandbox_seed import (
     ANCHOR_DATE,
     ANCHOR_NOW,
@@ -85,6 +86,7 @@ __all__ = [
     "SettlementBatchAuditInput",
     "ShiftRecord",
     "Site",
+    "SqlOrgCatalogReader",
     "Ticket",
     "TicketMessage",
     "ToolEnvelope",
