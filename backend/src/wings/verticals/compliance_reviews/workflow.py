@@ -78,6 +78,7 @@ from wings.shared import (
     PiiRedactor,
     PreviousViolationCheck,
     RiskLevel,
+    resolve_required_permission_for_role,
 )
 
 MAX_TOOL_CALLS: int = 4
@@ -971,6 +972,9 @@ async def run_compliance_review_turn(
                         status=ApprovalStatus.PENDING.value,
                         risk_level=guard.effective_risk_level.value,
                         assigned_role=assigned_role.value,
+                        required_permission=resolve_required_permission_for_role(
+                            assigned_role
+                        ).value,
                         due_at=due_at,
                         guardrail_reasons=list(guard.guardrail_reasons),
                         has_new_pending_message=False,

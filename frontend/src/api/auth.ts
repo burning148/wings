@@ -1,11 +1,19 @@
-import type { ActorRole } from "./client";
+export interface DataScopeSummary {
+  is_all: boolean;
+  client_ids: string[];
+  site_ids: string[];
+}
 
 export interface StaffAccountProfile {
   id: string;
   email: string;
   phone: string | null;
   display_name: string;
-  role: ActorRole;
+  role: string;
+  roles: string[];
+  permissions: string[];
+  data_scope: DataScopeSummary;
+  must_change_password: boolean;
 }
 
 export interface AuthResult {

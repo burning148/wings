@@ -33,6 +33,17 @@ from wings.delivery_and_audit.repository import (
     VersionAttribution,
 )
 from wings.delivery_and_audit.sandbox_reset import reset_sandbox_audit_and_traces
+from wings.delivery_and_audit.security_audit import (
+    EVENT_SECURITY_ACCESS_DENIED,
+    EVENT_SECURITY_ATTACHMENT_ORIGINAL_VIEWED,
+    EVENT_SECURITY_BULK_QUERY,
+    EVENT_SECURITY_PERMISSION_CHANGED,
+    SECURITY_AUDIT_EVENT_TYPES,
+    SecurityAuditCategory,
+    SecurityAuditService,
+    compute_field_diff,
+    security_audit_logger,
+)
 from wings.delivery_and_audit.spend_reader import PostgresSpendReader
 from wings.delivery_and_audit.telemetry import (
     InMemoryTelemetryExporter,
@@ -45,7 +56,12 @@ from wings.delivery_and_audit.telemetry import (
 
 __all__ = [
     "AI_ORIGIN_LABELS",
+    "EVENT_SECURITY_ACCESS_DENIED",
+    "EVENT_SECURITY_ATTACHMENT_ORIGINAL_VIEWED",
+    "EVENT_SECURITY_BULK_QUERY",
+    "EVENT_SECURITY_PERMISSION_CHANGED",
     "GUARDRAIL_FAILURE_REASONS",
+    "SECURITY_AUDIT_EVENT_TYPES",
     "SUBSTANTIAL_EDIT_RATIO_THRESHOLD",
     "AgentRunTraceRecord",
     "AuditEventRecord",
@@ -60,6 +76,8 @@ __all__ = [
     "OutboundMessageRecord",
     "PostgresSpendReader",
     "RoleOpsTelemetry",
+    "SecurityAuditCategory",
+    "SecurityAuditService",
     "SpanAttributeValue",
     "TelemetryExporter",
     "TelemetrySpan",
@@ -67,8 +85,10 @@ __all__ = [
     "VersionAttribution",
     "compute_edit_diff",
     "compute_failure_mode_key",
+    "compute_field_diff",
     "compute_human_ops_telemetry",
     "format_outbound_content",
     "reset_sandbox_audit_and_traces",
     "resolve_ai_label",
+    "security_audit_logger",
 ]
