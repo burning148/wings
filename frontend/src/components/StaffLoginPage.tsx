@@ -4,10 +4,11 @@ import { loginStaff, type StaffAccountProfile } from "../api/auth";
 import { ThemeToggleButton } from "./ThemeToggleButton";
 
 interface StaffLoginPageProps {
+  notice?: string | null;
   onAuthenticated: (profile: StaffAccountProfile) => void;
 }
 
-export function StaffLoginPage({ onAuthenticated }: StaffLoginPageProps) {
+export function StaffLoginPage({ notice = null, onAuthenticated }: StaffLoginPageProps) {
   const [account, setAccount] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -46,6 +47,12 @@ export function StaffLoginPage({ onAuthenticated }: StaffLoginPageProps) {
             <p className="staff-login-sub">灵活用工合规与 AI 协作平台</p>
           </div>
         </div>
+
+        {notice && !errorText ? (
+          <div className="alert-banner alert-warn" role="status" data-testid="staff-login-notice">
+            <span>{notice}</span>
+          </div>
+        ) : null}
 
         <form className="staff-login-form" onSubmit={(e) => void handleSubmit(e)}>
           <div className="field">

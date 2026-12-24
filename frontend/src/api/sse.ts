@@ -1,4 +1,4 @@
-import { extractErrorDetail } from "./client";
+import { extractErrorDetail, notifyAuthErrorIfNeeded } from "./client";
 
 export type TraceStepStatus = "running" | "done";
 export type TraceStepKind = "thinking" | "tool" | "writing";
@@ -83,6 +83,7 @@ export async function consumeSseStream(options: ConsumeSseOptions): Promise<bool
   }
 
   if (response.status === 401) {
+    notifyAuthErrorIfNeeded(options.url, 401);
     options.onUnauthorized?.();
     return false;
   }
@@ -94,6 +95,7 @@ export async function consumeSseStream(options: ConsumeSseOptions): Promise<bool
     } catch {
       parsed = null;
     }
+    notifyAuthErrorIfNeeded(options.url, response.status, parsed);
     options.onError?.(extractErrorDetail(parsed, response.status), response.status);
     return false;
   }

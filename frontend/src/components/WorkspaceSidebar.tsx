@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   Archive,
   ArchiveRestore,
   ChevronLeft,
@@ -13,10 +14,11 @@ import {
   Pin,
   PinOff,
   Search,
+  ShieldCheck,
   Sparkles,
   Trash2,
 } from "lucide-react";
-import type { StaffAccountProfile } from "../api/auth";
+import { hasAdminPermission, type StaffAccountProfile } from "../api/auth";
 import type { ThreadListView, WorkThreadSummary } from "../api/workspace";
 import { formatRoleTitle } from "../utils/format";
 import { groupThreadsByTime } from "../utils/threadGroups";
@@ -50,6 +52,7 @@ interface WorkspaceSidebarProps {
   onRequestDelete: (item: WorkThreadSummary) => void;
   onStartNewChat: () => void;
   onCloseMobile: () => void;
+  onOpenAdmin?: () => void;
   onLogout: () => void;
 }
 
@@ -81,8 +84,10 @@ export function WorkspaceSidebar({
   onRequestDelete,
   onStartNewChat,
   onCloseMobile,
+  onOpenAdmin,
   onLogout,
 }: WorkspaceSidebarProps) {
+  const canOpenAdmin = hasAdminPermission(staff);
   const avatarText = staff.display_name.trim().slice(0, 1) || "W";
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -258,6 +263,16 @@ export function WorkspaceSidebar({
                 )}
               </span>
               <span className="ws-thread-sub">{subtitleText}</span>
+              {item.uncovered_scope_warning && (
+                <span
+                  className="ws-uncovered-badge"
+                  data-testid={`uncovered-scope-badge-${item.id}`}
+                  title={item.uncovered_scope_message ?? "未覆盖企业/站点兜底预警"}
+                >
+                  <AlertTriangle size={11} aria-hidden="true" />
+                  <span>未覆盖预警</span>
+                </span>
+              )}
             </span>
           </button>
         )}
@@ -403,6 +418,18 @@ export function WorkspaceSidebar({
             </button>
           </div>
           <div className="ws-side-rail-bottom">
+            {canOpenAdmin && onOpenAdmin && (
+              <button
+                type="button"
+                className="ws-icon-btn ws-rail-btn"
+                data-testid="open-admin-btn"
+                onClick={onOpenAdmin}
+                title="权限与组织管理"
+                aria-label="权限与组织管理"
+              >
+                <ShieldCheck size={16} />
+              </button>
+            )}
             <ThemeToggleButton className="ws-icon-btn ws-rail-btn" iconSize={16} />
             <span className="ws-avatar" title={`${staff.display_name}（${formatRoleTitle(staff.role)}）`}>
               {avatarText}
@@ -561,25 +588,38 @@ export function WorkspaceSidebar({
           </div>
 
           <div className="ws-side-footer" data-testid="staff-footer">
-            <div className="ws-staff-chip">
-              <span className="ws-avatar">{avatarText}</span>
-              <span className="ws-staff-meta">
-                <strong data-testid="staff-display-name">{staff.display_name}</strong>
-                <small data-testid="staff-role-title">{formatRoleTitle(staff.role)}</small>
-              </span>
-            </div>
-            <div className="ws-side-footer-actions">
-              <ThemeToggleButton className="ws-icon-btn" iconSize={15} />
+            {canOpenAdmin && onOpenAdmin && (
               <button
                 type="button"
-                className="ws-icon-btn"
-                data-testid="logout-btn"
-                onClick={onLogout}
-                title="退出登录"
-                aria-label="退出登录"
+                className="ws-admin-entry-btn"
+                data-testid="open-admin-btn"
+                onClick={onOpenAdmin}
               >
-                <LogOut size={15} />
+                <ShieldCheck size={14} aria-hidden="true" />
+                <span>权限与组织管理</span>
               </button>
+            )}
+            <div className="ws-side-footer-row">
+              <div className="ws-staff-chip">
+                <span className="ws-avatar">{avatarText}</span>
+                <span className="ws-staff-meta">
+                  <strong data-testid="staff-display-name">{staff.display_name}</strong>
+                  <small data-testid="staff-role-title">{formatRoleTitle(staff.role)}</small>
+                </span>
+              </div>
+              <div className="ws-side-footer-actions">
+                <ThemeToggleButton className="ws-icon-btn" iconSize={15} />
+                <button
+                  type="button"
+                  className="ws-icon-btn"
+                  data-testid="logout-btn"
+                  onClick={onLogout}
+                  title="退出登录"
+                  aria-label="退出登录"
+                >
+                  <LogOut size={15} />
+                </button>
+              </div>
             </div>
           </div>
         </>

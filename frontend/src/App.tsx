@@ -2,9 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Info } from "lucide-react";
 import {
   fetchCurrentStaff,
+  hasAdminPermission,
+  hasPermission,
+  hasWorkspacePermission,
   logoutStaff,
   type StaffAccountProfile,
 } from "./api/auth";
+import { setAuthEventHandlers } from "./api/client";
 import { streamCopilotMessage, type CopilotDraftPayload } from "./api/copilot";
 import type { AgentTraceStep, ProgressMeta } from "./api/sse";
 import {
@@ -25,15 +29,20 @@ import {
   type WorkThreadSummary,
   type WorkspaceActionConfirm,
 } from "./api/workspace";
+import { AdminCenter } from "./components/admin/AdminCenter";
+import { ForceChangePasswordPage } from "./components/ForceChangePasswordPage";
 import { StaffLoginPage } from "./components/StaffLoginPage";
 import { ThreadSearchModal } from "./components/ThreadSearchModal";
 import { WorkspaceCanvas } from "./components/WorkspaceCanvas";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar";
 import { getTraceFinishReasonMeta } from "./utils/traceFinishReason";
 import {
-  parseThreadIdFromPath,
+  parseAppRoute,
+  pushAdminUrl,
   pushThreadUrl,
+  replaceAdminUrl,
   replaceThreadUrl,
+  type AdminSection,
 } from "./utils/threadRoute";
 import "./App.css";
 
@@ -185,9 +194,26 @@ function markStepsDoneInList(prev: AgentTraceStep[]): AgentTraceStep[] {
   return changed ? next : prev;
 }
 
+const SESSION_EXPIRED_NOTICE = "会话已失效或账号已被停用，请重新登录";
+
+function resolveDefaultAdminSection(profile: StaffAccountProfile): AdminSection {
+  if (hasPermission(profile, "admin:staff:manage")) return "staff";
+  if (hasPermission(profile, "admin:role:manage")) return "roles";
+  if (hasPermission(profile, "admin:data_scope:manage")) return "data-scopes";
+  if (hasPermission(profile, "admin:audit:read")) return "audit";
+  return "staff";
+}
+
 export function App() {
   const [staffChecking, setStaffChecking] = useState(true);
   const [currentStaff, setCurrentStaff] = useState<StaffAccountProfile | null>(null);
+  const [loginNotice, setLoginNotice] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<"workspace" | "admin">("workspace");
+  const [adminSection, setAdminSection] = useState<AdminSection>("staff");
+  const currentStaffRef = useRef<StaffAccountProfile | null>(null);
+  currentStaffRef.current = currentStaff;
+  const viewModeRef = useRef<"workspace" | "admin">(viewMode);
+  viewModeRef.current = viewMode;
 
   const [sidebarView, setSidebarView] = useState<ThreadListView>("active");
   const [pendingThreads, setPendingThreads] = useState<WorkThreadSummary[]>([]);
@@ -432,6 +458,52 @@ export function App() {
     [updateRunState],
   );
 
+  // 全局会话失效（401）与强制改密（403 password_change_required）处理
+  const forceLogoutWithNotice = useCallback(
+    (notice: string = SESSION_EXPIRED_NOTICE) => {
+      if (!currentStaffRef.current) {
+        return;
+      }
+      detailSeqRef.current += 1;
+      detachLocalStreams(false);
+      stoppingThreadIdsRef.current.clear();
+      backgroundRunningIdsRef.current.clear();
+      setBackgroundRunningIds([]);
+      runStatesRef.current = {};
+      setRunStatesByThreadId({});
+      clearAllRunSnapshots();
+      clearAutoTitleTimers();
+      currentStaffRef.current = null;
+      setCurrentStaff(null);
+      setLoginNotice(notice);
+      setViewMode("workspace");
+      setActiveThreadId(null);
+      setActiveThread(null);
+      activeThreadIdRef.current = null;
+      activeThreadRef.current = null;
+      replaceThreadUrl(null);
+    },
+    [clearAutoTitleTimers, detachLocalStreams],
+  );
+
+  useEffect(() => {
+    setAuthEventHandlers({
+      onUnauthorized: () => {
+        forceLogoutWithNotice(SESSION_EXPIRED_NOTICE);
+      },
+      onPasswordChangeRequired: () => {
+        setCurrentStaff((prev) =>
+          prev && !prev.must_change_password
+            ? { ...prev, must_change_password: true }
+            : prev,
+        );
+      },
+    });
+    return () => {
+      setAuthEventHandlers({});
+    };
+  }, [forceLogoutWithNotice]);
+
   const sidebarViewRef = useRef<ThreadListView>(sidebarView);
   sidebarViewRef.current = sidebarView;
   const listReqSeqRef = useRef(0);
@@ -459,7 +531,7 @@ export function App() {
         return null;
       }
       if (res.status === 401) {
-        setCurrentStaff(null);
+        forceLogoutWithNotice();
         return null;
       }
       if (!res.ok || !res.data) {
@@ -497,7 +569,7 @@ export function App() {
       }
       return res.data;
     },
-    [showToast],
+    [forceLogoutWithNotice, showToast],
   );
 
   const handleLoadMoreThreads = useCallback(async () => {
@@ -519,7 +591,7 @@ export function App() {
         return;
       }
       if (res.status === 401) {
-        setCurrentStaff(null);
+        forceLogoutWithNotice();
         return;
       }
       if (!res.ok || !res.data) {
@@ -546,6 +618,7 @@ export function App() {
     archivedHasMore,
     archivedNextCursor,
     mergeUniqueById,
+    forceLogoutWithNotice,
     showToast,
   ]);
 
@@ -593,7 +666,7 @@ export function App() {
         signal: controller.signal,
         onUnauthorized: () => {
           receivedUnauthorized = true;
-          setCurrentStaff(null);
+          forceLogoutWithNotice();
         },
         onEventId: (eventId) => {
           if (controller.signal.aborted) return;
@@ -753,7 +826,7 @@ export function App() {
         })();
       });
     },
-    [clearRunState, refreshThreadLists, setBackgroundRunning, showToast, updateRunState],
+    [clearRunState, forceLogoutWithNotice, refreshThreadLists, setBackgroundRunning, showToast, updateRunState],
   );
 
   const loadThreadDetail = useCallback(
@@ -768,7 +841,7 @@ export function App() {
           return;
         }
         if (res.status === 401) {
-          setCurrentStaff(null);
+          forceLogoutWithNotice();
           return;
         }
         if (res.ok && res.data) {
@@ -852,6 +925,7 @@ export function App() {
       attachReconnectStream,
       clearRunState,
       detachLocalStreams,
+      forceLogoutWithNotice,
       refreshThreadLists,
       setBackgroundRunning,
       showToast,
@@ -911,7 +985,7 @@ export function App() {
 
   // 当存在切走后仍在后台运行的会话时，轻量轮询列表直到全部自然完成
   useEffect(() => {
-    if (!currentStaff) return;
+    if (!currentStaff || currentStaff.must_change_password || viewMode !== "workspace") return;
     const hasDetachedBackgroundRun =
       backgroundRunningIds.some((tid) => !abortControllersRef.current[tid]) ||
       [...pendingThreads, ...pinnedThreads, ...recentThreads].some(
@@ -933,26 +1007,78 @@ export function App() {
     pinnedThreads,
     recentThreads,
     refreshThreadLists,
+    viewMode,
   ]);
 
-  useEffect(() => {
-    if (!currentStaff) return;
-    const urlThreadId = parseThreadIdFromPath(window.location.pathname);
-    if (urlThreadId) {
-      activeThreadIdRef.current = urlThreadId;
-      setActiveThreadId(urlThreadId);
-      void loadThreadDetail(urlThreadId);
-    } else {
-      activeThreadIdRef.current = null;
-      activeThreadRef.current = null;
-      setActiveThreadId(null);
-      setActiveThread(null);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentStaff?.id]);
+  const applyRouteForStaff = useCallback(
+    (profile: StaffAccountProfile, options?: { replace?: boolean }) => {
+      if (profile.must_change_password) {
+        return;
+      }
+      const route = parseAppRoute(window.location.pathname);
+      const canAdmin = hasAdminPermission(profile);
+      const canWorkspace = hasWorkspacePermission(profile);
+
+      if (route.kind === "admin") {
+        if (!canAdmin) {
+          detailSeqRef.current += 1;
+          detachLocalStreams(true);
+          setViewMode("workspace");
+          activeThreadIdRef.current = null;
+          activeThreadRef.current = null;
+          setActiveThreadId(null);
+          setActiveThread(null);
+          replaceThreadUrl(null);
+          showToast("无权访问权限与组织管理中心，已返回工作空间", "warn");
+          return;
+        }
+        detailSeqRef.current += 1;
+        detachLocalStreams(true);
+        setViewMode("admin");
+        setAdminSection(route.section);
+        if (options?.replace && window.location.pathname === "/admin") {
+          replaceAdminUrl(route.section);
+        }
+        return;
+      }
+
+      // 纯系统管理员（无工作空间权限）登录后或访问 / 时自动直达 /admin 管理中心
+      if (!canWorkspace && canAdmin) {
+        const defaultSection = resolveDefaultAdminSection(profile);
+        detailSeqRef.current += 1;
+        detachLocalStreams(true);
+        setViewMode("admin");
+        setAdminSection(defaultSection);
+        replaceAdminUrl(defaultSection);
+        return;
+      }
+
+      setViewMode("workspace");
+      if (route.threadId) {
+        activeThreadIdRef.current = route.threadId;
+        setActiveThreadId(route.threadId);
+        void loadThreadDetail(route.threadId);
+      } else {
+        detailSeqRef.current += 1;
+        detachLocalStreams(true);
+        setLoadingThread(false);
+        activeThreadIdRef.current = null;
+        activeThreadRef.current = null;
+        setActiveThreadId(null);
+        setActiveThread(null);
+      }
+    },
+    [detachLocalStreams, loadThreadDetail, showToast],
+  );
 
   useEffect(() => {
-    if (!currentStaff) return;
+    if (!currentStaff || currentStaff.must_change_password) return;
+    applyRouteForStaff(currentStaff, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentStaff?.id, currentStaff?.must_change_password]);
+
+  useEffect(() => {
+    if (!currentStaff || currentStaff.must_change_password || viewMode !== "workspace") return;
     const handle = window.setTimeout(() => {
       if (sidebarView === "archived") {
         void refreshThreadLists(searchQuery, "archived");
@@ -964,34 +1090,21 @@ export function App() {
       window.clearTimeout(handle);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentStaff?.id, searchQuery, sidebarView]);
+  }, [currentStaff?.id, currentStaff?.must_change_password, searchQuery, sidebarView, viewMode]);
 
   useEffect(() => {
-    if (!currentStaff) return;
+    if (!currentStaff || currentStaff.must_change_password) return;
     const handlePopState = () => {
-      const nextId = parseThreadIdFromPath(window.location.pathname);
-      if (!nextId) {
-        detailSeqRef.current += 1;
-        detachLocalStreams(true);
-        setLoadingThread(false);
-        activeThreadIdRef.current = null;
-        activeThreadRef.current = null;
-        setActiveThreadId(null);
-        setActiveThread(null);
-        return;
-      }
-      activeThreadIdRef.current = nextId;
-      setActiveThreadId(nextId);
-      void loadThreadDetail(nextId);
+      applyRouteForStaff(currentStaff);
     };
     window.addEventListener("popstate", handlePopState);
     return () => {
       window.removeEventListener("popstate", handlePopState);
     };
-  }, [currentStaff, detachLocalStreams, loadThreadDetail]);
+  }, [applyRouteForStaff, currentStaff]);
 
   useEffect(() => {
-    if (!currentStaff) return;
+    if (!currentStaff || currentStaff.must_change_password || viewMode !== "workspace") return;
     const handleGlobalKeyDown = (evt: KeyboardEvent) => {
       if ((evt.metaKey || evt.ctrlKey) && evt.key.toLowerCase() === "k") {
         evt.preventDefault();
@@ -1002,7 +1115,7 @@ export function App() {
     return () => {
       window.removeEventListener("keydown", handleGlobalKeyDown);
     };
-  }, [currentStaff]);
+  }, [currentStaff, viewMode]);
 
   const handleSelectThread = useCallback(
     (id: string) => {
@@ -1020,7 +1133,7 @@ export function App() {
       clearAutoTitleTimers(item.id);
       const res = await updateThreadViewState(item.id, { custom_title: newTitle });
       if (res.status === 401) {
-        setCurrentStaff(null);
+        forceLogoutWithNotice();
         return;
       }
       if (!res.ok || !res.data) {
@@ -1053,7 +1166,7 @@ export function App() {
       );
       showToast("已更新会话标题", "ok");
     },
-    [clearAutoTitleTimers, showToast],
+    [clearAutoTitleTimers, forceLogoutWithNotice, showToast],
   );
 
   const handleTogglePin = useCallback(
@@ -1061,7 +1174,7 @@ export function App() {
       const nextPinned = !item.is_pinned;
       const res = await updateThreadViewState(item.id, { pinned: nextPinned });
       if (res.status === 401) {
-        setCurrentStaff(null);
+        forceLogoutWithNotice();
         return;
       }
       if (!res.ok || !res.data) {
@@ -1081,7 +1194,7 @@ export function App() {
       await refreshThreadLists(searchQuery, sidebarViewRef.current);
       showToast(nextPinned ? "已置顶该会话" : "已取消置顶", "ok");
     },
-    [refreshThreadLists, searchQuery, showToast],
+    [forceLogoutWithNotice, refreshThreadLists, searchQuery, showToast],
   );
 
   const executeArchive = useCallback(
@@ -1089,7 +1202,7 @@ export function App() {
       const nextArchived = !item.is_archived;
       const res = await updateThreadViewState(item.id, { archived: nextArchived });
       if (res.status === 401) {
-        setCurrentStaff(null);
+        forceLogoutWithNotice();
         return;
       }
       if (!res.ok || !res.data) {
@@ -1109,14 +1222,14 @@ export function App() {
       await refreshThreadLists(searchQuery, sidebarViewRef.current);
       showToast(nextArchived ? "已归档该会话" : "已取消归档并恢复至活跃列表", "ok");
     },
-    [refreshThreadLists, searchQuery, showToast],
+    [forceLogoutWithNotice, refreshThreadLists, searchQuery, showToast],
   );
 
   const executeDelete = useCallback(
     async (item: WorkThreadSummary) => {
       const res = await updateThreadViewState(item.id, { deleted: true });
       if (res.status === 401) {
-        setCurrentStaff(null);
+        forceLogoutWithNotice();
         return;
       }
       if (!res.ok || !res.data) {
@@ -1141,7 +1254,7 @@ export function App() {
           void (async () => {
             const undoRes = await updateThreadViewState(item.id, { deleted: false });
             if (undoRes.status === 401) {
-              setCurrentStaff(null);
+              forceLogoutWithNotice();
               return;
             }
             if (!undoRes.ok) {
@@ -1154,7 +1267,7 @@ export function App() {
         },
       });
     },
-    [refreshThreadLists, searchQuery, showToast],
+    [forceLogoutWithNotice, refreshThreadLists, searchQuery, showToast],
   );
 
   const handleRequestArchive = useCallback(
@@ -1238,7 +1351,7 @@ export function App() {
       try {
         const res = await confirmWorkspaceThread(threadId, editedContent);
         if (res.status === 401) {
-          setCurrentStaff(null);
+          forceLogoutWithNotice();
           return;
         }
         if (!res.ok || !res.data) {
@@ -1260,7 +1373,7 @@ export function App() {
         setConfirmingThreadId(null);
       }
     },
-    [confirmingThreadId, draftOverrides, refreshThreadLists, searchQuery, showToast],
+    [confirmingThreadId, draftOverrides, forceLogoutWithNotice, refreshThreadLists, searchQuery, showToast],
   );
 
   const handleResolveConfirmCard = useCallback(
@@ -1272,7 +1385,7 @@ export function App() {
       try {
         const res = await confirmThreadAction(threadId, confirm.id);
         if (res.status === 401) {
-          setCurrentStaff(null);
+          forceLogoutWithNotice();
           return;
         }
         if (!res.ok || !res.data) {
@@ -1305,7 +1418,7 @@ export function App() {
         setResolvingConfirmId(null);
       }
     },
-    [loadThreadDetail, refreshThreadLists, resolvingConfirmId, searchQuery, showToast],
+    [forceLogoutWithNotice, loadThreadDetail, refreshThreadLists, resolvingConfirmId, searchQuery, showToast],
   );
 
   const handleStopStreaming = useCallback(async () => {
@@ -1331,7 +1444,7 @@ export function App() {
     try {
       const res = await stopThreadRun(targetId);
       if (res.status === 401) {
-        setCurrentStaff(null);
+        forceLogoutWithNotice();
         return;
       }
       if (!res.ok || !res.data) {
@@ -1378,6 +1491,7 @@ export function App() {
   }, [
     attachReconnectStream,
     clearRunState,
+    forceLogoutWithNotice,
     loadThreadDetail,
     refreshThreadLists,
     setBackgroundRunning,
@@ -1686,7 +1800,7 @@ export function App() {
           });
 
           if (streamOutcome.unauthorized) {
-            setCurrentStaff(null);
+            forceLogoutWithNotice();
             return;
           }
           if (!streamOutcome.thread) {
@@ -1726,7 +1840,7 @@ export function App() {
           });
 
           if (streamOutcome.unauthorized) {
-            setCurrentStaff(null);
+            forceLogoutWithNotice();
             return;
           }
           if (!streamOutcome.thread) {
@@ -1767,7 +1881,7 @@ export function App() {
         });
 
         if (streamOutcome.unauthorized) {
-          setCurrentStaff(null);
+          forceLogoutWithNotice();
           return;
         }
         if (!streamOutcome.thread) {
@@ -1808,6 +1922,7 @@ export function App() {
     [
       attachReconnectStream,
       clearRunState,
+      forceLogoutWithNotice,
       currentStaff?.display_name,
       currentStaff?.role,
       loadThreadDetail,
@@ -1832,6 +1947,8 @@ export function App() {
     manuallyRenamedIdsRef.current.clear();
     await logoutStaff();
     setCurrentStaff(null);
+    setLoginNotice(null);
+    setViewMode("workspace");
     setSidebarView("active");
     setPendingThreads([]);
     setPinnedThreads([]);
@@ -1857,6 +1974,35 @@ export function App() {
     replaceThreadUrl(null);
   }, [clearAutoTitleTimers, detachLocalStreams]);
 
+  const handleOpenAdmin = useCallback(() => {
+    const profile = currentStaffRef.current;
+    if (!profile || !hasAdminPermission(profile)) {
+      showToast("无权访问权限与组织管理中心", "warn");
+      return;
+    }
+    const targetSection = resolveDefaultAdminSection(profile);
+    detailSeqRef.current += 1;
+    detachLocalStreams(true);
+    setSearchModalOpen(false);
+    setAdminSection(targetSection);
+    setViewMode("admin");
+    pushAdminUrl(targetSection);
+  }, [detachLocalStreams, showToast]);
+
+  const handleChangeAdminSection = useCallback((nextSection: AdminSection) => {
+    setAdminSection(nextSection);
+    pushAdminUrl(nextSection);
+  }, []);
+
+  const handleBackToWorkspace = useCallback(() => {
+    setViewMode("workspace");
+    activeThreadIdRef.current = null;
+    activeThreadRef.current = null;
+    setActiveThreadId(null);
+    setActiveThread(null);
+    pushThreadUrl(null);
+  }, []);
+
   if (staffChecking) {
     return (
       <div className="staff-login-page">
@@ -1868,12 +2014,59 @@ export function App() {
   if (!currentStaff) {
     return (
       <StaffLoginPage
+        notice={loginNotice}
         onAuthenticated={(profile) => {
+          setLoginNotice(null);
           setCurrentStaff(profile);
           setActiveThreadId(null);
           setActiveThread(null);
         }}
       />
+    );
+  }
+
+  if (currentStaff.must_change_password) {
+    return (
+      <ForceChangePasswordPage
+        staff={currentStaff}
+        onPasswordChanged={(updatedProfile) => {
+          setCurrentStaff(updatedProfile);
+          showToast("密码已修改，欢迎进入系统", "ok");
+        }}
+        onLogout={() => void handleLogout()}
+      />
+    );
+  }
+
+  if (viewMode === "admin" && hasAdminPermission(currentStaff)) {
+    return (
+      <>
+        <AdminCenter
+          staff={currentStaff}
+          section={adminSection}
+          onChangeSection={handleChangeAdminSection}
+          onBackToWorkspace={handleBackToWorkspace}
+          onLogout={() => void handleLogout()}
+          onNotify={(text, tone = "ok") => showToast(text, tone)}
+        />
+        {toast && (
+          <div
+            key={toast.id}
+            role="status"
+            data-testid="workspace-toast"
+            className={`toast ${toast.tone !== "ok" ? toast.tone : ""}`}
+          >
+            {toast.tone === "danger" ? (
+              <AlertCircle size={17} style={{ color: "#f87171", flexShrink: 0 }} />
+            ) : toast.tone === "warn" ? (
+              <Info size={17} style={{ color: "#fbbf24", flexShrink: 0 }} />
+            ) : (
+              <CheckCircle2 size={17} style={{ color: "#34d399", flexShrink: 0 }} />
+            )}
+            <span>{toast.text}</span>
+          </div>
+        )}
+      </>
     );
   }
 
@@ -1953,6 +2146,7 @@ export function App() {
           onRequestDelete={handleRequestDelete}
           onStartNewChat={handleStartNewChat}
           onCloseMobile={() => setSidebarOpenMobile(false)}
+          onOpenAdmin={handleOpenAdmin}
           onLogout={() => void handleLogout()}
         />
 
@@ -1998,7 +2192,7 @@ export function App() {
         fallbackThreads={[...pinnedThreads, ...pendingThreads, ...recentThreads]}
         onClose={() => setSearchModalOpen(false)}
         onSelectThread={handleSelectThread}
-        onUnauthorized={() => setCurrentStaff(null)}
+        onUnauthorized={() => forceLogoutWithNotice()}
       />
 
       {pendingConfirmAction && (

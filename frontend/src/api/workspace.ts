@@ -1,4 +1,4 @@
-import { apiClient, extractErrorDetail, type ApiResult } from "./client";
+import { apiClient, extractErrorDetail, notifyAuthErrorIfNeeded, type ApiResult } from "./client";
 import type { components } from "./schema";
 import {
   consumeSseStream,
@@ -156,6 +156,11 @@ export async function confirmWorkspaceThread(
   }
 
   if (!response.ok) {
+    notifyAuthErrorIfNeeded(
+      `/api/v1/workspace/threads/${encodeURIComponent(threadId)}/confirm`,
+      response.status,
+      parsed,
+    );
     return {
       ok: false,
       status: response.status,
