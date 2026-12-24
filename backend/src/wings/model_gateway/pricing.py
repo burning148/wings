@@ -30,6 +30,23 @@ class ModelPrice(BaseModel):
     output_per_1m_tokens: Decimal = Field(ge=Decimal("0"))
 
 
+class EmbeddingModelPrice(BaseModel):
+    """单个 Embedding `(provider, model_id)` 条目的每百万输入 Token 费率。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    currency: Literal["CNY", "USD"]
+    input_per_1m_tokens: Decimal = Field(ge=Decimal("0"))
+
+
+def _empty_embedding_models() -> dict[ProviderName, dict[str, EmbeddingModelPrice]]:
+    return {}
+
+
+def _empty_vision_models() -> dict[ProviderName, dict[str, ModelPrice]]:
+    return {}
+
+
 class PricingCatalog(BaseModel):
     """纳入 Git 版本管理的模型定价目录，用于 Fail-Fast 检查与成本估算。"""
 
@@ -38,6 +55,13 @@ class PricingCatalog(BaseModel):
     pricing_version: str = Field(min_length=1)
     usd_to_cny_rate: Decimal = Field(gt=Decimal("0"))
     models: dict[ProviderName, dict[str, ModelPrice]]
+    embedding_models: dict[ProviderName, dict[str, EmbeddingModelPrice]] = Field(
+        default_factory=_empty_embedding_models
+    )
+    # 视觉模型定价预留配置槽位（Phase 3 接入，ADR-0015）
+    vision_models: dict[ProviderName, dict[str, ModelPrice]] = Field(
+        default_factory=_empty_vision_models
+    )
 
     def lookup_price(self, provider: ProviderName, model_id: str) -> ModelPrice:
         """返回 `(provider, model_id)` 对应的定价条目，缺失时抛出 ConfigurationError。"""
@@ -95,6 +119,40 @@ class PricingCatalog(BaseModel):
             + Decimal(usage.output_tokens) * price.output_per_1m_tokens
         ) / _TOKENS_PER_MILLION
 
+        cny_cost = raw_cost * self.usd_to_cny_rate if price.currency == "USD" else raw_cost
+        return cny_cost.quantize(_COST_QUANTUM, rounding=ROUND_HALF_UP)
+
+    def lookup_embedding_price(self, provider: ProviderName, model_id: str) -> EmbeddingModelPrice:
+        """返回 Embedding `(provider, model_id)` 对应的定价条目，缺失时抛出 ConfigurationError。"""
+        provider_models = self.embedding_models.get(provider)
+        if provider_models is None or model_id not in provider_models:
+            raise ConfigurationError(
+                f"Missing embedding pricing entry for {provider.value}/{model_id} "
+                f"in pricing_catalog.yaml (pricing_version={self.pricing_version})",
+                details={
+                    "provider": provider.value,
+                    "model_id": model_id,
+                    "pricing_version": self.pricing_version,
+                },
+            )
+        return provider_models[model_id]
+
+    def estimate_embedding_cost_cny(
+        self,
+        *,
+        provider: ProviderName,
+        model_id: str,
+        input_tokens: int,
+    ) -> Decimal:
+        """使用 Decimal 精度估算 Embedding 费用（CNY；仅用于后台纯记账）。"""
+        if provider == ProviderName.FAKE:
+            provider_models = self.embedding_models.get(ProviderName.FAKE)
+            if provider_models is None or model_id not in provider_models:
+                return Decimal("0.000000")
+
+        price = self.lookup_embedding_price(provider, model_id)
+        safe_tokens = max(input_tokens, 0)
+        raw_cost = (Decimal(safe_tokens) * price.input_per_1m_tokens) / _TOKENS_PER_MILLION
         cny_cost = raw_cost * self.usd_to_cny_rate if price.currency == "USD" else raw_cost
         return cny_cost.quantize(_COST_QUANTUM, rounding=ROUND_HALF_UP)
 

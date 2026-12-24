@@ -1,4 +1,4 @@
-"""SpendReader 协议（辅助接缝 #2）、5 秒 TTL 缓存及三层预算熔断器。"""
+"""SpendReader 协议（辅助接缝 #2）、5 秒 TTL 缓存及全局粗粒度日/月预算安全阀。"""
 
 from __future__ import annotations
 
@@ -10,7 +10,47 @@ from decimal import Decimal
 from typing import Protocol
 
 from wings.model_gateway.errors import BudgetCircuitOpenError
-from wings.model_gateway.types import BudgetStatus
+from wings.model_gateway.types import BudgetStatus, ProviderName
+
+
+@dataclass(frozen=True)
+class EmbeddingUsageRecord:
+    """Embedding Token 用量与估算费用的后台纯记账条目（不触发拦截）。"""
+
+    provider: ProviderName
+    model_id: str
+    input_tokens: int
+    estimated_cost_cny: Decimal
+    pricing_version: str
+    recorded_at: datetime
+
+
+class EmbeddingSpendRecorder(Protocol):
+    """Embedding 后台纯记账协议（零数据库耦合）。"""
+
+    def record(self, entry: EmbeddingUsageRecord) -> None: ...
+
+
+class InMemoryEmbeddingSpendRecorder:
+    """用于单测与默认进程内观测的内存版 Embedding 纯记账器。"""
+
+    def __init__(self) -> None:
+        self._records: list[EmbeddingUsageRecord] = []
+
+    def record(self, entry: EmbeddingUsageRecord) -> None:
+        self._records.append(entry)
+
+    @property
+    def records(self) -> tuple[EmbeddingUsageRecord, ...]:
+        return tuple(self._records)
+
+    @property
+    def total_input_tokens(self) -> int:
+        return sum(item.input_tokens for item in self._records)
+
+    @property
+    def total_estimated_cost_cny(self) -> Decimal:
+        return sum((item.estimated_cost_cny for item in self._records), Decimal("0"))
 
 
 class SpendReader(Protocol):
@@ -53,12 +93,13 @@ class InMemorySpendReader:
 
 @dataclass(frozen=True)
 class BudgetPolicy:
-    """三层成本与预算熔断阈值配置（人民币 CNY）。"""
+    """全公司级粗粒度日/月总预算安全阀配置（人民币 CNY）。
 
-    per_turn_cap_cny: Decimal = Decimal("0.04")
-    per_ticket_cap_cny: Decimal = Decimal("0.08")
-    daily_budget_cny: Decimal = Decimal("20.00")
-    monthly_budget_cny: Decimal = Decimal("300.00")
+    任一维度设为 `0` 时显式关闭该维度的拦截与 80% 预警。
+    """
+
+    daily_budget_cny: Decimal = Decimal("200.00")
+    monthly_budget_cny: Decimal = Decimal("3000.00")
     warning_threshold_ratio: Decimal = Decimal("0.80")
     cache_ttl_seconds: float = 5.0
 
@@ -68,7 +109,7 @@ def _utc_now() -> datetime:
 
 
 class BudgetGuard:
-    """强制执行单轮、单服务工单以及带 TTL 缓存的全局日/月 Fail-Closed 预算上限。"""
+    """执行带 TTL 缓存的全局粗粒度日/月 Fail-Closed 预算安全阀（0 表示关闭该维度）。"""
 
     def __init__(
         self,
@@ -112,13 +153,22 @@ class BudgetGuard:
         )
 
     def _build_status(self, daily_spent: Decimal, monthly_spent: Decimal) -> BudgetStatus:
-        daily_warn_line = self._policy.daily_budget_cny * self._policy.warning_threshold_ratio
-        monthly_warn_line = self._policy.monthly_budget_cny * self._policy.warning_threshold_ratio
-        daily_warning = daily_spent >= daily_warn_line
-        monthly_warning = monthly_spent >= monthly_warn_line
+        daily_enabled = self._policy.daily_budget_cny > Decimal("0")
+        monthly_enabled = self._policy.monthly_budget_cny > Decimal("0")
 
-        daily_open = daily_spent >= self._policy.daily_budget_cny
-        monthly_open = monthly_spent >= self._policy.monthly_budget_cny
+        daily_warning = (
+            daily_enabled
+            and daily_spent
+            >= self._policy.daily_budget_cny * self._policy.warning_threshold_ratio
+        )
+        monthly_warning = (
+            monthly_enabled
+            and monthly_spent
+            >= self._policy.monthly_budget_cny * self._policy.warning_threshold_ratio
+        )
+
+        daily_open = daily_enabled and daily_spent >= self._policy.daily_budget_cny
+        monthly_open = monthly_enabled and monthly_spent >= self._policy.monthly_budget_cny
         circuit_open = daily_open or monthly_open
         circuit_reason = "budget_circuit_open" if circuit_open else None
 
@@ -140,43 +190,15 @@ class BudgetGuard:
         daily_spent, monthly_spent = await self._read_global_spend()
         return self._build_status(daily_spent, monthly_spent)
 
-    async def check_before_call(
-        self,
-        *,
-        turn_spent_cny: Decimal,
-        ticket_spent_cny: Decimal,
-    ) -> BudgetStatus:
-        """在每次 LLM 调用前执行 Fail-Closed 预算预检。"""
+    async def check_before_call(self) -> BudgetStatus:
+        """在每次 LLM 调用前执行全局粗粒度日/月 Fail-Closed 预算预检。"""
         daily_spent, monthly_spent = await self._read_global_spend()
         status = self._build_status(daily_spent, monthly_spent)
 
-        if turn_spent_cny >= self._policy.per_turn_cap_cny:
-            raise BudgetCircuitOpenError(
-                f"Per-turn LLM budget cap reached: {turn_spent_cny} >= "
-                f"{self._policy.per_turn_cap_cny} CNY",
-                scope="turn",
-                reason="budget_circuit_open",
-                budget_status=status,
-                details={
-                    "turn_spent_cny": str(turn_spent_cny),
-                    "per_turn_cap_cny": str(self._policy.per_turn_cap_cny),
-                },
-            )
-
-        if ticket_spent_cny >= self._policy.per_ticket_cap_cny:
-            raise BudgetCircuitOpenError(
-                f"Per-Ticket cumulative LLM budget cap reached: {ticket_spent_cny} >= "
-                f"{self._policy.per_ticket_cap_cny} CNY",
-                scope="ticket",
-                reason="budget_circuit_open",
-                budget_status=status,
-                details={
-                    "ticket_spent_cny": str(ticket_spent_cny),
-                    "per_ticket_cap_cny": str(self._policy.per_ticket_cap_cny),
-                },
-            )
-
-        if daily_spent >= self._policy.daily_budget_cny:
+        if (
+            self._policy.daily_budget_cny > Decimal("0")
+            and daily_spent >= self._policy.daily_budget_cny
+        ):
             raise BudgetCircuitOpenError(
                 f"Global daily LLM budget cap reached: {daily_spent} >= "
                 f"{self._policy.daily_budget_cny} CNY",
@@ -185,7 +207,10 @@ class BudgetGuard:
                 budget_status=status,
             )
 
-        if monthly_spent >= self._policy.monthly_budget_cny:
+        if (
+            self._policy.monthly_budget_cny > Decimal("0")
+            and monthly_spent >= self._policy.monthly_budget_cny
+        ):
             raise BudgetCircuitOpenError(
                 f"Global monthly LLM budget cap reached: {monthly_spent} >= "
                 f"{self._policy.monthly_budget_cny} CNY",
