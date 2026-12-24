@@ -89,14 +89,14 @@ def _clean_rate_limit_buckets(t2_db: tuple[str, async_sessionmaker[AsyncSession]
 
 
 @pytest.mark.asyncio
-async def test_migration_0015_creates_rate_limit_buckets_and_index(
+async def test_migration_0016_creates_rate_limit_buckets_and_index(
     t2_db: tuple[str, async_sessionmaker[AsyncSession]],
 ) -> None:
     """验证 Alembic 迁移创建 platform_rate_limit_buckets 表与 expires_at 索引。"""
     db_url, _ = t2_db
     with psycopg.connect(to_sync_psycopg_dsn(db_url)) as conn:
         rev_row = conn.execute("SELECT version_num FROM public.alembic_version").fetchone()
-        assert rev_row is not None and rev_row[0] >= "20260401_0015"
+        assert rev_row is not None and rev_row[0] >= "20260401_0016"
 
         tbl_row = conn.execute(
             """

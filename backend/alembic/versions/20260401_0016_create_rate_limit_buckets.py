@@ -1,8 +1,8 @@
 """新增单库 PostgreSQL 轻量频次限流窗口计数表 platform_rate_limit_buckets（ADR-0017）。
 
-Revision ID: 20260401_0015
-Revises: 20260401_0014
-Create Date: 2026-04-01 00:15:00
+Revision ID: 20260401_0016
+Revises: 20260401_0015
+Create Date: 2026-04-01 00:16:00
 """
 
 from __future__ import annotations
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20260401_0015"
-down_revision: str | Sequence[str] | None = "20260401_0014"
+revision: str = "20260401_0016"
+down_revision: str | Sequence[str] | None = "20260401_0015"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
