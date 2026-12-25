@@ -416,6 +416,59 @@ def prune_expired_checkpoints(
                 ).fetchone()
                 deleted_checkpoints = int(r_c[0]) if r_c is not None else 0
             else:
+                # 与检查点写入串行化：先锁住三张检查点表，阻止清理期间的新写入，
+                # 再复查保护集与候选线程最新检查点时间，避免误删刚写入的检查点。
+                lock_tables = ["checkpoints"]
+                if has_writes:
+                    lock_tables.append("checkpoint_writes")
+                if has_blobs:
+                    lock_tables.append("checkpoint_blobs")
+                for table_name in lock_tables:
+                    conn.execute(
+                        sql.SQL("LOCK TABLE {}.{} IN SHARE MODE").format(
+                            sql.Identifier(schema),
+                            sql.Identifier(table_name),
+                        )
+                    )
+
+                protection = _load_protection_set(conn)
+                recheck_rows = conn.execute(
+                    sql.SQL(
+                        """
+                        SELECT
+                            thread_id,
+                            MAX(
+                                CASE
+                                    WHEN checkpoint ? 'ts' AND checkpoint->>'ts' IS NOT NULL
+                                    THEN (checkpoint->>'ts')::timestamptz
+                                    ELSE NULL
+                                END
+                            ) AS latest_ts
+                        FROM {}.checkpoints
+                        WHERE thread_id = ANY(%s)
+                        GROUP BY thread_id
+                        """
+                    ).format(sql.Identifier(schema)),
+                    (eligible_threads,),
+                ).fetchall()
+                recheck_latest = {str(row[0]): _normalize_ts(row[1]) for row in recheck_rows}
+
+                still_eligible: list[str] = []
+                for tid in eligible_threads:
+                    if _is_thread_protected(tid, protection):
+                        preserved_active.append(tid)
+                        continue
+                    if tid not in recheck_latest:
+                        # 检查点已被其他清理进程删除，仅剩孤儿 blobs/writes 可安全清理
+                        still_eligible.append(tid)
+                        continue
+                    latest_ts = recheck_latest[tid]
+                    if latest_ts is None or latest_ts >= cutoff_utc:
+                        preserved_recent.append(tid)
+                        continue
+                    still_eligible.append(tid)
+                eligible_threads = still_eligible
+
                 if has_writes:
                     cur_w = conn.execute(
                         sql.SQL(

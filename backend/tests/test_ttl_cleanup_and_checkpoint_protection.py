@@ -24,6 +24,7 @@ from wings.api.bootstrap import run_serialized_migrations, to_sync_psycopg_dsn
 from wings.api.config import AppSettings
 from wings.api.probes import ReadinessCheckResult, ReadinessReport
 from wings.api.worker import run_worker_runtime
+from wings.platform.agent_runtime import maintenance as maintenance_module
 from wings.platform.agent_runtime import (
     prune_expired_checkpoints,
     prune_expired_run_stream_events,
@@ -365,6 +366,85 @@ def test_generic_approval_and_active_run_protection_without_hardcoded_regex(
             for tbl in snapshot_tables
         }
         assert counts_after == counts_before
+
+
+def test_prune_rechecks_after_lock_and_preserves_newly_written_checkpoint(
+    t6_db: tuple[str, async_sessionmaker[AsyncSession]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """扫描后、加锁前新写入的近期检查点必须在删除前被复查保留。"""
+    db_url, _ = t6_db
+    sync_dsn = to_sync_psycopg_dsn(db_url)
+    now = datetime(2026, 5, 1, 12, 0, tzinfo=UTC)
+    old_ts = now - timedelta(days=10)
+    recent_ts = now - timedelta(days=1)
+    thread_id = "custom_plugin:CP-RACE:turn:1"
+
+    with psycopg.connect(sync_dsn, autocommit=True) as conn:
+        _insert_checkpoint_row(
+            conn,
+            thread_id=thread_id,
+            checkpoint_id="cp-race-old",
+            ts=old_ts,
+        )
+
+    original_table_exists = maintenance_module._table_exists  # pyright: ignore[reportPrivateUsage]
+    injected = False
+
+    def _inject_new_checkpoint_before_lock(
+        conn: psycopg.Connection[Any],
+        schema: str,
+        table: str,
+    ) -> bool:
+        nonlocal injected
+        exists = original_table_exists(conn, schema, table)
+        if table == "checkpoint_writes" and not injected:
+            injected = True
+            with psycopg.connect(sync_dsn, autocommit=True) as writer:
+                writer.execute(
+                    """
+                    INSERT INTO langgraph.checkpoints (
+                        thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id,
+                        type, checkpoint, metadata
+                    )
+                    VALUES (
+                        %s, '', %s, NULL, 'msgpack',
+                        jsonb_build_object('ts', %s::text), '{}'::jsonb
+                    )
+                    """,
+                    (thread_id, "cp-race-new", recent_ts.isoformat()),
+                )
+        return exists
+
+    monkeypatch.setattr(
+        maintenance_module,
+        "_table_exists",
+        _inject_new_checkpoint_before_lock,
+    )
+
+    report = prune_expired_checkpoints(
+        db_url,
+        older_than_days=7,
+        dry_run=False,
+        now_utc=now,
+    )
+
+    assert injected is True
+    assert report.pruned_threads == []
+    assert report.preserved_recent_threads == [thread_id]
+    assert report.deleted_checkpoints == 0
+    assert report.deleted_blobs == 0
+    assert report.deleted_writes == 0
+
+    with psycopg.connect(sync_dsn) as conn:
+        checkpoint_ids = {
+            str(row[0])
+            for row in conn.execute(
+                "SELECT checkpoint_id FROM langgraph.checkpoints WHERE thread_id = %s",
+                (thread_id,),
+            ).fetchall()
+        }
+        assert checkpoint_ids == {"cp-race-old", "cp-race-new"}
 
 
 def test_events_ttl_cleanup_deletes_over_5000_rows_in_batches_and_protects_active_runs(

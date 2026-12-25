@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -329,3 +331,144 @@ async def test_spend_reader_is_cached_for_5_seconds_and_refreshes_after_ttl() ->
     assert exc_info.value.scope == "daily"
     assert reader.daily_calls == 2
     assert reader.monthly_calls == 2
+
+
+class _BlockingSpendReader(InMemorySpendReader):
+    """可暂停读取的 SpendReader，用于模拟刷新期间的并发记账。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.read_started = asyncio.Event()
+        self.read_release = asyncio.Event()
+        self._read_count = 0
+
+    async def get_daily_spend_cny(self, now: datetime) -> Decimal:
+        self._read_count += 1
+        if self._read_count == 2:
+            self.read_started.set()
+            await self.read_release.wait()
+        return await super().get_daily_spend_cny(now)
+
+
+class _FlakySpendReader(InMemorySpendReader):
+    """首次读取失败的 SpendReader，用于验证刷新异常不丢失本地费用。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.failed_once = False
+
+    async def get_daily_spend_cny(self, now: datetime) -> Decimal:
+        if not self.failed_once:
+            self.failed_once = True
+            raise RuntimeError("spend reader unavailable")
+        return await super().get_daily_spend_cny(now)
+
+
+async def test_refresh_keeps_spend_recorded_before_ttl_expiry() -> None:
+    clock = _ManualClock()
+    reader = InMemorySpendReader()
+    guard = BudgetGuard(
+        spend_reader=reader,
+        policy=BudgetPolicy(cache_ttl_seconds=5.0),
+        clock=clock,
+    )
+
+    await guard.get_status()
+    guard.record_local_spend(Decimal("2.00"))
+    clock.advance(5.0)
+
+    status = await guard.get_status()
+    assert status.daily_spent_cny == Decimal("2.00")
+    assert status.monthly_spent_cny == Decimal("2.00")
+
+
+async def test_refresh_keeps_spend_recorded_during_reader_await() -> None:
+    clock = _ManualClock()
+    reader = _BlockingSpendReader()
+    guard = BudgetGuard(
+        spend_reader=reader,
+        policy=BudgetPolicy(cache_ttl_seconds=5.0),
+        clock=clock,
+    )
+
+    await guard.get_status()
+    clock.advance(5.0)
+    refresh_task = asyncio.create_task(guard.get_status())
+    await reader.read_started.wait()
+    guard.record_local_spend(Decimal("3.00"))
+    reader.read_release.set()
+
+    status = await refresh_task
+    assert status.daily_spent_cny == Decimal("3.00")
+    assert status.monthly_spent_cny == Decimal("3.00")
+
+
+async def test_refresh_deducts_db_confirmed_local_spend_without_double_counting() -> None:
+    clock = _ManualClock()
+    reader = InMemorySpendReader()
+    guard = BudgetGuard(
+        spend_reader=reader,
+        policy=BudgetPolicy(cache_ttl_seconds=5.0),
+        clock=clock,
+    )
+
+    await guard.get_status()
+    guard.record_local_spend(Decimal("2.00"))
+    reader.add_spend(Decimal("2.00"))
+    clock.advance(5.0)
+
+    status = await guard.get_status()
+    assert status.daily_spent_cny == Decimal("2.00")
+    assert status.monthly_spent_cny == Decimal("2.00")
+
+
+async def test_refresh_failure_preserves_unconfirmed_local_spend() -> None:
+    clock = _ManualClock()
+    reader = _FlakySpendReader()
+    guard = BudgetGuard(
+        spend_reader=reader,
+        policy=BudgetPolicy(cache_ttl_seconds=5.0),
+        clock=clock,
+    )
+
+    with pytest.raises(RuntimeError):
+        await guard.get_status()
+    guard.record_local_spend(Decimal("2.00"))
+    clock.advance(5.0)
+
+    status = await guard.get_status()
+    assert status.daily_spent_cny == Decimal("2.00")
+    assert status.monthly_spent_cny == Decimal("2.00")
+
+
+async def test_concurrent_refresh_reads_spend_reader_once() -> None:
+    clock = _ManualClock()
+    reader = InMemorySpendReader()
+    guard = BudgetGuard(
+        spend_reader=reader,
+        policy=BudgetPolicy(cache_ttl_seconds=5.0),
+        clock=clock,
+    )
+
+    first, second = await asyncio.gather(guard.get_status(), guard.get_status())
+    assert first.daily_spent_cny == second.daily_spent_cny
+    assert reader.daily_calls == 1
+    assert reader.monthly_calls == 1
+
+
+async def test_invalidate_cache_keeps_unconfirmed_local_spend() -> None:
+    clock = _ManualClock()
+    reader = InMemorySpendReader()
+    guard = BudgetGuard(
+        spend_reader=reader,
+        policy=BudgetPolicy(cache_ttl_seconds=5.0),
+        clock=clock,
+    )
+
+    await guard.get_status()
+    guard.record_local_spend(Decimal("4.00"))
+    guard.invalidate_cache()
+
+    status = await guard.get_status()
+    assert status.daily_spent_cny == Decimal("4.00")
+    assert status.monthly_spent_cny == Decimal("4.00")

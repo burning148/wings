@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -519,5 +520,105 @@ def test_open_state_late_failure_does_not_extend_cooldown() -> None:
     snap_reopened = cb.get_snapshot(ProviderName.DOUBAO_ARK)
     assert snap_reopened.state == CircuitState.OPEN
     assert snap_reopened.cooldown_until == 1120.0
+
+
+async def test_half_open_probe_non_retryable_error_releases_slot_for_next_probe() -> None:
+    clock = _ManualClock(start=700.0)
+    doubao_script: list[ScriptedOutcome] = [
+        ScriptedError(
+            ProviderCallError(
+                "502 trip",
+                provider=ProviderName.DOUBAO_ARK.value,
+                model_id="doubao-1-5-lite-32k-250115",
+                status_code=502,
+            )
+        ),
+        ScriptedError(
+            ProviderCallError(
+                "400 bad request",
+                provider=ProviderName.DOUBAO_ARK.value,
+                model_id="doubao-1-5-lite-32k-250115",
+                status_code=400,
+                retryable=False,
+            )
+        ),
+        ScriptedResponse(content="doubao-recovered"),
+    ]
+    gateway, _, _, cb = _build_cb_gateway(
+        doubao_script=doubao_script,
+        gemini_script=[ScriptedResponse(content=f"gem-fb-{i}") for i in range(3)],
+        clock=clock,
+        cb_config=ProviderCircuitBreakerConfig(
+            failure_threshold=1,
+            cooldown_seconds=60.0,
+            half_open_max_probes=1,
+        ),
+    )
+
+    await gateway.invoke(
+        GatewayRequest(tier=ModelTier.FAST, messages=[GatewayMessage(role="user", content="1")])
+    )
+    assert cb.get_state(ProviderName.DOUBAO_ARK) == CircuitState.OPEN
+
+    clock.advance(60.0)
+    assert cb.get_state(ProviderName.DOUBAO_ARK) == CircuitState.HALF_OPEN
+
+    # 半开探测遇到不可重试错误：不得卡死 HALF_OPEN，且必须释放探测占用
+    resp_400 = await gateway.invoke(
+        GatewayRequest(tier=ModelTier.FAST, messages=[GatewayMessage(role="user", content="2")])
+    )
+    assert resp_400.provider == ProviderName.GOOGLE_GEMINI
+    snap_after_400 = cb.get_snapshot(ProviderName.DOUBAO_ARK)
+    assert snap_after_400.state == CircuitState.HALF_OPEN
+    assert snap_after_400.half_open_in_flight == 0
+
+    # 后续请求可以再次探测并成功恢复
+    recovered = await gateway.invoke(
+        GatewayRequest(tier=ModelTier.FAST, messages=[GatewayMessage(role="user", content="3")])
+    )
+    assert recovered.provider == ProviderName.DOUBAO_ARK
+    assert recovered.content == "doubao-recovered"
+    assert cb.get_state(ProviderName.DOUBAO_ARK) == CircuitState.CLOSED
+
+
+async def test_half_open_probe_cancellation_releases_slot() -> None:
+    clock = _ManualClock(start=900.0)
+    gateway, _doubao, _, cb = _build_cb_gateway(
+        doubao_script=[
+            ScriptedError(
+                ProviderCallError(
+                    "502 trip",
+                    provider=ProviderName.DOUBAO_ARK.value,
+                    model_id="doubao-1-5-lite-32k-250115",
+                    status_code=502,
+                )
+            ),
+            ScriptedError(asyncio.CancelledError()),  # pyright: ignore[reportArgumentType]
+            ScriptedResponse(content="doubao-recovered"),
+        ],
+        gemini_script=[ScriptedResponse(content="gem-fb")],
+        clock=clock,
+        cb_config=ProviderCircuitBreakerConfig(
+            failure_threshold=1,
+            cooldown_seconds=60.0,
+            half_open_max_probes=1,
+        ),
+    )
+
+    await gateway.invoke(
+        GatewayRequest(tier=ModelTier.FAST, messages=[GatewayMessage(role="user", content="1")])
+    )
+    clock.advance(60.0)
+    assert cb.get_state(ProviderName.DOUBAO_ARK) == CircuitState.HALF_OPEN
+
+    with pytest.raises(asyncio.CancelledError):
+        await gateway.invoke(
+            GatewayRequest(tier=ModelTier.FAST, messages=[GatewayMessage(role="user", content="2")])
+        )
+
+    snap_after_cancel = cb.get_snapshot(ProviderName.DOUBAO_ARK)
+    assert snap_after_cancel.state == CircuitState.HALF_OPEN
+    assert snap_after_cancel.half_open_in_flight == 0
+    assert cb.allow_request(ProviderName.DOUBAO_ARK) is True
 
 

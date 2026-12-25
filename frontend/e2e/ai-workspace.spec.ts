@@ -1632,4 +1632,37 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
       content: "请核查张伟近 7 天考勤异常原因",
     });
   });
+
+  test("13. 401 force logout clears previous staff workspace state before re-login", async ({
+    page,
+  }) => {
+    await loginAsStaff(page, CASE_SPECIALIST_ACCOUNT, CASE_SPECIALIST_PASSWORD);
+
+    const searchInput = page.getByTestId("thread-search-input");
+    await searchInput.fill("上一账号搜索词");
+    await expect(searchInput).toHaveValue("上一账号搜索词");
+
+    // 拦截工作区列表请求返回 401，模拟会话失效触发强制登出
+    const threadsRoute = "**/api/v1/workspace/threads*";
+    await page.route(threadsRoute, async (route) => {
+      await route.fulfill({
+        status: 401,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "unauthorized" }),
+      });
+    });
+    await searchInput.fill("上一账号搜索词-触发刷新");
+    await expect(page.getByTestId("staff-login-page")).toBeVisible();
+    await expect(page.getByTestId("staff-login-page")).toContainText("会话已失效");
+    await page.unroute(threadsRoute);
+
+    // 同一标签页登录另一名员工，不得残留上一账号的搜索词或待确认会话
+    await page.getByTestId("staff-account-input").fill(COMPLIANCE_REVIEWER_ACCOUNT);
+    await page.getByTestId("staff-password-input").fill(COMPLIANCE_REVIEWER_PASSWORD);
+    await page.getByTestId("staff-login-submit").click();
+    await expect(page.getByTestId("workspace-sidebar")).toBeVisible();
+    await expect(page.getByTestId("thread-search-input")).toHaveValue("");
+    await expect(page.getByTestId(`thread-row-tkt-${seeded.triageTicketId}`)).toHaveCount(0);
+    await expect(page.getByTestId("staff-display-name")).toHaveText("陈默");
+  });
 });

@@ -451,6 +451,12 @@ export function App() {
     [setBackgroundRunning],
   );
 
+  const releaseStreamController = useCallback((threadId: string, controller: AbortController) => {
+    if (abortControllersRef.current[threadId] === controller) {
+      delete abortControllersRef.current[threadId];
+    }
+  }, []);
+
   const clearRunState = useCallback(
     (threadId: string) => {
       updateRunState(threadId, () => null);
@@ -458,32 +464,69 @@ export function App() {
     [updateRunState],
   );
 
+  const sidebarViewRef = useRef<ThreadListView>(sidebarView);
+  sidebarViewRef.current = sidebarView;
+  const listReqSeqRef = useRef(0);
+  const loadingMoreRef = useRef(false);
+
+  // 清空员工工作区的全部客户端状态，供主动登出与 401 强制登出共用
+  const resetWorkspaceClientState = useCallback(() => {
+    detailSeqRef.current += 1;
+    listReqSeqRef.current += 1;
+    detachLocalStreams(false);
+    stoppingThreadIdsRef.current.clear();
+    backgroundRunningIdsRef.current.clear();
+    setBackgroundRunningIds([]);
+    runStatesRef.current = {};
+    setRunStatesByThreadId({});
+    clearAllRunSnapshots();
+    clearAutoTitleTimers();
+    manuallyRenamedIdsRef.current.clear();
+    setPendingThreads([]);
+    setPinnedThreads([]);
+    setRecentThreads([]);
+    setArchivedThreads([]);
+    setActiveNextCursor(null);
+    setActiveHasMore(false);
+    setArchivedNextCursor(null);
+    setArchivedHasMore(false);
+    setLoadingMoreThreads(false);
+    loadingMoreRef.current = false;
+    setLoadingThread(false);
+    setSidebarView("active");
+    sidebarViewRef.current = "active";
+    setSearchQuery("");
+    searchQueryRef.current = "";
+    setSearchModalOpen(false);
+    setSidebarCollapsedDesktop(false);
+    setActiveThreadId(null);
+    setActiveThread(null);
+    activeThreadIdRef.current = null;
+    activeThreadRef.current = null;
+    setPendingConfirmAction(null);
+    setConfirmingThreadId(null);
+    setResolvingConfirmId(null);
+    setDraftOverrides({});
+    setCopilotDrafts({});
+    setCopilotDraftTexts({});
+    setCompletedTracesByMsgId({});
+    setExpandedEvidenceIds({});
+    replaceThreadUrl(null);
+  }, [clearAutoTitleTimers, detachLocalStreams]);
+
   // 全局会话失效（401）与强制改密（403 password_change_required）处理
   const forceLogoutWithNotice = useCallback(
     (notice: string = SESSION_EXPIRED_NOTICE) => {
       if (!currentStaffRef.current) {
         return;
       }
-      detailSeqRef.current += 1;
-      detachLocalStreams(false);
-      stoppingThreadIdsRef.current.clear();
-      backgroundRunningIdsRef.current.clear();
-      setBackgroundRunningIds([]);
-      runStatesRef.current = {};
-      setRunStatesByThreadId({});
-      clearAllRunSnapshots();
-      clearAutoTitleTimers();
+      resetWorkspaceClientState();
       currentStaffRef.current = null;
       setCurrentStaff(null);
       setLoginNotice(notice);
       setViewMode("workspace");
-      setActiveThreadId(null);
-      setActiveThread(null);
-      activeThreadIdRef.current = null;
-      activeThreadRef.current = null;
-      replaceThreadUrl(null);
     },
-    [clearAutoTitleTimers, detachLocalStreams],
+    [resetWorkspaceClientState],
   );
 
   useEffect(() => {
@@ -503,11 +546,6 @@ export function App() {
       setAuthEventHandlers({});
     };
   }, [forceLogoutWithNotice]);
-
-  const sidebarViewRef = useRef<ThreadListView>(sidebarView);
-  sidebarViewRef.current = sidebarView;
-  const listReqSeqRef = useRef(0);
-  const loadingMoreRef = useRef(false);
 
   const mergeUniqueById = useCallback(
     (prev: WorkThreadSummary[], incoming: WorkThreadSummary[]): WorkThreadSummary[] => {
@@ -1847,6 +1885,7 @@ export function App() {
             if (!controller.signal.aborted) {
               if (runStatesRef.current[threadId]?.lastEventId) {
                 // 网络闪断但已有有效游标：保留快照并自动重连增量续流
+                releaseStreamController(threadId, controller);
                 attachReconnectStream(threadId, { retryAttempt: 0 });
                 return;
               }
@@ -1887,6 +1926,7 @@ export function App() {
         if (!streamOutcome.thread) {
           if (!controller.signal.aborted) {
             if (runStatesRef.current[threadId]?.lastEventId) {
+              releaseStreamController(threadId, controller);
               attachReconnectStream(threadId, { retryAttempt: 0 });
               return;
             }
@@ -1927,6 +1967,7 @@ export function App() {
       currentStaff?.role,
       loadThreadDetail,
       refreshThreadLists,
+      releaseStreamController,
       scheduleAutoTitleSync,
       setBackgroundRunning,
       showToast,
@@ -1935,44 +1976,13 @@ export function App() {
   );
 
   const handleLogout = useCallback(async () => {
-    detailSeqRef.current += 1;
-    detachLocalStreams(false);
-    stoppingThreadIdsRef.current.clear();
-    backgroundRunningIdsRef.current.clear();
-    setBackgroundRunningIds([]);
-    runStatesRef.current = {};
-    setRunStatesByThreadId({});
-    clearAllRunSnapshots();
-    clearAutoTitleTimers();
-    manuallyRenamedIdsRef.current.clear();
+    resetWorkspaceClientState();
     await logoutStaff();
     setCurrentStaff(null);
     setLoginNotice(null);
     setViewMode("workspace");
-    setSidebarView("active");
-    setPendingThreads([]);
-    setPinnedThreads([]);
-    setRecentThreads([]);
-    setArchivedThreads([]);
-    setActiveNextCursor(null);
-    setActiveHasMore(false);
-    setArchivedNextCursor(null);
-    setArchivedHasMore(false);
-    setLoadingMoreThreads(false);
-    setSearchModalOpen(false);
-    setSidebarCollapsedDesktop(false);
-    setPendingConfirmAction(null);
-    activeThreadIdRef.current = null;
-    activeThreadRef.current = null;
-    setActiveThreadId(null);
-    setActiveThread(null);
-    setSearchQuery("");
-    setDraftOverrides({});
-    setCopilotDrafts({});
-    setCopilotDraftTexts({});
-    setCompletedTracesByMsgId({});
     replaceThreadUrl(null);
-  }, [clearAutoTitleTimers, detachLocalStreams]);
+  }, [resetWorkspaceClientState]);
 
   const handleOpenAdmin = useCallback(() => {
     const profile = currentStaffRef.current;

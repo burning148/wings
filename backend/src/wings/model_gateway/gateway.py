@@ -361,6 +361,9 @@ class ModelGateway:
                     )
                 )
                 continue
+            finally:
+                # 所有退出路径都释放半开探测占用，避免取消或未知异常卡死 HALF_OPEN
+                self._circuit_breaker.release_half_open_probe(slot.provider)
 
             self._circuit_breaker.record_success(slot.provider)
             cost_cny = self._pricing.estimate_cost_cny(

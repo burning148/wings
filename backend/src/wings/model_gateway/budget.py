@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -127,30 +128,53 @@ class BudgetGuard:
         self._cached_daily_base: Decimal = Decimal("0")
         self._cached_monthly_base: Decimal = Decimal("0")
         self._local_delta_cny: Decimal = Decimal("0")
+        self._refresh_lock = asyncio.Lock()
 
     @property
     def policy(self) -> BudgetPolicy:
         return self._policy
 
     async def _read_global_spend(self) -> tuple[Decimal, Decimal]:
-        now_monotonic = self._clock()
-        ttl = self._policy.cache_ttl_seconds
-        cache_valid = (
-            self._cache_timestamp is not None
-            and ttl > 0
-            and (now_monotonic - self._cache_timestamp) < ttl
-        )
-        if not cache_valid:
-            now_dt = self._now_fn()
-            self._cached_daily_base = await self._spend_reader.get_daily_spend_cny(now_dt)
-            self._cached_monthly_base = await self._spend_reader.get_monthly_spend_cny(now_dt)
-            self._cache_timestamp = now_monotonic
-            self._local_delta_cny = Decimal("0")
+        async with self._refresh_lock:
+            now_monotonic = self._clock()
+            ttl = self._policy.cache_ttl_seconds
+            cache_valid = (
+                self._cache_timestamp is not None
+                and ttl > 0
+                and (now_monotonic - self._cache_timestamp) < ttl
+            )
+            if cache_valid:
+                return (
+                    self._cached_daily_base + self._local_delta_cny,
+                    self._cached_monthly_base + self._local_delta_cny,
+                )
 
-        return (
-            self._cached_daily_base + self._local_delta_cny,
-            self._cached_monthly_base + self._local_delta_cny,
-        )
+            # 原子取走刷新前的本地增量；读取期间新增的费用继续写入 _local_delta_cny。
+            pending_delta = self._local_delta_cny
+            self._local_delta_cny = Decimal("0")
+            old_daily_base = self._cached_daily_base
+            old_monthly_base = self._cached_monthly_base
+            try:
+                now_dt = self._now_fn()
+                new_daily_base = await self._spend_reader.get_daily_spend_cny(now_dt)
+                new_monthly_base = await self._spend_reader.get_monthly_spend_cny(now_dt)
+            except BaseException:
+                # 读取失败或取消时保留全部未确认费用，交由下次刷新重试。
+                self._local_delta_cny += pending_delta
+                raise
+
+            daily_increase = max(Decimal("0"), new_daily_base - old_daily_base)
+            monthly_increase = max(Decimal("0"), new_monthly_base - old_monthly_base)
+            confirmed_delta = min(pending_delta, daily_increase, monthly_increase)
+            self._cached_daily_base = new_daily_base
+            self._cached_monthly_base = new_monthly_base
+            self._cache_timestamp = now_monotonic
+            self._local_delta_cny += pending_delta - confirmed_delta
+
+            return (
+                self._cached_daily_base + self._local_delta_cny,
+                self._cached_monthly_base + self._local_delta_cny,
+            )
 
     def _build_status(self, daily_spent: Decimal, monthly_spent: Decimal) -> BudgetStatus:
         daily_enabled = self._policy.daily_budget_cny > Decimal("0")
@@ -229,4 +253,3 @@ class BudgetGuard:
     def invalidate_cache(self) -> None:
         """强制下次读取时从 SpendReader 刷新全局消费数据。"""
         self._cache_timestamp = None
-        self._local_delta_cny = Decimal("0")

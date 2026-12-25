@@ -159,9 +159,16 @@ class ProviderHealthCircuitBreaker:
         entry.cooldown_until = None
         entry.half_open_in_flight = 0
 
+    def release_half_open_probe(self, provider: ProviderName) -> None:
+        """释放半开探测占用，确保异常或取消退出后仍可继续探测。"""
+        entry = self._entry(provider)
+        if entry.state == CircuitState.HALF_OPEN and entry.half_open_in_flight > 0:
+            entry.half_open_in_flight -= 1
+
     def record_failure(self, provider: ProviderName, *, retryable: bool = True) -> None:
         """记录失败调用；仅可重试故障计入熔断计数与状态跳闸。"""
         if not retryable:
+            self.release_half_open_probe(provider)
             return
 
         entry = self._entry(provider)

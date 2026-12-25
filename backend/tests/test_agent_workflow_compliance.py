@@ -63,6 +63,7 @@ from wings.verticals.compliance_reviews import (
     get_compliance_tool_definitions,
     run_compliance_review_turn,
 )
+from wings.verticals.compliance_reviews.workflow import select_target_audit_rows
 
 DEFAULT_EVAL_DB_URL = (
     "postgresql+psycopg://wings:wings_dev_password_change_me@127.0.0.1:5432/wings_eval"
@@ -138,6 +139,19 @@ def test_prompt_registry_loads_compliance_review_v1_with_hash_and_untrusted_tag(
     assert re.fullmatch(r"compliance_review_v1@[0-9a-f]{8}", tpl.prompt_version)
     assert "<untrusted_client_submission>" in tpl.system_prompt
     assert "</untrusted_client_submission>" in tpl.system_prompt
+
+
+def test_select_target_audit_rows_only_accepts_target_batch() -> None:
+    rows: list[dict[str, Any]] = [
+        {"batch_id": "B1", "batch_code": "BATCH-TARGET", "four_flow_gaps": []},
+        {"batch_id": "B2", "batch_code": "BATCH-OTHER", "four_flow_gaps": ["CONTRACT_UNSIGNED"]},
+    ]
+
+    assert select_target_audit_rows(rows, " BATCH-TARGET ") == [rows[0]]
+    assert select_target_audit_rows(rows, "BATCH-MISSING") == []
+    # 未指定目标批次时保留原有汇总行为
+    assert select_target_audit_rows(rows, None) == rows
+    assert select_target_audit_rows(rows, "   ") == rows
 
 
 async def test_compliance_tool_executor_enforces_least_privilege_and_audits_batch(

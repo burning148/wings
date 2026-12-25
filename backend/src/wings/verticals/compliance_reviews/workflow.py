@@ -298,6 +298,17 @@ def _build_prescreen_context_block(
     return "\n".join(lines)
 
 
+def select_target_audit_rows(
+    rows: list[dict[str, Any]],
+    target_batch_code: str | None,
+) -> list[dict[str, Any]]:
+    """仅保留目标结算批次的审计行，避免其他批次结果污染审计标记。"""
+    normalized_target = (target_batch_code or "").strip()
+    if not normalized_target:
+        return rows
+    return [row for row in rows if str(row.get("batch_code") or "").strip() == normalized_target]
+
+
 def _default_fallback_reply(
     prescreen: PreScreenResult, failure_reason: str | None
 ) -> tuple[str, str]:
@@ -532,7 +543,11 @@ async def run_compliance_review_turn(
                 if isinstance(raw_rows, list)
                 else []
             )
-            for row_map in rows:
+            target_rows = select_target_audit_rows(
+                rows,
+                state.get("settlement_batch_code"),
+            )
+            for row_map in target_rows:
                 row_gaps = row_map.get("four_flow_gaps")
                 if isinstance(row_gaps, list):
                     for gap in cast(list[Any], row_gaps):
@@ -543,7 +558,7 @@ async def run_compliance_review_turn(
                     active_employee_overlap_count,
                     int(row_map.get("active_employee_overlap_count", 0)),
                 )
-            if rows:
+            if target_rows:
                 settlement_batch_audited = True
 
         def _tier_selector(
