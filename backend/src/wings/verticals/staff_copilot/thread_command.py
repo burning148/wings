@@ -467,13 +467,16 @@ async def _deterministic_followup_lookup(
                 data_scope=data_scope,
             ),
         )
+        today = datetime.now(tz=UTC).date()
+        window_start = date(today.year - 1, 1, 1)
+        window_end = date(today.year, 12, 31)
         shift_env = await tools.get_worker_shift_attendance(
-            date_from=date(2026, 1, 1),
-            date_to=date(2026, 12, 31),
+            date_from=window_start,
+            date_to=window_end,
         )
         payout_env = await tools.get_worker_payout_breakdown(
-            date_from=date(2026, 1, 1),
-            date_to=date(2026, 12, 31),
+            date_from=window_start,
+            date_to=window_end,
         )
         for env in (shift_env, payout_env):
             evidence.extend(

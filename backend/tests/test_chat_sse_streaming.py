@@ -455,8 +455,28 @@ async def test_copilot_stream_emits_reasoning_progress_and_structured_fallback_d
         assert any(e.get("status") == "running" for e in reasoning_steps)
         assert any(e.get("status") == "done" for e in reasoning_steps)
 
+        # 校验推理过程未泄露且包含 done 事件
         deltas_joined = "".join(e["text"] for e in events if e["type"] == "delta")
         assert "已为您核实近 7 天排班记录与结算状态" in deltas_joined
         assert "RAW_INTERNAL_CHAIN_OF_THOUGHT_XYZ" not in resp.text
         assert "doubao-1-5" not in resp.text
         assert events[-1]["type"] == "done"
+
+
+def test_incremental_json_extractor_merges_surrogate_pairs_and_replaces_lone() -> None:
+    """跨分片 UTF-16 代理对必须合成合法 emoji，孤立代理降级为替换字符以兼容 UTF-8/SSE。"""
+    from wings.platform.agent_runtime.stream import IncrementalJsonStringFieldExtractor
+
+    extractor = IncrementalJsonStringFieldExtractor(field_name="reply_text")
+    part1 = extractor.feed('{"reply_text":"你好 \\uD83D')
+    part2 = extractor.feed('\\uDE00 世界\\uD83D结束"}')
+    combined = part1 + part2
+    assert combined == "你好 😀 世界\ufffd结束"
+    # 确保可直接做 UTF-8 / SSE 编码而不抛 UnicodeEncodeError
+    encoded = combined.encode("utf-8")
+    assert "😀".encode() in encoded
+
+    extractor_lone = IncrementalJsonStringFieldExtractor(field_name="reply_text")
+    lone_out = extractor_lone.feed('{"reply_text":"\\uDE00 ok"}')
+    assert lone_out == "\ufffd ok"
+    lone_out.encode("utf-8")

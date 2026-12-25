@@ -450,10 +450,28 @@ async def test_run_compliance_review_green_light_and_immutable_revision_chaining
                                 "note": "已删除性别、年龄及户籍限制。",
                             },
                             {
+                                "previous_rule_ref": "NAT-DISC-002@v1.0",
+                                "previous_excerpt": "35岁以下本地户籍优先",
+                                "status": "resolved",
+                                "note": "已删除户籍与年龄限制。",
+                            },
+                            {
                                 "previous_rule_ref": "NAT-FEE-001@v1.0",
                                 "previous_excerpt": "需缴纳200元工服押金并扣留身份证复印件",
                                 "status": "resolved",
                                 "note": "已改为无任何押金与报名费。",
+                            },
+                            {
+                                "previous_rule_ref": "NAT-FEE-003@v1.0",
+                                "previous_excerpt": "迟到一次罚款100元",
+                                "status": "resolved",
+                                "note": "已删除惩罚性罚款表述。",
+                            },
+                            {
+                                "previous_rule_ref": "NAT-LABOR-001@v1.0",
+                                "previous_excerpt": "必须服从店长全天候排班考勤考核",
+                                "status": "resolved",
+                                "note": "已改为按次承揽自由接单表述。",
                             },
                         ],
                     },
@@ -478,7 +496,7 @@ async def test_run_compliance_review_green_light_and_immutable_revision_chaining
     assert res_v2.previous_review_id == "CR-CHAIN-001"
     assert res_v2.outbound_content is not None
     assert res_v2.outbound_content.startswith("【由 AI 智能助手生成】")
-    assert len(res_v2.previous_violation_checks) == 2
+    assert len(res_v2.previous_violation_checks) == 5
 
     # 确认前次预审单的违规项与摘要已确定性注入 LLM 请求中
     first_req_text = json.dumps(

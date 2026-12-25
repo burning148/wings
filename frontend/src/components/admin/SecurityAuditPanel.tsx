@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState, type FormEvent } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { AlertCircle, ChevronDown, ChevronLeft, ChevronRight, RefreshCw } from "lucide-react";
 import {
   fetchAdminAuditEvents,
@@ -36,6 +36,7 @@ export function SecurityAuditPanel({ currentStaff }: SecurityAuditPanelProps) {
   const [loading, setLoading] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const eventsReqSeqRef = useRef(0);
 
   const [staffOptions, setStaffOptions] = useState<StaffAccountSummary[]>([]);
 
@@ -60,6 +61,7 @@ export function SecurityAuditPanel({ currentStaff }: SecurityAuditPanelProps) {
       const targetActor = opts?.nextActor ?? actorStaffId;
       const targetSince = opts?.nextSince ?? sinceInput;
       const targetUntil = opts?.nextUntil ?? untilInput;
+      const seq = ++eventsReqSeqRef.current;
 
       setLoading(true);
       setErrorText(null);
@@ -72,6 +74,9 @@ export function SecurityAuditPanel({ currentStaff }: SecurityAuditPanelProps) {
           limit: PAGE_SIZE,
           offset: targetOffset,
         });
+        if (seq !== eventsReqSeqRef.current) {
+          return;
+        }
         if (!res.ok || !res.data) {
           setErrorText(res.errorDetail ?? "加载安全审计事件失败");
           return;
@@ -80,7 +85,9 @@ export function SecurityAuditPanel({ currentStaff }: SecurityAuditPanelProps) {
         setTotal(res.data.total);
         setOffset(targetOffset);
       } finally {
-        setLoading(false);
+        if (seq === eventsReqSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [actorStaffId, category, offset, sinceInput, untilInput],

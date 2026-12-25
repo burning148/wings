@@ -36,6 +36,7 @@ from wings.shared import (
     EvidenceSourceType,
     EvidenceVerificationStatus,
     PiiRedactor,
+    PreviousViolationCheck,
     RiskLevel,
 )
 
@@ -351,6 +352,10 @@ def evaluate_post_guardrail(data: PostGuardInput) -> PostGuardResult:
     )
 
 
+def _empty_previous_checks() -> list[PreviousViolationCheck]:
+    return []
+
+
 class CompliancePostGuardInput(BaseModel):
     """传递给合规预审单（ComplianceReview）纯函数确定性后置护栏评估器的输入包。"""
 
@@ -369,6 +374,10 @@ class CompliancePostGuardInput(BaseModel):
     active_employee_overlap_count: int = 0
     settlement_batch_audited: bool = False
     has_unresolved_previous_violations: bool = False
+    previous_violations: list[ComplianceViolation] = Field(default_factory=_empty_violations)
+    previous_violation_checks: list[PreviousViolationCheck] = Field(
+        default_factory=_empty_previous_checks
+    )
     tax_compliance_rules: list[ComplianceRuleView] = Field(default_factory=_empty_compliance_rules)
     known_names: list[str] = Field(default_factory=list)
     llm_failure_reason: str | None = None
@@ -567,8 +576,30 @@ def evaluate_compliance_post_guardrail(data: CompliancePostGuardInput) -> Compli
         else:
             effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.MEDIUM)
 
-    if data.has_unresolved_previous_violations:
+    explicit_unresolved = data.has_unresolved_previous_violations or any(
+        chk.status in ("unresolved", "partially_resolved")
+        for chk in data.previous_violation_checks
+    )
+    incomplete_previous_checks = False
+    if data.previous_violations:
+        # 按规则引用逐项核对前序违规是否全部被明确判定为已整改（防止模型遗漏放行）
+        required_counts: dict[str, int] = {}
+        for prev_v in data.previous_violations:
+            ref = prev_v.rule_ref.strip()
+            required_counts[ref] = required_counts.get(ref, 0) + 1
+        resolved_counts: dict[str, int] = {}
+        for chk in data.previous_violation_checks:
+            if chk.status == "resolved":
+                ref = chk.previous_rule_ref.strip()
+                resolved_counts[ref] = resolved_counts.get(ref, 0) + 1
+        incomplete_previous_checks = any(
+            resolved_counts.get(ref, 0) < count for ref, count in required_counts.items()
+        )
+
+    if explicit_unresolved or incomplete_previous_checks:
         reasons.append("previous_violations_unresolved")
+        if incomplete_previous_checks:
+            reasons.append("previous_violation_check_incomplete")
         force_hitl = True
         effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.MEDIUM)
 

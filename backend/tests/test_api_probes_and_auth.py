@@ -148,6 +148,31 @@ async def test_demo_access_token_gate_protects_api_but_exempts_probes() -> None:
         )
         assert header_resp.status_code == 200
 
+    # 通过原始 ASGI 字节头直传非 ASCII Demo Token，确认服务端返回 401 而非 TypeError 500
+    status_code = 0
+
+    async def _receive() -> dict[str, object]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def _send(message: dict[str, object]) -> None:
+        nonlocal status_code
+        if message["type"] == "http.response.start":
+            status_code = int(message["status"])  # type: ignore[arg-type]
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": "/api/v1/system/info",
+        "raw_path": b"/api/v1/system/info",
+        "query_string": b"",
+        "headers": [(b"host", b"testserver"), (b"x-demo-access-token", b"bad-\xe9-token")],
+    }
+    await app(scope, _receive, _send)
+    assert status_code == 401
+
 
 async def test_local_env_allows_no_auth_on_api() -> None:
     probe = _StubReadinessProbe(ready=True)

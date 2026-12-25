@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   AlertCircle,
   KeyRound,
@@ -49,6 +49,7 @@ export function StaffManagementPanel({
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const listReqSeqRef = useRef(0);
 
   const [keyword, setKeyword] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
@@ -119,6 +120,7 @@ export function StaffManagementPanel({
       const qVal = opts?.q ?? keyword;
       const stVal = opts?.status ?? statusFilter;
       const roleVal = opts?.role ?? roleFilter;
+      const seq = ++listReqSeqRef.current;
       setLoading(true);
       setErrorText(null);
       try {
@@ -129,6 +131,9 @@ export function StaffManagementPanel({
           limit: 100,
           offset: 0,
         });
+        if (seq !== listReqSeqRef.current) {
+          return;
+        }
         if (!res.ok || !res.data) {
           setErrorText(res.errorDetail ?? "加载员工列表失败");
           return;
@@ -136,7 +141,9 @@ export function StaffManagementPanel({
         setItems(res.data.items);
         setTotal(res.data.total);
       } finally {
-        setLoading(false);
+        if (seq === listReqSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [keyword, roleFilter, statusFilter],

@@ -42,7 +42,7 @@ class StaffAccount(WingsOrmBase):
     email: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
     phone: Mapped[str | None] = mapped_column(String(32), unique=True, nullable=True, index=True)
     display_name: Mapped[str] = mapped_column(String(64), nullable=False)
-    role: Mapped[str] = mapped_column(String(32), nullable=False)
+    role: Mapped[str] = mapped_column(String(64), nullable=False)
     password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     auth_version: Mapped[int] = mapped_column(

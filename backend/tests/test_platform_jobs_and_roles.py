@@ -761,5 +761,51 @@ def test_bootstrap_main_role_worker_dispatches_without_uvicorn(
     assert called["app_role"] == "worker"
 
 
+async def test_lease_loss_cancels_running_handler_without_overwriting_status(
+    jobs_db: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    """续租返回 False 时必须立即取消正在执行的 handler，且不覆写作业状态。"""
+    _, factory = jobs_db
+    clock = _ManualClock()
+    queue = BackgroundJobQueue(
+        session_factory=factory,
+        clock=clock,
+        lease_seconds=30.0,
+        heartbeat_interval_seconds=0.05,
+    )
+    cancelled = asyncio.Event()
+    started = asyncio.Event()
+
+    async def _slow_handler(_job: object) -> None:
+        started.set()
+        try:
+            await asyncio.sleep(5.0)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    queue.register_handler("demo.lease_loss", _slow_handler)
+    job_id = await queue.enqueue("demo.lease_loss", {"x": 1}, max_attempts=3)
+    claimed = await queue.claim_jobs(worker_id="worker-old", batch_size=1)
+    assert len(claimed) == 1
+
+    exec_task = asyncio.create_task(queue._execute_job(claimed[0], worker_id="worker-old"))
+    await asyncio.wait_for(started.wait(), timeout=2.0)
+
+    # 模拟另一 Worker 抢占了租约，使 worker-old 心跳续租返回 False
+    clock.advance(40.0)
+    reclaimed = await queue.claim_jobs(worker_id="worker-new", batch_size=1)
+    assert len(reclaimed) == 1
+    assert reclaimed[0].worker_id == "worker-new"
+
+    await asyncio.wait_for(cancelled.wait(), timeout=2.0)
+    await asyncio.wait_for(exec_task, timeout=2.0)
+
+    current = await queue.get_job(job_id)
+    assert current is not None
+    assert current.status == "running"
+    assert current.worker_id == "worker-new"
+
+
 
 

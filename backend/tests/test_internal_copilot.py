@@ -7,6 +7,7 @@ import os
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -619,3 +620,155 @@ async def test_copilot_risk_floor_monotonicity_trace_spend_and_otel(
     )
     assert daily_spend > 0
     assert any(span.name == "wings.copilot.turn" for span in exporter.exported_spans)
+
+
+async def test_worker_search_beyond_200_city_filter_and_overview_drops_mismatch(
+    copilot_db: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    """验证零工检索超过 200 人、城市搜索不被主站点遮蔽、高风险概览剔除 citation_mismatch。"""
+    from sqlalchemy import delete
+
+    from wings.domain_ledger.models import Site, Worker
+
+    _, session_factory = copilot_db
+    now = datetime.now(tz=UTC)
+    extra_worker_ids: list[str] = []
+
+    try:
+        async with session_factory() as session, session.begin():
+            # 确认存在至少一个上海主站点（且用站点名称不含城市词的场景验证城市分支）
+            site = Site(
+                id="SITE-NEUTRAL-SH",
+                site_code="NEUTRAL-SH-01",
+                client_id="CL-SH-001",
+                name="虹桥中心仓",
+                city_code="SH",
+                city_name="上海市",
+                district="闵行区",
+                hourly_rate_cny=Decimal("28.00"),
+                overtime_multiplier=Decimal("1.50"),
+                status="active",
+                created_at=now,
+            )
+            session.add(site)
+            await session.flush()
+
+            # 插入 210 名零工，让目标零工排在第 205 位之后（ZZZ 前缀）
+            for idx in range(210):
+                wid = f"WK-BULK-{idx:03d}"
+                extra_worker_ids.append(wid)
+                is_target = idx == 209
+                session.add(
+                    Worker(
+                        id=wid,
+                        worker_code=f"ZZZ-BULK-{idx:03d}",
+                        primary_city_code="SH",
+                        primary_site_id="SITE-NEUTRAL-SH",
+                        real_name="跨页检索目标" if is_target else f"压测零工{idx:03d}",
+                        mobile_phone=f"1370000{idx:04d}",
+                        id_card_no=f"31010119900101{idx:04d}",
+                        bank_card_no=f"622202100100000{idx:04d}",
+                        bank_name="测试银行",
+                        home_address="测试地址",
+                        masked_name="跨**" if is_target else f"压**{idx:03d}",
+                        masked_phone="137****0000",
+                        masked_bank_card="6222****0000",
+                        identity_match_key=f"KEY-BULK-{idx:03d}",
+                        engagement_status="active",
+                        bank_card_status="verified",
+                        onboarded_at=now,
+                        created_at=now,
+                    )
+                )
+
+            cr = ComplianceReview(
+                id="CR-COP-CIT-1",
+                review_code="CR-COP-CIT-1",
+                client_id="CL-SH-001",
+                site_id="SITE-NEUTRAL-SH",
+                review_type=ComplianceReviewType.JOB_POSTING.value,
+                target_text_redacted="测试引证过滤",
+                status=ComplianceReviewStatus.PENDING_APPROVAL.value,
+                risk_level=RiskLevel.HIGH.value,
+                prescreen_risk_level=RiskLevel.HIGH.value,
+                city_code="SH",
+                thread_id="th-cr-cop-cit-1",
+                created_at=now,
+                updated_at=now,
+            )
+            plan = DispositionPlan(
+                id="DSP-COP-CIT-1",
+                entity_type="ComplianceReview",
+                entity_id=cr.id,
+                turn_no=1,
+                risk_level=RiskLevel.HIGH.value,
+                intent="compliance_review:job_posting",
+                summary="待审引证过滤",
+                proposed_reply="待审",
+                reconcile_action={"proposed_verdict": "block"},
+                evidence_citations=[
+                    {
+                        "source_type": "ComplianceRule",
+                        "record_id": "BAD-RULE@v1",
+                        "verified_facts": {"k": "bad"},
+                        "verification_status": "citation_mismatch",
+                    },
+                    {
+                        "source_type": "ComplianceRule",
+                        "record_id": "GOOD-RULE@v1",
+                        "verified_facts": {"k": "ok"},
+                        "verification_status": "verified",
+                    },
+                ],
+                auto_closable=False,
+                idempotency_key=f"cop-cit-plan-{uuid.uuid4().hex[:8]}",
+                created_at=now,
+            )
+            appr = ApprovalRequest(
+                id="APR-COP-CIT-1",
+                entity_type="ComplianceReview",
+                entity_id=cr.id,
+                disposition_plan_id=plan.id,
+                turn_no=1,
+                risk_level=RiskLevel.HIGH.value,
+                assigned_role=ActorRole.COMPLIANCE_REVIEWER.value,
+                status="pending",
+                due_at=now + timedelta(minutes=30),
+                guardrail_reasons=["compliance_violation_detected"],
+                idempotency_key=f"cop-cit-appr-{uuid.uuid4().hex[:8]}",
+                created_at=now,
+                updated_at=now,
+            )
+            session.add_all([cr, plan, appr])
+
+        async with session_factory() as session:
+            # 1. 第 210 名零工仍可被检索到（工具已脱敏，只返回 worker_code 与 masked_name）
+            bulk_env = await search_workers_read_only(session, "跨页检索目标")
+            assert any(item["worker_code"] == "ZZZ-BULK-209" for item in bulk_env.data)
+
+            # 2. 按城市“上海”可查到有主站点且站点名不含“上海”的零工（字段名为 primary_city_code）
+            city_env = await search_workers_read_only(session, "上海")
+            assert any(item["primary_city_code"] == "SH" for item in city_env.data)
+            assert any(item["primary_site_code"] == "NEUTRAL-SH-01" for item in city_env.data)
+
+            # 3. 高风险概览仅透传 verified 引证，过滤 citation_mismatch
+            ov_env = await get_high_risk_pending_overview(
+                session, staff_role=ActorRole.COMPLIANCE_REVIEWER.value
+            )
+            ev_ids = [ev.record_id for ev in ov_env.evidence_index]
+            assert "GOOD-RULE@v1" in ev_ids
+            assert "BAD-RULE@v1" not in ev_ids
+    finally:
+        async with session_factory() as session, session.begin():
+            await session.execute(
+                delete(ApprovalRequest).where(ApprovalRequest.id == "APR-COP-CIT-1")
+            )
+            await session.execute(
+                delete(DispositionPlan).where(DispositionPlan.id == "DSP-COP-CIT-1")
+            )
+            await session.execute(
+                delete(ComplianceReview).where(ComplianceReview.id == "CR-COP-CIT-1")
+            )
+            if extra_worker_ids:
+                await session.execute(delete(Worker).where(Worker.id.in_(extra_worker_ids)))
+            await session.execute(delete(Site).where(Site.id == "SITE-NEUTRAL-SH"))

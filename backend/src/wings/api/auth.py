@@ -46,7 +46,7 @@ def _b64url_decode(encoded: str) -> bytes | None:
 def _sign_payload(payload_b64: str, secret: str) -> str:
     digest = hmac.new(
         secret.encode("utf-8"),
-        payload_b64.encode("ascii"),
+        payload_b64.encode("utf-8"),
         hashlib.sha256,
     ).digest()
     return _b64url_encode(digest)
@@ -81,14 +81,14 @@ def parse_session_token(
     now: datetime | None = None,
 ) -> dict[str, Any] | None:
     """校验会话令牌的 HMAC 签名、有效期与 av 声明，返回声明载荷或 None。"""
-    if not token:
+    if not token or not token.isascii():
         return None
     parts = token.strip().split(".")
     if len(parts) != 3 or parts[0] != _TOKEN_PREFIX:
         return None
     _, payload_b64, sig_b64 = parts
     expected_sig = _sign_payload(payload_b64, secret)
-    if not hmac.compare_digest(sig_b64, expected_sig):
+    if not hmac.compare_digest(sig_b64.encode("utf-8"), expected_sig.encode("utf-8")):
         return None
     raw_bytes = _b64url_decode(payload_b64)
     if raw_bytes is None:

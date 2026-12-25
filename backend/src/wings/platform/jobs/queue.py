@@ -6,7 +6,7 @@ import asyncio
 import inspect
 import logging
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -513,15 +513,30 @@ class BackgroundJobQueue:
                     job.job_type,
                 )
 
-    async def _heartbeat_loop(self, job: BackgroundJob, *, worker_id: str) -> None:
+    async def _heartbeat_loop(
+        self,
+        job: BackgroundJob,
+        *,
+        worker_id: str,
+        handler_task: asyncio.Task[Any],
+        on_lease_lost: Callable[[], None],
+    ) -> None:
+        max_consecutive_errors = max(
+            1,
+            int(self._lease_seconds // max(self._heartbeat_interval_seconds, 0.05)),
+        )
+        consecutive_errors = 0
         while True:
             await asyncio.sleep(self._heartbeat_interval_seconds)
+            if handler_task.done():
+                return
             try:
                 renewed = await self.renew_lease(
                     job.id,
                     worker_id=worker_id,
                     attempts=job.attempts,
                 )
+                consecutive_errors = 0
                 if not renewed:
                     logger.warning(
                         "background_job_lease_lost job_id=%s worker_id=%s attempts=%d",
@@ -529,15 +544,26 @@ class BackgroundJobQueue:
                         worker_id,
                         job.attempts,
                     )
+                    on_lease_lost()
+                    if not handler_task.done():
+                        handler_task.cancel()
                     return
             except asyncio.CancelledError:
                 raise
             except Exception:
+                consecutive_errors += 1
                 logger.exception(
-                    "background_job_heartbeat_error job_id=%s worker_id=%s",
+                    "background_job_heartbeat_error job_id=%s worker_id=%s consecutive=%d/%d",
                     job.id,
                     worker_id,
+                    consecutive_errors,
+                    max_consecutive_errors,
                 )
+                if consecutive_errors >= max_consecutive_errors:
+                    on_lease_lost()
+                    if not handler_task.done():
+                        handler_task.cancel()
+                    return
 
     async def _execute_job(self, job: BackgroundJob, *, worker_id: str) -> None:
         handler = self._handlers.get(job.job_type)
@@ -550,29 +576,54 @@ class BackgroundJobQueue:
             )
             return
 
+        lease_lost = False
+
+        def _mark_lease_lost() -> None:
+            nonlocal lease_lost
+            lease_lost = True
+
+        handler_task = asyncio.create_task(
+            handler(job),
+            name=f"job-handler-{job.id}",
+        )
         heartbeat_task = asyncio.create_task(
-            self._heartbeat_loop(job, worker_id=worker_id),
+            self._heartbeat_loop(
+                job,
+                worker_id=worker_id,
+                handler_task=handler_task,
+                on_lease_lost=_mark_lease_lost,
+            ),
             name=f"job-heartbeat-{job.id}",
         )
         try:
-            await handler(job)
+            await handler_task
         except asyncio.CancelledError:
-            # 停机取消时不计为业务失败，仅让租约到期或由后续优雅策略回收
+            if lease_lost:
+                # 租约已丢失并由心跳主动取消当前 handler，静默退出避免双 Worker 竞态写状态
+                return
+            # 停机取消时不计为业务失败，仅取消 handler 并让租约到期或由后续策略回收
+            handler_task.cancel()
+            await asyncio.gather(handler_task, return_exceptions=True)
             raise
         except Exception as exc:
-            await self.mark_failed(
-                job.id,
-                worker_id=worker_id,
-                attempts=job.attempts,
-                error=f"{type(exc).__name__}: {exc}",
-            )
+            if not lease_lost:
+                await self.mark_failed(
+                    job.id,
+                    worker_id=worker_id,
+                    attempts=job.attempts,
+                    error=f"{type(exc).__name__}: {exc}",
+                )
         else:
-            await self.mark_completed(
-                job.id,
-                worker_id=worker_id,
-                attempts=job.attempts,
-            )
+            if not lease_lost:
+                await self.mark_completed(
+                    job.id,
+                    worker_id=worker_id,
+                    attempts=job.attempts,
+                )
         finally:
+            if not handler_task.done():
+                handler_task.cancel()
+                await asyncio.gather(handler_task, return_exceptions=True)
             heartbeat_task.cancel()
             await asyncio.gather(heartbeat_task, return_exceptions=True)
 

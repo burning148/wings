@@ -1124,4 +1124,97 @@ async def test_concurrent_deactivate_last_two_system_admins_prevents_lockout() -
         await engine.dispose()
 
 
+@pytest.mark.asyncio
+async def test_64_char_role_code_assigned_and_audited_without_truncation() -> None:
+    """64 字符自定义角色编码可分配给员工并完整落盘至 staff_accounts 与 audit_events。"""
+    from sqlalchemy import delete
+
+    app, db_url = _make_app()
+    engine = create_async_engine(db_url, poolclass=NullPool)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    suffix = uuid.uuid4().hex[:6]
+    long_code = f"custom_role_{suffix}_" + ("x" * (64 - len(f"custom_role_{suffix}_")))
+    assert len(long_code) == 64
+    email = f"longrole-{suffix}@wings-hr.cn"
+    created_role_id: str | None = None
+    created_staff_id: str | None = None
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"  # type: ignore[arg-type]
+        ) as admin_client:
+            await _login(admin_client, "admin@wings-hr.cn", "wings-admin-123")
+            role_resp = await admin_client.post(
+                "/api/v1/admin/roles",
+                json={
+                    "code": long_code,
+                    "name": "超长编码角色",
+                    "description": "验证 64 字符角色编码落盘",
+                    "permission_codes": ["workspace:use"],
+                },
+            )
+            assert role_resp.status_code == 201, role_resp.text
+            created_role_id = role_resp.json()["id"]
+
+            staff_resp = await admin_client.post(
+                "/api/v1/admin/staff",
+                json={
+                    "email": email,
+                    "display_name": "长角色员工",
+                    "initial_password": "LongRole#123",
+                    "role_codes": [long_code],
+                    "data_scope": {"is_all": True, "client_ids": [], "site_ids": []},
+                },
+            )
+            assert staff_resp.status_code == 201, staff_resp.text
+            created_staff_id = staff_resp.json()["id"]
+            assert staff_resp.json()["primary_role"] == long_code
+
+        # 用新员工自主改密触发以其 64 字符主角色作为 actor_role 的审计落盘
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"  # type: ignore[arg-type]
+        ) as staff_client:
+            await _login(staff_client, email, "LongRole#123")
+            pwd_resp = await staff_client.post(
+                "/api/v1/auth/change-password",
+                json={"current_password": "LongRole#123", "new_password": "LongRole#456"},
+            )
+            assert pwd_resp.status_code == 200, pwd_resp.text
+
+        async with session_factory() as session:
+            db_staff = await session.get(StaffAccount, created_staff_id)
+            assert db_staff is not None
+            assert db_staff.role == long_code
+            ev = await session.scalar(
+                select(AuditEventRecord)
+                .where(
+                    AuditEventRecord.entity_type == "StaffAccount",
+                    AuditEventRecord.entity_id == created_staff_id,
+                    AuditEventRecord.actor_staff_id == created_staff_id
+                    if hasattr(AuditEventRecord, "actor_staff_id")
+                    else AuditEventRecord.actor_role == long_code,
+                )
+                .limit(1)
+            )
+            assert ev is not None
+            assert ev.actor_role == long_code
+    finally:
+        from wings.platform.workspace import RoleRecord
+
+        async with session_factory() as session, session.begin():
+            if created_staff_id:
+                await session.execute(
+                    delete(AuditEventRecord).where(
+                        AuditEventRecord.entity_type == "StaffAccount",
+                        AuditEventRecord.entity_id == created_staff_id,
+                    )
+                )
+                await session.execute(
+                    delete(StaffAccount).where(StaffAccount.id == created_staff_id)
+                )
+            if created_role_id:
+                await session.execute(delete(RoleRecord).where(RoleRecord.id == created_role_id))
+        await engine.dispose()
+
+
 

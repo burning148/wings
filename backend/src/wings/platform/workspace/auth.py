@@ -449,6 +449,21 @@ class StaffAuthService:
                 return None
             return await load_staff_principal(session, row)
 
+    async def revoke_sessions(self, *, staff_id: str) -> None:
+        """递增 auth_version 使该员工已签发的全部会话令牌立即失效。"""
+        now = datetime.now(UTC)
+        async with self._session_factory() as session, session.begin():
+            row = await session.scalar(
+                select(StaffAccount)
+                .where(StaffAccount.id == staff_id)
+                .with_for_update()
+            )
+            if row is None:
+                return
+            row.auth_version = int(row.auth_version) + 1
+            row.updated_at = now
+            await session.flush()
+
     async def change_password(
         self,
         *,

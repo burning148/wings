@@ -939,6 +939,12 @@ async def test_previous_review_id_immutable_revision_chaining_via_http(
                                 "note": "已清除性别、年龄及户籍限制。",
                             },
                             {
+                                "previous_rule_ref": "NAT-DISC-002@v1.0",
+                                "previous_excerpt": "35岁以下本地户籍优先",
+                                "status": "resolved",
+                                "note": "已清除年龄与户籍限制。",
+                            },
+                            {
                                 "previous_rule_ref": "NAT-FEE-001@v1.0",
                                 "previous_excerpt": "需缴纳200元工服押金",
                                 "status": "resolved",
@@ -978,7 +984,7 @@ async def test_previous_review_id_immutable_revision_chaining_via_http(
         assert b3["status"] == ComplianceReviewStatus.COMPLETED.value
         assert b3["verdict"] == ComplianceVerdict.PASS.value
         assert b3["outbound_content"].startswith("【由 AI 智能助手生成】")
-        assert len(b3["previous_violation_checks"]) == 2
+        assert len(b3["previous_violation_checks"]) == 3
         assert all(chk["status"] == "resolved" for chk in b3["previous_violation_checks"])
 
     # 验证前次违规项、拟议裁决与摘要已确定性注入 LLM 上下文！

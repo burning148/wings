@@ -853,3 +853,145 @@ async def test_all_and_worker_roles_register_orphan_run_sweep(
     )
     assert "orphan_run_sweep" in registered_in_worker
 
+
+@pytest.mark.asyncio
+async def test_request_stop_recovers_when_dead_host_refreshes_heartbeat_before_reclaim(
+    t5_db: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    """死宿主分支 _reclaim_dead_run 返回 None 时，仍需复核状态并补发 cancel_requested。"""
+    _, factory = t5_db
+    now = datetime.now(tz=UTC)
+    stale_time = now - timedelta(seconds=120)
+    run_id = "RUN-RACE-HEARTBEAT"
+    thread_id = "WT-RACE-HEARTBEAT"
+
+    async with factory() as session, session.begin():
+        session.add(
+            WorkThread(
+                id=thread_id,
+                category="Copilot",
+                entity_type=None,
+                entity_id=None,
+                owner_staff_id="STAFF-CS-001",
+                assigned_role=None,
+                title="死宿主心跳竞态",
+                subtitle="",
+                status="chatting",
+                risk_level="neutral",
+                created_at=stale_time,
+                updated_at=stale_time,
+            )
+        )
+        session.add(
+            ActiveThreadRunRecord(
+                run_id=run_id,
+                thread_id=thread_id,
+                staff_id="STAFF-CS-001",
+                user_message_id=None,
+                worker_id="other-worker",
+                status="running",
+                cancel_requested=False,
+                metadata_json=None,
+                heartbeat_at=stale_time,
+                reserved_until=None,
+                created_at=stale_time,
+                updated_at=stale_time,
+                finished_at=None,
+            )
+        )
+
+    runtime = PostgresThreadRunRuntime(
+        session_factory=factory,
+        listen_database_url="postgresql://unused",
+        heartbeat_timeout_seconds=30.0,
+        stop_wait_timeout_seconds=0.3,
+    )
+
+    async def _simulate_heartbeat_race(
+        *,
+        run_id: str,
+        thread_id: str,
+        force_stopped: bool = False,
+        on_orphan_reclaimed: Any = None,
+    ) -> None:
+        del thread_id, force_stopped, on_orphan_reclaimed
+        async with factory() as session, session.begin():
+            row = await session.get(ActiveThreadRunRecord, run_id)
+            assert row is not None
+            row.heartbeat_at = datetime.now(tz=UTC)
+        return None
+
+    runtime._reclaim_dead_run = _simulate_heartbeat_race  # type: ignore[method-assign]
+    stopped = await runtime.request_stop(
+        thread_id=thread_id,
+        staff_id="STAFF-CS-001",
+        timeout_seconds=0.2,
+    )
+    assert stopped is True
+
+    async with factory() as session:
+        row = await session.get(ActiveThreadRunRecord, run_id)
+        assert row is not None
+        assert row.cancel_requested is True
+        assert row.status == "cancelling"
+
+
+@pytest.mark.asyncio
+async def test_repeated_concurrent_stop_keeps_finalize_and_cleanup_intact(
+    t5_db: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    """连续两次并发 request_stop 不得打断 shield 收尾，_finish_local_handle 必须执行。"""
+    _, factory = t5_db
+    now = datetime.now(tz=UTC)
+    thread_id = "WT-DOUBLE-STOP"
+    async with factory() as session, session.begin():
+        session.add(
+            WorkThread(
+                id=thread_id,
+                category="Copilot",
+                entity_type=None,
+                entity_id=None,
+                owner_staff_id="STAFF-CS-001",
+                assigned_role=None,
+                title="连续停止防打断",
+                subtitle="",
+                status="chatting",
+                risk_level="neutral",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+
+    runtime = PostgresThreadRunRuntime(
+        session_factory=factory,
+        listen_database_url="postgresql://unused",
+        stop_wait_timeout_seconds=3.0,
+    )
+    started = asyncio.Event()
+
+    async def _cancellable_run(_handle: Any) -> None:
+        started.set()
+        await asyncio.sleep(10.0)
+
+    handle, sub = await runtime.start_run(
+        thread_id=thread_id,
+        staff_id="STAFF-CS-001",
+        user_message_id="MSG-1",
+        coro_factory=_cancellable_run,
+    )
+    await asyncio.wait_for(started.wait(), timeout=2.0)
+
+    r1, r2 = await asyncio.gather(
+        runtime.request_stop(thread_id=thread_id, staff_id="STAFF-CS-001"),
+        runtime.request_stop(thread_id=thread_id, staff_id="STAFF-CS-001"),
+    )
+    assert r1 is True and r2 is True
+    assert handle.finished is True
+    assert handle.completed_event.is_set() is True
+    await sub.close()
+
+    async with factory() as session:
+        row = await session.get(ActiveThreadRunRecord, handle.run_id)
+        assert row is not None
+        assert row.status == "stopped"
+

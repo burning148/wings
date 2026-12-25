@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Info } from "lucide-react";
 import {
   fetchCurrentStaff,
@@ -587,23 +587,50 @@ export function App() {
         setActiveNextCursor(res.data.next_cursor ?? null);
         setActiveHasMore(Boolean(res.data.has_more));
       }
-      // 根据服务端最新运行态同步并回收已结束的后台标记
+      // 根据服务端最新运行态同步并回收已结束的后台标记与运行状态
       const allRows = [
         ...res.data.pending,
         ...(res.data.pinned ?? []),
         ...res.data.recent,
       ];
-      if (backgroundRunningIdsRef.current.size > 0 || allRows.some((r) => r.is_running)) {
+      const hasLocalRunning = Object.values(runStatesRef.current).some((s) => s.isRunning);
+      if (
+        backgroundRunningIdsRef.current.size > 0 ||
+        hasLocalRunning ||
+        allRows.some((r) => r.is_running)
+      ) {
         const nextBg = new Set(backgroundRunningIdsRef.current);
+        const finishedRunIds: string[] = [];
         for (const row of allRows) {
           if (row.is_running) {
             nextBg.add(row.id);
           } else if (!abortControllersRef.current[row.id]) {
             nextBg.delete(row.id);
+            if (runStatesRef.current[row.id]?.isRunning) {
+              finishedRunIds.push(row.id);
+            }
           }
         }
         backgroundRunningIdsRef.current = nextBg;
         setBackgroundRunningIds(Array.from(nextBg));
+        if (finishedRunIds.length > 0) {
+          setRunStatesByThreadId((prev) => {
+            let changed = false;
+            const copy = { ...prev };
+            for (const tid of finishedRunIds) {
+              clearRunSnapshot(tid);
+              if (tid in copy) {
+                delete copy[tid];
+                changed = true;
+              }
+            }
+            if (changed) {
+              runStatesRef.current = copy;
+              return copy;
+            }
+            return prev;
+          });
+        }
       }
       return res.data;
     },
@@ -1403,15 +1430,18 @@ export function App() {
           delete next[threadId];
           return next;
         });
-        setActiveThreadId(confirmedDetail.id);
-        setActiveThread(confirmedDetail);
-        await refreshThreadLists(searchQuery);
+        if (activeThreadIdRef.current === threadId) {
+          activeThreadRef.current = confirmedDetail;
+          setActiveThreadId(confirmedDetail.id);
+          setActiveThread(confirmedDetail);
+        }
+        await refreshThreadLists(searchQueryRef.current);
         showToast("已确认发出并完成存证留痕", "ok");
       } finally {
         setConfirmingThreadId(null);
       }
     },
-    [confirmingThreadId, draftOverrides, forceLogoutWithNotice, refreshThreadLists, searchQuery, showToast],
+    [confirmingThreadId, draftOverrides, forceLogoutWithNotice, refreshThreadLists, showToast],
   );
 
   const handleResolveConfirmCard = useCallback(
@@ -1428,7 +1458,9 @@ export function App() {
         }
         if (!res.ok || !res.data) {
           showToast(res.errorDetail ?? "执行确认操作失败，请重试", "danger");
-          await loadThreadDetail(threadId);
+          if (activeThreadIdRef.current === threadId) {
+            await loadThreadDetail(threadId);
+          }
           return;
         }
 
@@ -1438,9 +1470,12 @@ export function App() {
           delete next[threadId];
           return next;
         });
-        setActiveThreadId(updatedDetail.id);
-        setActiveThread(updatedDetail);
-        await refreshThreadLists(searchQuery);
+        if (activeThreadIdRef.current === threadId) {
+          activeThreadRef.current = updatedDetail;
+          setActiveThreadId(updatedDetail.id);
+          setActiveThread(updatedDetail);
+        }
+        await refreshThreadLists(searchQueryRef.current);
 
         const defaultConfirmToasts: Record<string, string> = {
           escalate: "已升级转交风控审核员，当前工作会话切换为只读跟进",
@@ -1456,7 +1491,7 @@ export function App() {
         setResolvingConfirmId(null);
       }
     },
-    [forceLogoutWithNotice, loadThreadDetail, refreshThreadLists, resolvingConfirmId, searchQuery, showToast],
+    [forceLogoutWithNotice, loadThreadDetail, refreshThreadLists, resolvingConfirmId, showToast],
   );
 
   const handleStopStreaming = useCallback(async () => {
@@ -2013,6 +2048,15 @@ export function App() {
     pushThreadUrl(null);
   }, []);
 
+  const handleCloseSearchModal = useCallback(() => {
+    setSearchModalOpen(false);
+  }, []);
+
+  const searchModalFallbackThreads = useMemo(
+    () => [...pinnedThreads, ...pendingThreads, ...recentThreads],
+    [pinnedThreads, pendingThreads, recentThreads],
+  );
+
   if (staffChecking) {
     return (
       <div className="staff-login-page">
@@ -2199,10 +2243,10 @@ export function App() {
       <ThreadSearchModal
         open={searchModalOpen}
         initialQuery={searchQuery}
-        fallbackThreads={[...pinnedThreads, ...pendingThreads, ...recentThreads]}
-        onClose={() => setSearchModalOpen(false)}
+        fallbackThreads={searchModalFallbackThreads}
+        onClose={handleCloseSearchModal}
         onSelectThread={handleSelectThread}
-        onUnauthorized={() => forceLogoutWithNotice()}
+        onUnauthorized={forceLogoutWithNotice}
       />
 
       {pendingConfirmAction && (

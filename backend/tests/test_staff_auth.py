@@ -272,3 +272,82 @@ async def test_existing_staff_empty_data_scope_stays_empty_after_seed_sync(
     finally:
         async with session_factory() as session, session.begin():
             await session.execute(delete(StaffAccount).where(StaffAccount.id == staff_id))
+
+
+async def test_non_ascii_session_token_returns_401_without_500(
+    auth_test_db: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    """非 ASCII 会话令牌不得触发 UnicodeEncodeError/TypeError 500。"""
+    from wings.api.auth import parse_session_token
+
+    assert parse_session_token("wings_sess.中文载荷.签名", secret="s") is None
+    assert parse_session_token("wings_sess.abc.非ascii", secret="s") is None
+
+    db_url, _ = auth_test_db
+    app = _make_auth_test_app(db_url)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        resp = await client.get(
+            "/api/v1/auth/me",
+            headers={"Authorization": "Bearer wings_sess.abc.def"},
+        )
+        assert resp.status_code == 401
+
+    # 通过原始 ASGI 字节头直传含非 ASCII 字节的 Bearer 会话令牌，确认服务端返回 401
+    status_code = 0
+
+    async def _receive() -> dict[str, object]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def _send(message: dict[str, object]) -> None:
+        nonlocal status_code
+        if message["type"] == "http.response.start":
+            status_code = int(message["status"])  # type: ignore[arg-type]
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": "/api/v1/auth/me",
+        "raw_path": b"/api/v1/auth/me",
+        "query_string": b"",
+        "headers": [(b"host", b"test"), (b"authorization", b"Bearer wings_sess.bad\xe9.sig")],
+    }
+    await app(scope, _receive, _send)
+    assert status_code == 401
+
+
+async def test_logout_revokes_copied_token_via_auth_version(
+    auth_test_db: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    """登出必须递增 auth_version，使此前复制的令牌立即失效返回 401。"""
+    db_url, _ = auth_test_db
+    app = _make_auth_test_app(db_url)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        login_resp = await client.post(
+            "/api/v1/auth/login",
+            json={"account": "lin.xiao@wings-hr.cn", "password": "wings-staff-123"},
+        )
+        assert login_resp.status_code == 200
+        copied_token = login_resp.cookies.get("wings_session")
+        assert copied_token
+
+        logout_resp = await client.post("/api/v1/auth/logout")
+        assert logout_resp.status_code == 200
+
+        # 复用登出前复制的 Bearer Token 或 Cookie 均应被拒绝（401）
+        replay_bearer = await client.get(
+            "/api/v1/auth/me",
+            headers={"Authorization": f"Bearer {copied_token}"},
+        )
+        assert replay_bearer.status_code == 401
+        replay_cookie = await client.get(
+            "/api/v1/auth/me",
+            headers={"Cookie": f"wings_session={copied_token}"},
+        )
+        assert replay_cookie.status_code == 401

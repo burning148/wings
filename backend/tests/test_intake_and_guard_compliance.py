@@ -346,3 +346,66 @@ def test_compliance_post_guardrail_enforces_green_light_redlines_batch_and_pii()
     assert "outbound_pii_redacted" in pii_res.guardrail_reasons
     assert "林清河" not in pii_res.redacted_proposed_reply
     assert "13800001001" not in pii_res.redacted_proposed_reply
+
+    # 6. 前序存在违规时，若模型遗漏 previous_violation_checks 不得自动通过
+    from wings.shared import PreviousViolationCheck
+
+    prev_v = ComplianceViolation(
+        excerpt="限35岁以下",
+        rule_ref="LAW-EMP-AGE-001@v2026.1",
+        severity=RiskLevel.MEDIUM,
+        reason="涉嫌年龄歧视",
+        rewrite_suggestion="删除年龄限制",
+    )
+    omitted_res = evaluate_compliance_post_guardrail(
+        CompliancePostGuardInput(
+            prescreen=low_prescreen,
+            review_type=ComplianceReviewType.JOB_POSTING,
+            llm_risk_level=RiskLevel.LOW,
+            llm_verdict=ComplianceVerdict.PASS,
+            llm_violations=[],
+            llm_citations=[
+                EvidenceCitation(
+                    source_type=EvidenceSourceType.COMPLIANCE_RULE,
+                    record_id="CITY-SH-MINWAGE-001@v2026.1",
+                    verified_facts={"min_hourly_wage_cny": 25.0},
+                )
+            ],
+            proposed_reply="本次复审文案合规。",
+            allowed_evidence_index=allowed,
+            previous_violations=[prev_v],
+            previous_violation_checks=[],
+        )
+    )
+    assert omitted_res.auto_closable is False
+    assert "previous_violations_unresolved" in omitted_res.guardrail_reasons
+    assert "previous_violation_check_incomplete" in omitted_res.guardrail_reasons
+
+    resolved_res = evaluate_compliance_post_guardrail(
+        CompliancePostGuardInput(
+            prescreen=low_prescreen,
+            review_type=ComplianceReviewType.JOB_POSTING,
+            llm_risk_level=RiskLevel.LOW,
+            llm_verdict=ComplianceVerdict.PASS,
+            llm_violations=[],
+            llm_citations=[
+                EvidenceCitation(
+                    source_type=EvidenceSourceType.COMPLIANCE_RULE,
+                    record_id="CITY-SH-MINWAGE-001@v2026.1",
+                    verified_facts={"min_hourly_wage_cny": 25.0},
+                )
+            ],
+            proposed_reply="本次复审文案合规。",
+            allowed_evidence_index=allowed,
+            previous_violations=[prev_v],
+            previous_violation_checks=[
+                PreviousViolationCheck(
+                    previous_rule_ref="LAW-EMP-AGE-001@v2026.1",
+                    previous_excerpt="限35岁以下",
+                    status="resolved",
+                    note="已删除年龄限制表述",
+                )
+            ],
+        )
+    )
+    assert resolved_res.auto_closable is True

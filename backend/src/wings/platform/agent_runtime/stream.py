@@ -37,6 +37,7 @@ class IncrementalJsonStringFieldExtractor:
         self._field_pattern = re.compile(rf'"{re.escape(field_name)}"\s*:\s*"')
         self._state: Literal["searching", "in_value", "done"] = "searching"
         self._buf = ""
+        self._pending_high_surrogate: int | None = None
 
     @property
     def done(self) -> bool:
@@ -61,9 +62,15 @@ class IncrementalJsonStringFieldExtractor:
         idx = 0
         buf = self._buf
         length = len(buf)
+        def _flush_pending_surrogate() -> None:
+            if self._pending_high_surrogate is not None:
+                out.append("\ufffd")
+                self._pending_high_surrogate = None
+
         while idx < length:
             ch = buf[idx]
             if ch == '"':
+                _flush_pending_surrogate()
                 self._buf = ""
                 self._state = "done"
                 return "".join(out)
@@ -76,13 +83,30 @@ class IncrementalJsonStringFieldExtractor:
                         break
                     hex_part = buf[idx + 2 : idx + 6]
                     try:
-                        out.append(chr(int(hex_part, 16)))
-                        idx += 6
-                        continue
+                        code = int(hex_part, 16)
                     except ValueError:
+                        _flush_pending_surrogate()
                         out.append(ch)
                         idx += 1
                         continue
+                    # 合并跨分片拆分的 UTF-16 高低代理对，孤立代理降级为替换字符避免 SSE 编码崩溃
+                    if 0xD800 <= code <= 0xDBFF:
+                        _flush_pending_surrogate()
+                        self._pending_high_surrogate = code
+                    elif 0xDC00 <= code <= 0xDFFF:
+                        if self._pending_high_surrogate is not None:
+                            hi = self._pending_high_surrogate
+                            self._pending_high_surrogate = None
+                            combined = 0x10000 + ((hi - 0xD800) << 10) + (code - 0xDC00)
+                            out.append(chr(combined))
+                        else:
+                            out.append("\ufffd")
+                    else:
+                        _flush_pending_surrogate()
+                        out.append(chr(code))
+                    idx += 6
+                    continue
+                _flush_pending_surrogate()
                 mapped = _SIMPLE_ESCAPES.get(nxt)
                 if mapped is not None:
                     out.append(mapped)
@@ -91,7 +115,9 @@ class IncrementalJsonStringFieldExtractor:
                 out.append(nxt)
                 idx += 2
                 continue
-            out.append(ch)
+            _flush_pending_surrogate()
+            ord_ch = ord(ch)
+            out.append("\ufffd" if 0xD800 <= ord_ch <= 0xDFFF else ch)
             idx += 1
 
         self._buf = buf[idx:]

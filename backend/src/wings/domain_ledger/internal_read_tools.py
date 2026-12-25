@@ -15,7 +15,7 @@ from decimal import Decimal
 from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import and_, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wings.domain_ledger.data_scope import (
@@ -45,6 +45,7 @@ from wings.platform.hitl import ApprovalRequest, DispositionPlan
 from wings.shared import (
     DataScope,
     EvidenceSourceType,
+    EvidenceVerificationStatus,
     resolve_required_permission_for_role,
 )
 
@@ -93,6 +94,11 @@ class InternalHighRiskPendingOverviewInput(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+def _escape_ilike_pattern(value: str) -> str:
+    """转义 ILIKE 通配符，避免用户输入 `%`、`_` 或 `\\` 误放大匹配范围。"""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 async def _find_matching_workers(
     session: AsyncSession,
     query: str,
@@ -112,9 +118,43 @@ async def _find_matching_workers(
             return []
         stmt = stmt.where(worker_scope)
 
+    cleaned = query.strip()
+    if cleaned:
+        q_lower = cleaned.lower()
+        like_pattern = f"%{_escape_ilike_pattern(cleaned)}%"
+        lower_query_lit = func.lower(literal(cleaned))
+        district_short = func.rtrim(Site.district, "区")
+        predicates: list[Any] = [
+            Worker.worker_code.ilike(like_pattern, escape="\\"),
+            Worker.id.ilike(like_pattern, escape="\\"),
+            Worker.real_name.ilike(like_pattern, escape="\\"),
+            Worker.masked_name.ilike(like_pattern, escape="\\"),
+            Worker.primary_city_code.ilike(like_pattern, escape="\\"),
+            Site.site_code.ilike(like_pattern, escape="\\"),
+            Site.name.ilike(like_pattern, escape="\\"),
+            Site.district.ilike(like_pattern, escape="\\"),
+            Site.city_name.ilike(like_pattern, escape="\\"),
+            func.strpos(lower_query_lit, func.lower(Worker.worker_code)) > 0,
+            func.strpos(lower_query_lit, func.lower(Worker.id)) > 0,
+            func.strpos(lower_query_lit, func.lower(Worker.real_name)) > 0,
+            func.strpos(lower_query_lit, func.lower(Site.site_code)) > 0,
+            func.strpos(lower_query_lit, func.lower(Site.name)) > 0,
+            func.strpos(lower_query_lit, func.lower(Site.city_name)) > 0,
+            and_(
+                func.char_length(district_short) >= 2,
+                func.strpos(lower_query_lit, func.lower(district_short)) > 0,
+            ),
+        ]
+        if "上海" in q_lower or q_lower == "sh":
+            predicates.append(Worker.primary_city_code == "SH")
+            predicates.append(Site.city_code == "SH")
+        if "深圳" in q_lower or q_lower == "sz":
+            predicates.append(Worker.primary_city_code == "SZ")
+            predicates.append(Site.city_code == "SZ")
+        stmt = stmt.where(or_(*predicates))
+
     rows = (await session.execute(stmt)).all()
 
-    cleaned = query.strip()
     if not cleaned:
         return [(w, s) for w, s in rows[:limit]]
 
@@ -139,7 +179,8 @@ async def _find_matching_workers(
             score = 85
         elif q_lower in w_real or q_lower in w_code:
             score = 75
-        elif site_opt is not None:
+
+        if score == 0 and site_opt is not None:
             s_code = site_opt.site_code.lower()
             s_name = site_opt.name.lower()
             s_dist = site_opt.district.lower()
@@ -152,12 +193,25 @@ async def _find_matching_workers(
                 len(q_lower) >= 2 and q_lower in s_dist
             ):
                 score = 55
-        elif q_lower in ("sh", "sz", "上海", "深圳") and (
-            q_lower == worker.primary_city_code.lower()
-            or (q_lower == "上海" and worker.primary_city_code == "SH")
-            or (q_lower == "深圳" and worker.primary_city_code == "SZ")
-        ):
-            score = 40
+
+        # 独立判定城市匹配，避免被存在主站点的 elif 分支遮蔽
+        if score == 0:
+            w_city = worker.primary_city_code.lower()
+            s_city = site_opt.city_code.lower() if site_opt is not None else ""
+            s_city_name = site_opt.city_name.lower() if site_opt is not None else ""
+            if (
+                q_lower in (w_city, s_city)
+                or (s_city_name and (q_lower in s_city_name or s_city_name in q_lower))
+                or (
+                    ("上海" in q_lower or q_lower == "sh")
+                    and (w_city == "sh" or s_city == "sh")
+                )
+                or (
+                    ("深圳" in q_lower or q_lower == "sz")
+                    and (w_city == "sz" or s_city == "sz")
+                )
+            ):
+                score = 40
 
         if score > 0:
             scored.append((score, worker, site))
@@ -985,13 +1039,15 @@ async def get_high_risk_pending_overview(
             }
         )
 
-        # 透传待审拟议处置方案中的有效既有证据引证（最多 6 条）
+        # 透传待审拟议处置方案中已核验通过（verified）的既有证据引证（最多 6 条）
         raw_cits: Any = plan.evidence_citations
         if len(evidence_index) < 6 and isinstance(raw_cits, list):
             for raw_cit in cast(list[Any], raw_cits):
                 if not isinstance(raw_cit, dict) or len(evidence_index) >= 6:
                     continue
                 cit_dict = cast(dict[str, Any], raw_cit)
+                if cit_dict.get("verification_status") != EvidenceVerificationStatus.VERIFIED.value:
+                    continue
                 src = cit_dict.get("source_type")
                 rec_id = cit_dict.get("record_id")
                 facts = cit_dict.get("verified_facts")

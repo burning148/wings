@@ -1920,14 +1920,29 @@ class PostgresThreadRunRuntime:
                 raise
             finally:
                 try:
-                    await asyncio.shield(handle.flush_deltas())
+                    flush_task = asyncio.create_task(handle.flush_deltas())
+                    while not flush_task.done():
+                        try:
+                            await asyncio.shield(flush_task)
+                        except asyncio.CancelledError:
+                            continue
+                    await flush_task
                 except Exception:
                     logger.exception("Failed flushing buffered deltas for run %s", handle.run_id)
                 try:
-                    await asyncio.shield(self._finalize_run_record(handle, final_status))
+                    finalize_task = asyncio.create_task(
+                        self._finalize_run_record(handle, final_status)
+                    )
+                    while not finalize_task.done():
+                        try:
+                            await asyncio.shield(finalize_task)
+                        except asyncio.CancelledError:
+                            continue
+                    await finalize_task
                 except Exception:
                     logger.exception("Failed finalizing run record %s", handle.run_id)
-                self._finish_local_handle(handle)
+                finally:
+                    self._finish_local_handle(handle)
 
         try:
             handle.task = asyncio.create_task(_guarded_runner(), name=f"workspace-run-{thread_id}")
@@ -2214,11 +2229,19 @@ class PostgresThreadRunRuntime:
             owner_staff_id = row.staff_id
             original_heartbeat_at = row.heartbeat_at
 
-            row.status = final_reason
-            if is_stopped:
+            if on_orphan_reclaimed is None:
+                row.status = final_reason
+                if is_stopped:
+                    row.cancel_requested = True
+                row.updated_at = now
+                row.finished_at = now
+            else:
+                # 带回调路径先以 cancelling 认领并续新心跳，避免事务外构建快照时订阅者漏收 done
+                row.worker_id = self._worker_id
+                row.status = "cancelling"
                 row.cancel_requested = True
-            row.updated_at = now
-            row.finished_at = now
+                row.heartbeat_at = now
+                row.updated_at = now
 
             event_rows = (
                 (
@@ -2306,30 +2329,84 @@ class PostgresThreadRunRuntime:
                     created_at=now,
                 )
 
-        # 提交认领、消息固化与审计事件后，追加完整终态 done 事件并门铃通知其他订阅者
+            # 无回调路径在同一事务内原子写入终态与 done 事件，避免订阅者在双事务间隙漏收结束帧
+            if on_orphan_reclaimed is None:
+                default_done_payload: dict[str, Any] = {
+                    "type": "done",
+                    "stopped": final_reason == "stopped",
+                    "finish_reason": final_reason,
+                    "thread_id": thread_id,
+                }
+                if final_reason != "stopped":
+                    default_done_payload["interrupted"] = True
+                await self._insert_event_in_tx(
+                    session,
+                    run_id=run_id,
+                    thread_id=thread_id,
+                    event_type="done",
+                    payload=default_done_payload,
+                    now=now,
+                )
+
+        if on_orphan_reclaimed is None:
+            self._waiters.notify(run_id)
+            return final_reason
+
+        # 事务外构建携带最新会话快照的 done 事件，随后与终态切换同事务原子提交
         done_payload: dict[str, Any] | None = None
-        if on_orphan_reclaimed is not None:
+        try:
             with contextlib.suppress(Exception):
                 done_payload = await on_orphan_reclaimed(run_id)
-        if done_payload is None:
-            done_payload = {
-                "type": "done",
-                "stopped": final_reason == "stopped",
-                "finish_reason": final_reason,
-                "thread_id": thread_id,
-            }
-            if final_reason != "stopped":
-                done_payload["interrupted"] = True
-        async with self._session_factory() as session, session.begin():
-            await self._insert_event_in_tx(
-                session,
-                run_id=run_id,
-                thread_id=thread_id,
-                event_type="done",
-                payload=done_payload,
-                now=now,
-            )
-        self._waiters.notify(run_id)
+            if done_payload is None:
+                done_payload = {
+                    "type": "done",
+                    "stopped": final_reason == "stopped",
+                    "finish_reason": final_reason,
+                    "thread_id": thread_id,
+                }
+                if final_reason != "stopped":
+                    done_payload["interrupted"] = True
+            else:
+                done_payload = dict(done_payload)
+                thread_dict = done_payload.get("thread")
+                if isinstance(thread_dict, dict):
+                    normalized_thread = dict(cast(dict[str, Any], thread_dict))
+                    normalized_thread["is_running"] = False
+                    normalized_thread["run_status"] = "idle"
+                    done_payload["thread"] = normalized_thread
+        finally:
+            if done_payload is None:
+                done_payload = {
+                    "type": "done",
+                    "stopped": final_reason == "stopped",
+                    "finish_reason": final_reason,
+                    "thread_id": thread_id,
+                }
+                if final_reason != "stopped":
+                    done_payload["interrupted"] = True
+            async with self._session_factory() as session, session.begin():
+                row_to_close = (
+                    await session.execute(
+                        select(ActiveThreadRunRecord)
+                        .where(ActiveThreadRunRecord.run_id == run_id)
+                        .with_for_update()
+                    )
+                ).scalar_one_or_none()
+                if row_to_close is not None and row_to_close.status in ACTIVE_RUN_STATUSES:
+                    row_to_close.status = final_reason
+                    if is_stopped:
+                        row_to_close.cancel_requested = True
+                    row_to_close.updated_at = now
+                    row_to_close.finished_at = now
+                    await self._insert_event_in_tx(
+                        session,
+                        run_id=run_id,
+                        thread_id=thread_id,
+                        event_type="done",
+                        payload=done_payload,
+                        now=now,
+                    )
+            self._waiters.notify(run_id)
         return final_reason
 
     async def reclaim_orphan_runs(self) -> OrphanSweepReport:
@@ -2472,20 +2549,61 @@ class PostgresThreadRunRuntime:
                 )
 
         if is_dead_host:
-            await self._reclaim_dead_run(
+            reclaimed = await self._reclaim_dead_run(
                 run_id=run_id,
                 thread_id=thread_id,
                 force_stopped=True,
                 on_orphan_reclaimed=on_orphan_reclaimed,
             )
-            # 若被其他并发 stop / 巡检抢先回收，同样视为已终结返回
-            return True
+            if reclaimed is not None:
+                return True
+            # 若回收返回 None，可能是原宿主刚续新心跳或被并发终结，需复核真实状态并补发取消信号
+            recheck_now = self._clock()
+            async with self._session_factory() as session, session.begin():
+                live_row = (
+                    await session.execute(
+                        select(ActiveThreadRunRecord)
+                        .where(ActiveThreadRunRecord.run_id == run_id)
+                        .with_for_update()
+                    )
+                ).scalar_one_or_none()
+                if live_row is None or live_row.status not in ACTIVE_RUN_STATUSES:
+                    return True
+                await session.execute(
+                    update(ActiveThreadRunRecord)
+                    .where(
+                        and_(
+                            ActiveThreadRunRecord.run_id == run_id,
+                            ActiveThreadRunRecord.status.in_(ACTIVE_RUN_STATUSES),
+                        )
+                    )
+                    .values(
+                        cancel_requested=True,
+                        status=case(
+                            (ActiveThreadRunRecord.status == "running", "cancelling"),
+                            else_=ActiveThreadRunRecord.status,
+                        ),
+                        updated_at=recheck_now,
+                    )
+                )
+                await session.execute(
+                    text("SELECT pg_notify(:channel, :payload)"),
+                    {
+                        "channel": RUN_CANCEL_NOTIFY_CHANNEL,
+                        "payload": build_cancel_notify_payload(run_id),
+                    },
+                )
 
         local_handle = self._local_runs_by_id.get(run_id)
         if local_handle is not None and not local_handle.finished:
+            already_stopping = local_handle.stop_requested
             local_handle.stop_requested = True
             local_handle.terminal_status = "stopped"
-            if local_handle.task is not None and not local_handle.task.done():
+            if (
+                not already_stopping
+                and local_handle.task is not None
+                and not local_handle.task.done()
+            ):
                 local_handle.task.cancel()
             try:
                 await asyncio.wait_for(
@@ -2517,13 +2635,15 @@ class PostgresThreadRunRuntime:
                     return True
                 check_cutoff = self._clock() - timedelta(seconds=self._heartbeat_timeout_seconds)
                 if state_row[1] <= check_cutoff:
-                    await self._reclaim_dead_run(
+                    reclaimed = await self._reclaim_dead_run(
                         run_id=run_id,
                         thread_id=thread_id,
                         force_stopped=True,
                         on_orphan_reclaimed=on_orphan_reclaimed,
                     )
-                    return True
+                    if reclaimed is not None:
+                        return True
+                    continue
                 remaining = deadline - asyncio.get_running_loop().time()
                 if remaining <= 0:
                     logger.warning(
@@ -2648,10 +2768,15 @@ class PostgresThreadRunRuntime:
                 if handle.task in pending and not handle.finished
             ]
             for handle in cancelled_handles:
+                already_stopping = handle.stop_requested
                 handle.stop_requested = False
                 handle.draining_cancelled = True
                 handle.terminal_status = "interrupted_by_restart"
-                if handle.task is not None and not handle.task.done():
+                if (
+                    not already_stopping
+                    and handle.task is not None
+                    and not handle.task.done()
+                ):
                     handle.task.cancel()
             try:
                 await asyncio.wait_for(

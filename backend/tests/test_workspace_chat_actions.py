@@ -923,3 +923,63 @@ async def test_guardrails_block_hallucinated_payout_high_risk_amend_and_bad_targ
         )
         assert cp_bad.status_code == 400
 
+
+async def test_deterministic_followup_lookup_uses_dynamic_year_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """追问考勤/结算日期窗口必须随当前年份动态计算，而非写死 2026 年。"""
+    from datetime import date as real_date
+
+    from wings.domain_ledger.tools import ToolEnvelope
+    from wings.verticals.staff_copilot import thread_command
+
+    captured: list[tuple[real_date, real_date]] = []
+
+    class _FakeDateTime(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> _FakeDateTime:
+            return cls(2027, 3, 15, 8, 0, tzinfo=tz or UTC)
+
+    class _StubWorkerTools:
+        def __init__(self, _session: Any, _ctx: Any) -> None:
+            pass
+
+        async def get_worker_shift_attendance(
+            self, *, date_from: real_date, date_to: real_date
+        ) -> ToolEnvelope:
+            captured.append((date_from, date_to))
+            return ToolEnvelope(
+                tool="get_worker_shift_attendance",
+                as_of=_FakeDateTime.now(UTC),
+                data=[],
+                empty_reason=None,
+                evidence_index=[],
+            )
+
+        async def get_worker_payout_breakdown(
+            self, *, date_from: real_date, date_to: real_date
+        ) -> ToolEnvelope:
+            captured.append((date_from, date_to))
+            return ToolEnvelope(
+                tool="get_worker_payout_breakdown",
+                as_of=_FakeDateTime.now(UTC),
+                data=[],
+                empty_reason=None,
+                evidence_index=[],
+            )
+
+    monkeypatch.setattr(thread_command, "datetime", _FakeDateTime)
+    monkeypatch.setattr(thread_command, "WorkerLedgerTools", _StubWorkerTools)
+
+    await thread_command._deterministic_followup_lookup(
+        session=None,  # type: ignore[arg-type]
+        entity_type="Ticket",
+        worker_id="WK-SH-001",
+        client_id=None,
+        settlement_batch_code=None,
+    )
+    assert captured == [
+        (real_date(2026, 1, 1), real_date(2027, 12, 31)),
+        (real_date(2026, 1, 1), real_date(2027, 12, 31)),
+    ]
+

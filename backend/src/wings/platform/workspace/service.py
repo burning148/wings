@@ -892,11 +892,12 @@ class WorkspaceService:
         if self._run_runtime is not None:
             async def _build_orphan_done_event(_run_id: str) -> dict[str, Any]:
                 refreshed = await self.get_thread_detail(staff=staff, thread_id=detail.id)
+                settled = refreshed.model_copy(update={"is_running": False, "run_status": "idle"})
                 return {
                     "type": "done",
                     "stopped": True,
                     "finish_reason": "stopped",
-                    "thread": refreshed.model_dump(mode="json"),
+                    "thread": settled.model_dump(mode="json"),
                 }
 
             await self._run_runtime.request_stop(

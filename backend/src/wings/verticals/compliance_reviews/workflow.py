@@ -703,6 +703,21 @@ async def run_compliance_review_turn(
             proposed_reply = fallback_reply
             has_unresolved_prev = False
 
+        prev_ctx = state.get("previous_review_context")
+        raw_prev_violations = (
+            prev_ctx.get("previous_violations") if isinstance(prev_ctx, Mapping) else None
+        )
+        previous_violations: list[ComplianceViolation] = []
+        malformed_previous_violation = False
+        if isinstance(raw_prev_violations, list):
+            for raw_pv in cast(list[Any], raw_prev_violations):
+                try:
+                    previous_violations.append(ComplianceViolation.model_validate(raw_pv))
+                except Exception:
+                    malformed_previous_violation = True
+        if malformed_previous_violation:
+            has_unresolved_prev = True
+
         allowed_items = [
             AllowedEvidenceItem.model_validate(item)
             for item in state.get("allowed_evidence_index", [])
@@ -723,6 +738,10 @@ async def run_compliance_review_turn(
                 active_employee_overlap_count=int(state.get("active_employee_overlap_count", 0)),
                 settlement_batch_audited=bool(state.get("settlement_batch_audited", False)),
                 has_unresolved_previous_violations=has_unresolved_prev,
+                previous_violations=previous_violations,
+                previous_violation_checks=(
+                    list(draft.previous_violation_checks) if draft is not None else []
+                ),
                 tax_compliance_rules=tax_compliance_rules,
                 known_names=known_names,
                 llm_failure_reason=failure_reason,

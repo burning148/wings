@@ -48,6 +48,11 @@ export function ThreadSearchModal({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const reqSeqRef = useRef(0);
+  const isComposingRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  const onUnauthorizedRef = useRef(onUnauthorized);
+  onCloseRef.current = onClose;
+  onUnauthorizedRef.current = onUnauthorized;
 
   useEffect(() => {
     if (!open) return;
@@ -74,12 +79,25 @@ export function ThreadSearchModal({
     return out.slice(0, 12);
   }, [fallbackThreads]);
 
+  const dedupedFallbackRef = useRef(dedupedFallback);
+  dedupedFallbackRef.current = dedupedFallback;
+
+  useEffect(() => {
+    if (!open || query.trim()) return;
+    setResults(dedupedFallback);
+    setLoading(false);
+    setErrorText(null);
+    setActiveIndex((prev) =>
+      dedupedFallback.length === 0 ? 0 : Math.min(prev, dedupedFallback.length - 1),
+    );
+  }, [open, query, dedupedFallback]);
+
   useEffect(() => {
     if (!open) return;
     const trimmed = query.trim();
     if (!trimmed) {
       reqSeqRef.current += 1;
-      setResults(dedupedFallback);
+      setResults(dedupedFallbackRef.current);
       setLoading(false);
       setErrorText(null);
       setActiveIndex(0);
@@ -98,8 +116,8 @@ export function ThreadSearchModal({
         }
         setLoading(false);
         if (res.status === 401) {
-          onUnauthorized?.();
-          onClose();
+          onUnauthorizedRef.current?.();
+          onCloseRef.current();
           return;
         }
         if (!res.ok || !res.data) {
@@ -126,7 +144,7 @@ export function ThreadSearchModal({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [open, query, dedupedFallback, onClose, onUnauthorized]);
+  }, [open, query]);
 
   useEffect(() => {
     if (!open || !listRef.current) return;
@@ -166,7 +184,17 @@ export function ThreadSearchModal({
             placeholder="搜索会话标题、自定义标题或历史消息正文…"
             aria-label="搜索会话标题或消息正文"
             onChange={(e) => setQuery(e.target.value)}
+            onCompositionStart={() => {
+              isComposingRef.current = true;
+            }}
+            onCompositionEnd={() => {
+              isComposingRef.current = false;
+            }}
             onKeyDown={(e) => {
+              // 忽略中文输入法（IME）组词期间的回车与方向键，防止误触选中
+              if (e.nativeEvent.isComposing || isComposingRef.current || e.keyCode === 229) {
+                return;
+              }
               if (e.key === "Escape") {
                 e.preventDefault();
                 onClose();

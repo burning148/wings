@@ -7,7 +7,12 @@ from collections.abc import Awaitable, Callable
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from wings.api.auth import SESSION_COOKIE_NAME, create_session_token
+from wings.api.auth import (
+    SESSION_COOKIE_NAME,
+    create_session_token,
+    extract_session_token,
+    parse_session_token,
+)
 from wings.api.config import AppSettings
 from wings.api.rate_limit import extract_client_ip
 from wings.platform.rate_limit import RateLimiter
@@ -111,6 +116,7 @@ def build_auth_router(
     settings: AppSettings,
     get_auth_service: Callable[[], StaffAuthService],
     require_staff: Callable[[Request], Awaitable[StaffPrincipal]],
+    get_optional_staff: Callable[[Request], Awaitable[StaffPrincipal | None]] | None = None,
     get_rate_limiter: Callable[[], RateLimiter] | None = None,
 ) -> APIRouter:
     """创建员工账号（StaffAccount）会话登录、资料查询、自主改密与登出路由。"""
@@ -182,12 +188,34 @@ def build_auth_router(
         operation_id="logoutStaffAccount",
         summary="Clear StaffAccount session cookie",
     )
-    async def logout_staff_account(response: Response) -> StaffLogoutResponse:
+    async def logout_staff_account(
+        request: Request,
+        response: Response,
+    ) -> StaffLogoutResponse:
+        # 解析当前有效会话并递增 auth_version，确保已复制令牌同步失效
+        staff: StaffPrincipal | None = None
+        if get_optional_staff is not None:
+            staff = await get_optional_staff(request)
+        else:
+            raw_token = extract_session_token(request)
+            if raw_token is not None:
+                claims = parse_session_token(
+                    raw_token,
+                    secret=settings.effective_session_secret,
+                )
+                if claims is not None:
+                    staff = await get_auth_service().get_active_staff(
+                        str(claims["sub"]),
+                        expected_auth_version=int(claims["av"]),
+                    )
+        if staff is not None:
+            await get_auth_service().revoke_sessions(staff_id=staff.id)
         response.delete_cookie(
             key=SESSION_COOKIE_NAME,
             path="/",
             httponly=True,
             samesite="lax",
+            secure=settings.app_env != "local",
         )
         return StaffLogoutResponse(ok=True)
 

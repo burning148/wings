@@ -134,7 +134,10 @@ def _build_token_dependency(settings: AppSettings) -> Callable[[Request], Awaita
             return
         expected = settings.demo_access_token.get_secret_value().strip()
         presented = _extract_presented_token(request)
-        if presented is None or not hmac.compare_digest(presented, expected):
+        if presented is None or not hmac.compare_digest(
+            presented.encode("utf-8"),
+            expected.encode("utf-8"),
+        ):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Valid DEMO_ACCESS_TOKEN required",
@@ -311,7 +314,7 @@ def create_app(
             await security_audit.record_access_denied(
                 audit_session,
                 actor_staff_id=ctx.staff_account_id,
-                actor_role=(ctx.resolve_actor_role_label() or "")[:32] or None,
+                actor_role=(ctx.resolve_actor_role_label() or "")[:64] or None,
                 resource_type="Tool",
                 resource_id=spec.name,
                 reason=reason,
@@ -728,6 +731,7 @@ def create_app(
             settings=effective_settings,
             get_auth_service=get_auth_service,
             require_staff=require_staff,
+            get_optional_staff=get_optional_staff,
             get_rate_limiter=get_rate_limiter,
         )
     )
