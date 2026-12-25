@@ -1190,9 +1190,7 @@ async def test_64_char_role_code_assigned_and_audited_without_truncation() -> No
                 .where(
                     AuditEventRecord.entity_type == "StaffAccount",
                     AuditEventRecord.entity_id == created_staff_id,
-                    AuditEventRecord.actor_staff_id == created_staff_id
-                    if hasattr(AuditEventRecord, "actor_staff_id")
-                    else AuditEventRecord.actor_role == long_code,
+                    AuditEventRecord.actor_role == long_code,
                 )
                 .limit(1)
             )

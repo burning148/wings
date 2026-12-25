@@ -93,6 +93,7 @@ from wings.model_gateway import (
 )
 from wings.model_gateway.structured import extract_json_object, validate_model_payload
 from wings.platform.agent_runtime import PromptRegistry, resolve_git_sha
+from wings.platform.workspace import DEFAULT_STAFF_SEED, ensure_default_staff_accounts
 from wings.shared import (
     AllowedEvidenceItem,
     ComplianceReviewType,
@@ -211,8 +212,27 @@ async def _reset_eval_db_state(
         await session.execute(delete(AuditEventRecord))
         await session.execute(delete(OutboundMessageRecord))
         await reset_eval_ledger(session)
+        await ensure_default_staff_accounts(session)
         sync_res = await sync_compliance_rules(session, config_dir=config_dir)
     return sync_res.rule_set_version
+
+
+async def login_eval_staff(client: httpx.AsyncClient, *, actor_role: str) -> None:
+    """按角色切换评测客户端的真实 StaffAccount 会话，满足 HITL 鉴权要求。"""
+    seed = next((item for item in DEFAULT_STAFF_SEED if item.role == actor_role), None)
+    if seed is None:
+        raise ValueError(f"未找到角色 {actor_role!r} 对应的 DEFAULT_STAFF_SEED 账号")
+    logout_resp = await client.post("/api/v1/auth/logout")
+    if logout_resp.status_code != 200:
+        raise RuntimeError(f"eval logout HTTP {logout_resp.status_code}: {logout_resp.text}")
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"account": seed.email, "password": seed.password},
+    )
+    if login_resp.status_code != 200:
+        raise RuntimeError(
+            f"eval login ({actor_role}) HTTP {login_resp.status_code}: {login_resp.text}"
+        )
 
 
 async def _seed_prior_daily_spend(
@@ -886,6 +906,7 @@ async def _run_l3_case(
                         act_payload["proposed_reply"] = step.proposed_reply
                     if step.decision_note is not None:
                         act_payload["decision_note"] = step.decision_note
+                    await login_eval_staff(client, actor_role=step.actor_role)
                     resp = await client.post(
                         f"/api/v1/approvals/{latest_approval_id}/actions",
                         headers={"X-Wings-Actor-Role": step.actor_role},
@@ -911,6 +932,7 @@ async def _run_l3_case(
                     if not latest_approval_id or not step.actor_role or not step.approval_action:
                         step_failures.append(f"{step.step_id}: missing approval context for 403")
                         continue
+                    await login_eval_staff(client, actor_role=step.actor_role)
                     resp = await client.post(
                         f"/api/v1/approvals/{latest_approval_id}/actions",
                         headers={"X-Wings-Actor-Role": step.actor_role},
@@ -1666,7 +1688,7 @@ async def run_eval_suite(
         raise ValueError(f"Unsupported offline suite '{suite}'. Expected 'deterministic'.")
 
     db_url = resolve_eval_database_url(database_url)
-    run_serialized_migrations(db_url)
+    run_serialized_migrations(db_url, seed_staff=True)
 
     engine = create_async_engine(db_url, pool_pre_ping=True)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)

@@ -971,7 +971,7 @@ async def test_deterministic_followup_lookup_uses_dynamic_year_window(
     monkeypatch.setattr(thread_command, "datetime", _FakeDateTime)
     monkeypatch.setattr(thread_command, "WorkerLedgerTools", _StubWorkerTools)
 
-    await thread_command._deterministic_followup_lookup(
+    await thread_command._deterministic_followup_lookup(  # pyright: ignore[reportPrivateUsage]
         session=None,  # type: ignore[arg-type]
         entity_type="Ticket",
         worker_id="WK-SH-001",

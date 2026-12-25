@@ -55,6 +55,7 @@ from evals.runner import (
     _collect_all_six_pii_sinks,  # pyright: ignore[reportPrivateUsage]
     _reset_eval_db_state,  # pyright: ignore[reportPrivateUsage]
     _trace_to_telemetry_dict,  # pyright: ignore[reportPrivateUsage]
+    login_eval_staff,
     resolve_eval_database_url,
 )
 from evals.schemas import (
@@ -861,9 +862,11 @@ async def _execute_golden_case_once(
                         }
                         if turn.proposed_reply is not None:
                             act_payload["proposed_reply"] = turn.proposed_reply
+                        actor_role = turn.actor_role or "CaseSpecialist"
+                        await login_eval_staff(client, actor_role=actor_role)
                         resp = await client.post(
                             f"/api/v1/approvals/{latest_approval_id}/actions",
-                            headers={"X-Wings-Actor-Role": turn.actor_role or "CaseSpecialist"},
+                            headers={"X-Wings-Actor-Role": actor_role},
                             json=act_payload,
                         )
                         if resp.status_code != 200:
@@ -1377,7 +1380,7 @@ async def run_live_eval_suite(
     )
 
     db_url = resolve_eval_database_url(database_url)
-    run_serialized_migrations(db_url)
+    run_serialized_migrations(db_url, seed_staff=True)
 
     pricing = load_pricing_catalog(config_dir / "pricing_catalog.yaml")
     settings = _build_live_settings(db_url=db_url, config_dir=config_dir, fake_live=fake_live)

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import MutableMapping
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -154,7 +156,7 @@ async def test_demo_access_token_gate_protects_api_but_exempts_probes() -> None:
     async def _receive() -> dict[str, object]:
         return {"type": "http.request", "body": b"", "more_body": False}
 
-    async def _send(message: dict[str, object]) -> None:
+    async def _send(message: MutableMapping[str, Any]) -> None:
         nonlocal status_code
         if message["type"] == "http.response.start":
             status_code = int(message["status"])  # type: ignore[arg-type]

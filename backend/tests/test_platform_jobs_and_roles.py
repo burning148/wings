@@ -789,7 +789,9 @@ async def test_lease_loss_cancels_running_handler_without_overwriting_status(
     claimed = await queue.claim_jobs(worker_id="worker-old", batch_size=1)
     assert len(claimed) == 1
 
-    exec_task = asyncio.create_task(queue._execute_job(claimed[0], worker_id="worker-old"))
+    exec_task = asyncio.create_task(
+        queue._execute_job(claimed[0], worker_id="worker-old")  # pyright: ignore[reportPrivateUsage]
+    )
     await asyncio.wait_for(started.wait(), timeout=2.0)
 
     # 模拟另一 Worker 抢占了租约，使 worker-old 心跳续租返回 False

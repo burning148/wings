@@ -582,8 +582,11 @@ class BackgroundJobQueue:
             nonlocal lease_lost
             lease_lost = True
 
-        handler_task = asyncio.create_task(
-            handler(job),
+        async def _run_handler() -> None:
+            await handler(job)
+
+        handler_task: asyncio.Task[None] = asyncio.create_task(
+            _run_handler(),
             name=f"job-handler-{job.id}",
         )
         heartbeat_task = asyncio.create_task(
