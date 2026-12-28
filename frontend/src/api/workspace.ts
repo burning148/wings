@@ -4,7 +4,6 @@ import {
   consumeSseStream,
   extractProgressMeta,
   type ProgressMeta,
-  type SseEventEnvelope,
 } from "./sse";
 
 export type WorkThreadSummary = components["schemas"]["WorkThreadSummary"];
@@ -216,215 +215,71 @@ export async function confirmThreadAction(
   };
 }
 
-export interface ThreadStreamHandlers {
-  onEventId?: (eventId: string) => void;
-  onProgress?: (text: string, meta?: ProgressMeta) => void;
-  onDelta?: (chunk: string) => void;
-  onDone?: (thread: WorkThreadDetail) => void;
-  onError?: (message: string) => void;
-  onUnauthorized?: () => void;
-  signal?: AbortSignal;
+export type WorkThreadStreamSource =
+  | { kind: "new" }
+  | { kind: "copilot" | "command" | "resume" | "progress"; threadId: string };
+
+export type WorkThreadStreamEvent =
+  | { type: "created"; threadId: string; title: string }
+  | { type: "progress"; text: string; meta: ProgressMeta }
+  | { type: "delta"; text: string }
+  | { type: "done"; thread: WorkThreadDetail; draft: CopilotDraftPayload | null; finishReason?: TraceFinishReason }
+  | { type: "error"; message: string };
+
+interface WorkThreadStreamOptions {
+  content?: string;
+  cursor?: string;
+  signal: AbortSignal;
+  onEvent: (event: WorkThreadStreamEvent, cursor?: string) => void;
+  onError: (message: string, status?: number) => void;
 }
 
-interface WorkspaceSseDispatchHandlers {
-  onProgress?: (text: string, meta?: ProgressMeta) => void;
-  onDelta?: (chunk: string) => void;
-  onDone?: (
-    thread: WorkThreadDetail,
-    copilotDraft: CopilotDraftPayload | null,
-    stopped: boolean,
-    finishReason?: TraceFinishReason,
-  ) => void;
-  onError?: (message: string) => void;
-}
-
-function normalizeTraceFinishReason(raw: unknown, stoppedFlag: unknown): TraceFinishReason | undefined {
-  if (
-    raw === "completed" ||
-    raw === "stopped" ||
-    raw === "interrupted_by_restart" ||
-    raw === "worker_crashed"
-  ) {
-    return raw;
-  }
-  if (stoppedFlag) {
-    return "stopped";
-  }
-  return undefined;
-}
-
-function dispatchWorkspaceSseEvent(
-  evt: SseEventEnvelope,
-  handlers: WorkspaceSseDispatchHandlers,
-): boolean {
-  if (evt.type === "progress" && typeof evt.text === "string") {
-    handlers.onProgress?.(evt.text, extractProgressMeta(evt));
-    return false;
-  }
-  if (evt.type === "delta" && typeof evt.text === "string") {
-    handlers.onDelta?.(evt.text);
-    return false;
-  }
-  if (evt.type === "done" && evt.thread && typeof evt.thread === "object") {
-    const draft =
-      evt.copilot_draft && typeof evt.copilot_draft === "object"
-        ? (evt.copilot_draft as CopilotDraftPayload)
-        : null;
-    const finishReason = normalizeTraceFinishReason(evt.finish_reason, evt.stopped);
-    const isStopped = Boolean(evt.stopped) || finishReason === "stopped";
-    handlers.onDone?.(evt.thread as WorkThreadDetail, draft, isStopped, finishReason);
-    return true;
-  }
-  if (evt.type === "error" && typeof evt.message === "string") {
-    handlers.onError?.(evt.message);
-  }
-  return false;
-}
-
-export async function streamThreadMessage(
-  threadId: string,
-  content: string,
-  handlers: ThreadStreamHandlers,
-): Promise<boolean> {
-  let receivedDone = false;
-  await consumeSseStream({
-    url: `/api/v1/workspace/threads/${encodeURIComponent(threadId)}/messages/stream`,
-    method: "POST",
-    body: { content },
-    signal: handlers.signal,
-    onUnauthorized: handlers.onUnauthorized,
-    onError: handlers.onError,
-    onEvent: (evt, eventId) => {
-      if (eventId) {
-        handlers.onEventId?.(eventId);
-      }
-      if (
-        dispatchWorkspaceSseEvent(evt, {
-          onProgress: handlers.onProgress,
-          onDelta: handlers.onDelta,
-          onDone: (thread) => handlers.onDone?.(thread),
-          onError: handlers.onError,
-        })
-      ) {
-        receivedDone = true;
+export function openWorkThreadStream(source: WorkThreadStreamSource, options: WorkThreadStreamOptions) {
+  const root = "/api/v1/workspace";
+  const id = source.kind === "new" ? "" : encodeURIComponent(source.threadId);
+  const thread = `${root}/threads/${id}`;
+  const urls = {
+    new: `${root}/threads/messages/stream`,
+    copilot: `${root}/copilot/${id}/messages/stream`,
+    command: `${thread}/messages/stream`,
+    resume: `${thread}/run/stream`,
+    progress: `${thread}/stream`,
+  };
+  return consumeSseStream({
+    url: urls[source.kind],
+    method: source.kind === "resume" || source.kind === "progress" ? "GET" : "POST",
+    body: { content: options.content },
+    lastEventId: options.cursor,
+    signal: options.signal,
+    onError: options.onError,
+    onUnauthorized: () => options.onError("会话已失效，请重新登录", 401),
+    onEvent: (event, cursor) => {
+      if (event.type === "thread_created" && typeof event.thread_id === "string" && typeof event.title === "string") {
+        options.onEvent({ type: "created", threadId: event.thread_id, title: event.title }, cursor);
+      } else if (event.type === "progress" && typeof event.text === "string") {
+        options.onEvent({ type: "progress", text: event.text, meta: extractProgressMeta(event) }, cursor);
+      } else if (event.type === "delta" && typeof event.text === "string") {
+        options.onEvent({ type: "delta", text: event.text }, cursor);
+      } else if (event.type === "done" && event.thread && typeof event.thread === "object") {
+        const reason = event.finish_reason;
+        const finishReason =
+          reason === "completed" || reason === "stopped" ||
+          reason === "interrupted_by_restart" || reason === "worker_crashed"
+            ? reason
+            : event.stopped ? "stopped" : undefined;
+        options.onEvent({
+          type: "done",
+          thread: event.thread as WorkThreadDetail,
+          draft: event.copilot_draft && typeof event.copilot_draft === "object"
+            ? event.copilot_draft as CopilotDraftPayload
+            : null,
+          finishReason,
+        }, cursor);
+      } else if (event.type === "error" && typeof event.message === "string") {
+        options.onEvent({ type: "error", message: event.message }, cursor);
       }
     },
   });
-  return receivedDone;
-}
-
-export interface NewThreadStreamHandlers {
-  onEventId?: (eventId: string) => void;
-  onThreadCreated?: (info: { threadId: string; title: string }) => void;
-  onProgress?: (text: string, meta?: ProgressMeta) => void;
-  onDelta?: (chunk: string) => void;
-  onDone?: (thread: WorkThreadDetail, copilotDraft: CopilotDraftPayload | null) => void;
-  onError?: (message: string) => void;
-  onUnauthorized?: () => void;
-  signal?: AbortSignal;
-}
-
-export async function streamNewThreadMessage(
-  content: string,
-  handlers: NewThreadStreamHandlers,
-): Promise<boolean> {
-  let receivedDone = false;
-  await consumeSseStream({
-    url: "/api/v1/workspace/threads/messages/stream",
-    method: "POST",
-    body: { content },
-    signal: handlers.signal,
-    onUnauthorized: handlers.onUnauthorized,
-    onError: handlers.onError,
-    onEvent: (evt, eventId) => {
-      if (eventId) {
-        handlers.onEventId?.(eventId);
-      }
-      if (
-        evt.type === "thread_created" &&
-        typeof evt.thread_id === "string" &&
-        typeof evt.title === "string"
-      ) {
-        handlers.onThreadCreated?.({
-          threadId: evt.thread_id,
-          title: evt.title,
-        });
-        return;
-      }
-      if (
-        dispatchWorkspaceSseEvent(evt, {
-          onProgress: handlers.onProgress,
-          onDelta: handlers.onDelta,
-          onDone: (thread, draft) => handlers.onDone?.(thread, draft),
-          onError: handlers.onError,
-        })
-      ) {
-        receivedDone = true;
-      }
-    },
-  });
-  return receivedDone;
-}
-
-export async function consumeThreadProgress(
-  threadId: string,
-  handlers: ThreadStreamHandlers,
-): Promise<void> {
-  await consumeSseStream({
-    url: `/api/v1/workspace/threads/${encodeURIComponent(threadId)}/stream`,
-    method: "GET",
-    signal: handlers.signal,
-    onUnauthorized: handlers.onUnauthorized,
-    onError: handlers.onError,
-    onEvent: (evt) => {
-      dispatchWorkspaceSseEvent(evt, {
-        onProgress: handlers.onProgress,
-        onDelta: handlers.onDelta,
-        onDone: (thread) => handlers.onDone?.(thread),
-        onError: handlers.onError,
-      });
-    },
-  });
-}
-
-export interface ReconnectRunStreamHandlers {
-  lastEventId?: string | null;
-  onEventId?: (eventId: string) => void;
-  onProgress?: (text: string, meta?: ProgressMeta) => void;
-  onDelta?: (chunk: string) => void;
-  onDone?: (
-    thread: WorkThreadDetail,
-    copilotDraft: CopilotDraftPayload | null,
-    stopped: boolean,
-    finishReason?: TraceFinishReason,
-  ) => void;
-  onError?: (message: string, status?: number) => void;
-  onUnauthorized?: () => void;
-  signal?: AbortSignal;
-}
-
-export async function reconnectThreadRunStream(
-  threadId: string,
-  handlers: ReconnectRunStreamHandlers,
-): Promise<boolean> {
-  let receivedDone = false;
-  await consumeSseStream({
-    url: `/api/v1/workspace/threads/${encodeURIComponent(threadId)}/run/stream`,
-    method: "GET",
-    lastEventId: handlers.lastEventId,
-    signal: handlers.signal,
-    onUnauthorized: handlers.onUnauthorized,
-    onError: (msg, status) => handlers.onError?.(msg, status),
-    onEvent: (evt, eventId) => {
-      if (eventId) {
-        handlers.onEventId?.(eventId);
-      }
-      if (dispatchWorkspaceSseEvent(evt, handlers)) {
-        receivedDone = true;
-      }
-    },
-  });
-  return receivedDone;
 }
 
 export async function stopThreadRun(threadId: string): Promise<ApiResult<WorkThreadDetail>> {

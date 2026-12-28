@@ -45,6 +45,8 @@ interface WorkspaceCanvasProps {
   sendingMessage?: boolean;
   isStopping?: boolean;
   pendingDraftMessage?: WorkThreadMessageView | null;
+  runDisconnected?: boolean;
+  onReconnectRun?: () => void;
   onStopStreaming?: () => void;
   onOpenMobileSidebar: () => void;
   onToggleEvidence: (threadId: string) => void;
@@ -77,6 +79,8 @@ export function WorkspaceCanvas({
   sendingMessage = false,
   isStopping = false,
   pendingDraftMessage = null,
+  runDisconnected = false,
+  onReconnectRun,
   onStopStreaming,
   onOpenMobileSidebar,
   onToggleEvidence,
@@ -588,7 +592,15 @@ export function WorkspaceCanvas({
           )}
 
           <div className="ws-composer-wrap">
-            {sendingMessage && effectiveStopping && (
+            {sendingMessage && runDisconnected && (
+              <div className="ws-stopping-banner" role="status">
+                <span>连接已断开，已保留当前进度</span>
+                <button className="ws-reconnect-button" type="button" onClick={onReconnectRun}>
+                  重连
+                </button>
+              </div>
+            )}
+            {sendingMessage && effectiveStopping && !runDisconnected && (
               <div className="ws-stopping-banner" data-testid="workspace-stopping-banner">
                 <span>正在停止…，正在等待后台收尾并保存当前进度</span>
               </div>

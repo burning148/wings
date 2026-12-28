@@ -569,6 +569,13 @@
   flex-shrink: 0;
 }
 
+.ws-reconnect-button {
+  margin-inline-start: 0.75rem;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .ws-stopping-banner {
   margin: 0 auto 8px;
   max-width: 780px;

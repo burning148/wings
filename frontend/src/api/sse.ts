@@ -131,12 +131,15 @@ export async function consumeSseStream(options: ConsumeSseOptions): Promise<bool
     if (!jsonText) {
       return;
     }
+    let evt: SseEventEnvelope;
     try {
-      const evt = JSON.parse(jsonText) as SseEventEnvelope;
-      options.onEvent(evt, frameId);
+      evt = JSON.parse(jsonText) as SseEventEnvelope;
     } catch {
       // 忽略不完整的 SSE 数据片段
+      return;
     }
+    if (!evt || typeof evt !== "object") return;
+    options.onEvent(evt, frameId);
   };
 
   try {

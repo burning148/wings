@@ -1244,6 +1244,15 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
                   return;
                 }
                 if (lastId === "RUN-E2E-CUR:3") {
+                  // 重复帧确认运行归属，刷新后的客户端应恢复原快照且不重复应用。
+                  ctrl.enqueue(
+                    enc.encode(
+                      `id: RUN-E2E-CUR:3\ndata: ${JSON.stringify({
+                        type: "delta",
+                        text: "第二段增量正文。",
+                      })}\n\n`,
+                    ),
+                  );
                   await sleep(15000);
                   try {
                     ctrl.close();

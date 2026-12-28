@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AlertCircle, CheckCircle2, Info } from "lucide-react";
 import {
   fetchCurrentStaff,
@@ -9,23 +9,17 @@ import {
   type StaffAccountProfile,
 } from "./api/auth";
 import { setAuthEventHandlers } from "./api/client";
-import { streamCopilotMessage, type CopilotDraftPayload } from "./api/copilot";
-import type { AgentTraceStep, ProgressMeta } from "./api/sse";
+import type { CopilotDraftPayload } from "./api/copilot";
+import type { AgentTraceStep } from "./api/sse";
 import {
   confirmThreadAction,
   confirmWorkspaceThread,
-  consumeThreadProgress,
   fetchWorkspaceThreadDetail,
   fetchWorkspaceThreads,
-  reconnectThreadRunStream,
-  stopThreadRun,
-  streamNewThreadMessage,
-  streamThreadMessage,
   updateThreadViewState,
   type ThreadListView,
   type WorkThreadDetail,
   type WorkThreadMessageView,
-  type WorkThreadRunStatus,
   type WorkThreadSummary,
   type WorkspaceActionConfirm,
 } from "./api/workspace";
@@ -44,6 +38,7 @@ import {
   replaceThreadUrl,
   type AdminSection,
 } from "./utils/threadRoute";
+import { WorkThreadRuns } from "./workspace/threadRuns";
 import "./App.css";
 
 interface ToastMessage {
@@ -57,141 +52,6 @@ interface ToastMessage {
 interface PendingThreadConfirmAction {
   thread: WorkThreadSummary;
   kind: "archive" | "delete";
-}
-
-interface ThreadRunState {
-  isRunning: boolean;
-  isStopping?: boolean;
-  lastEventId?: string | null;
-  steps: AgentTraceStep[];
-  startedAt: number;
-  elapsedSeconds: number;
-  streamingText: string;
-  hasDeltaStarted: boolean;
-  optimisticUserMessage?: WorkThreadMessageView | null;
-}
-
-const LAZY_RUN_KEY = "__pending_new__";
-const RUN_SNAPSHOT_STORAGE_KEY = "wings_active_run_snapshots_v1";
-const RECONNECT_RETRY_DELAYS_MS: readonly number[] = [300, 800, 1500];
-
-interface PersistedRunSnapshot {
-  lastEventId: string;
-  steps: AgentTraceStep[];
-  streamingText: string;
-  hasDeltaStarted: boolean;
-  startedAt: number;
-  isStopping?: boolean;
-}
-
-function readAllRunSnapshots(): Record<string, PersistedRunSnapshot> {
-  if (typeof window === "undefined") return {};
-  try {
-    const raw = window.sessionStorage.getItem(RUN_SNAPSHOT_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    return parsed && typeof parsed === "object"
-      ? (parsed as Record<string, PersistedRunSnapshot>)
-      : {};
-  } catch {
-    return {};
-  }
-}
-
-function loadRunSnapshot(threadId: string): PersistedRunSnapshot | null {
-  const snap = readAllRunSnapshots()[threadId];
-  if (!snap || typeof snap.lastEventId !== "string" || !snap.lastEventId.trim()) {
-    return null;
-  }
-  return snap;
-}
-
-function saveRunSnapshot(threadId: string, state: ThreadRunState): void {
-  if (typeof window === "undefined" || threadId === LAZY_RUN_KEY || !state.lastEventId) {
-    return;
-  }
-  try {
-    const all = readAllRunSnapshots();
-    all[threadId] = {
-      lastEventId: state.lastEventId,
-      steps: state.steps,
-      streamingText: state.streamingText,
-      hasDeltaStarted: state.hasDeltaStarted,
-      startedAt: state.startedAt,
-      isStopping: Boolean(state.isStopping),
-    };
-    window.sessionStorage.setItem(RUN_SNAPSHOT_STORAGE_KEY, JSON.stringify(all));
-  } catch {
-    // 忽略隐私模式下 sessionStorage 配额异常
-  }
-}
-
-function clearRunSnapshot(threadId: string): void {
-  if (typeof window === "undefined" || threadId === LAZY_RUN_KEY) {
-    return;
-  }
-  try {
-    const all = readAllRunSnapshots();
-    if (!(threadId in all)) return;
-    delete all[threadId];
-    if (Object.keys(all).length === 0) {
-      window.sessionStorage.removeItem(RUN_SNAPSHOT_STORAGE_KEY);
-    } else {
-      window.sessionStorage.setItem(RUN_SNAPSHOT_STORAGE_KEY, JSON.stringify(all));
-    }
-  } catch {
-    // 忽略异常
-  }
-}
-
-function clearAllRunSnapshots(): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.sessionStorage.removeItem(RUN_SNAPSHOT_STORAGE_KEY);
-  } catch {
-    // 忽略异常
-  }
-}
-
-function upsertStepIntoList(
-  prev: AgentTraceStep[],
-  text: string,
-  meta?: ProgressMeta,
-): AgentTraceStep[] {
-  const id = meta?.stepId ?? `step-${text}`;
-  const status = meta?.status ?? "running";
-  const kind = meta?.kind ?? "thinking";
-  const next = prev.map((step) => {
-    if (step.id === id) {
-      return {
-        ...step,
-        label: text,
-        status,
-        kind,
-        detail: meta?.detail ?? step.detail,
-      };
-    }
-    if (status === "running" && step.status === "running" && step.kind !== "tool") {
-      return { ...step, status: "done" as const };
-    }
-    return step;
-  });
-  if (!next.some((s) => s.id === id)) {
-    next.push({ id, label: text, status, kind, detail: meta?.detail });
-  }
-  return next;
-}
-
-function markStepsDoneInList(prev: AgentTraceStep[]): AgentTraceStep[] {
-  let changed = false;
-  const next = prev.map((step) => {
-    if (step.status === "running") {
-      changed = true;
-      return { ...step, status: "done" as const };
-    }
-    return step;
-  });
-  return changed ? next : prev;
 }
 
 const SESSION_EXPIRED_NOTICE = "会话已失效或账号已被停用，请重新登录";
@@ -236,13 +96,19 @@ export function App() {
   const [confirmingThreadId, setConfirmingThreadId] = useState<string | null>(null);
   const [resolvingConfirmId, setResolvingConfirmId] = useState<string | null>(null);
 
-  // 按 thread_id 管理多会话后台并行运行态与本地 SSE 订阅
-  const [runStatesByThreadId, setRunStatesByThreadId] = useState<Record<string, ThreadRunState>>({});
-  const runStatesRef = useRef<Record<string, ThreadRunState>>({});
-  const [backgroundRunningIds, setBackgroundRunningIds] = useState<string[]>([]);
-  const backgroundRunningIdsRef = useRef<Set<string>>(new Set());
-  const abortControllersRef = useRef<Record<string, AbortController>>({});
-  const stoppingThreadIdsRef = useRef<Set<string>>(new Set());
+  const [threadRuns] = useState(() => new WorkThreadRuns());
+  const runViews = useSyncExternalStore(threadRuns.subscribe, threadRuns.getSnapshot);
+  const activeRun = threadRuns.activeView(runViews, activeThreadId);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  useEffect(() => {
+    const startedAt = activeRun?.startedAt;
+    if (startedAt === undefined) return;
+    const tick = () => setElapsedSeconds(Math.max(0, (Date.now() - startedAt) / 1000));
+    tick();
+    const timer = window.setInterval(tick, 100);
+    return () => window.clearInterval(timer);
+  }, [activeRun?.startedAt]);
+
   const [completedTracesByMsgId, setCompletedTracesByMsgId] = useState<
     Record<string, { steps: AgentTraceStep[]; elapsedSeconds: number }>
   >({});
@@ -268,7 +134,6 @@ export function App() {
   activeThreadIdRef.current = activeThreadId;
   activeThreadRef.current = activeThread;
   searchQueryRef.current = searchQuery;
-  runStatesRef.current = runStatesByThreadId;
 
   const showToast = useCallback(
     (
@@ -370,100 +235,6 @@ export function App() {
     [clearAutoTitleTimers],
   );
 
-  const patchSummaryRunning = useCallback(
-    (threadId: string, running: boolean, nextRunStatus?: WorkThreadRunStatus) => {
-      const resolvedStatus: WorkThreadRunStatus =
-        nextRunStatus ?? (running ? "running" : "idle");
-      const patch = (row: WorkThreadSummary) =>
-        row.id === threadId &&
-        (Boolean(row.is_running) !== running || (row.run_status ?? "idle") !== resolvedStatus)
-          ? { ...row, is_running: running, run_status: resolvedStatus }
-          : row;
-      setPendingThreads((prev) => prev.map(patch));
-      setPinnedThreads((prev) => prev.map(patch));
-      setRecentThreads((prev) => prev.map(patch));
-      setArchivedThreads((prev) => prev.map(patch));
-      setActiveThread((prev) =>
-        prev &&
-        prev.id === threadId &&
-        (Boolean(prev.is_running) !== running || (prev.run_status ?? "idle") !== resolvedStatus)
-          ? { ...prev, is_running: running, run_status: resolvedStatus }
-          : prev,
-      );
-    },
-    [],
-  );
-
-  const setBackgroundRunning = useCallback(
-    (threadId: string, running: boolean, nextRunStatus?: WorkThreadRunStatus) => {
-      if (threadId === LAZY_RUN_KEY) {
-        return;
-      }
-      const next = new Set(backgroundRunningIdsRef.current);
-      if (running) {
-        next.add(threadId);
-      } else {
-        next.delete(threadId);
-      }
-      backgroundRunningIdsRef.current = next;
-      setBackgroundRunningIds(Array.from(next));
-      patchSummaryRunning(threadId, running, nextRunStatus);
-    },
-    [patchSummaryRunning],
-  );
-
-  const updateRunState = useCallback(
-    (threadId: string, updater: (prev: ThreadRunState | undefined) => ThreadRunState | null) => {
-      setRunStatesByThreadId((prev) => {
-        const nextVal = updater(prev[threadId]);
-        if (nextVal === null) {
-          clearRunSnapshot(threadId);
-          if (!(threadId in prev)) {
-            return prev;
-          }
-          const copy = { ...prev };
-          delete copy[threadId];
-          runStatesRef.current = copy;
-          return copy;
-        }
-        if (nextVal.lastEventId) {
-          saveRunSnapshot(threadId, nextVal);
-        }
-        const copy = { ...prev, [threadId]: nextVal };
-        runStatesRef.current = copy;
-        return copy;
-      });
-    },
-    [],
-  );
-
-  const detachLocalStreams = useCallback(
-    (keepBackgroundIndicator = true) => {
-      const entries = Object.entries(abortControllersRef.current);
-      abortControllersRef.current = {};
-      for (const [tid, controller] of entries) {
-        if (keepBackgroundIndicator && runStatesRef.current[tid]?.isRunning && tid !== LAZY_RUN_KEY) {
-          setBackgroundRunning(tid, true);
-        }
-        controller.abort();
-      }
-    },
-    [setBackgroundRunning],
-  );
-
-  const releaseStreamController = useCallback((threadId: string, controller: AbortController) => {
-    if (abortControllersRef.current[threadId] === controller) {
-      delete abortControllersRef.current[threadId];
-    }
-  }, []);
-
-  const clearRunState = useCallback(
-    (threadId: string) => {
-      updateRunState(threadId, () => null);
-    },
-    [updateRunState],
-  );
-
   const sidebarViewRef = useRef<ThreadListView>(sidebarView);
   sidebarViewRef.current = sidebarView;
   const listReqSeqRef = useRef(0);
@@ -473,13 +244,7 @@ export function App() {
   const resetWorkspaceClientState = useCallback(() => {
     detailSeqRef.current += 1;
     listReqSeqRef.current += 1;
-    detachLocalStreams(false);
-    stoppingThreadIdsRef.current.clear();
-    backgroundRunningIdsRef.current.clear();
-    setBackgroundRunningIds([]);
-    runStatesRef.current = {};
-    setRunStatesByThreadId({});
-    clearAllRunSnapshots();
+    threadRuns.clearAccount();
     clearAutoTitleTimers();
     manuallyRenamedIdsRef.current.clear();
     setPendingThreads([]);
@@ -512,7 +277,7 @@ export function App() {
     setCompletedTracesByMsgId({});
     setExpandedEvidenceIds({});
     replaceThreadUrl(null);
-  }, [clearAutoTitleTimers, detachLocalStreams]);
+  }, [clearAutoTitleTimers, threadRuns]);
 
   // 全局会话失效（401）与强制改密（403 password_change_required）处理
   const forceLogoutWithNotice = useCallback(
@@ -587,54 +352,10 @@ export function App() {
         setActiveNextCursor(res.data.next_cursor ?? null);
         setActiveHasMore(Boolean(res.data.has_more));
       }
-      // 根据服务端最新运行态同步并回收已结束的后台标记与运行状态
-      const allRows = [
-        ...res.data.pending,
-        ...(res.data.pinned ?? []),
-        ...res.data.recent,
-      ];
-      const hasLocalRunning = Object.values(runStatesRef.current).some((s) => s.isRunning);
-      if (
-        backgroundRunningIdsRef.current.size > 0 ||
-        hasLocalRunning ||
-        allRows.some((r) => r.is_running)
-      ) {
-        const nextBg = new Set(backgroundRunningIdsRef.current);
-        const finishedRunIds: string[] = [];
-        for (const row of allRows) {
-          if (row.is_running) {
-            nextBg.add(row.id);
-          } else if (!abortControllersRef.current[row.id]) {
-            nextBg.delete(row.id);
-            if (runStatesRef.current[row.id]?.isRunning) {
-              finishedRunIds.push(row.id);
-            }
-          }
-        }
-        backgroundRunningIdsRef.current = nextBg;
-        setBackgroundRunningIds(Array.from(nextBg));
-        if (finishedRunIds.length > 0) {
-          setRunStatesByThreadId((prev) => {
-            let changed = false;
-            const copy = { ...prev };
-            for (const tid of finishedRunIds) {
-              clearRunSnapshot(tid);
-              if (tid in copy) {
-                delete copy[tid];
-                changed = true;
-              }
-            }
-            if (changed) {
-              runStatesRef.current = copy;
-              return copy;
-            }
-            return prev;
-          });
-        }
-      }
+      threadRuns.reconcileList([...res.data.pending, ...(res.data.pinned ?? []), ...res.data.recent]);
       return res.data;
     },
-    [forceLogoutWithNotice, showToast],
+    [forceLogoutWithNotice, showToast, threadRuns],
   );
 
   const handleLoadMoreThreads = useCallback(async () => {
@@ -687,218 +408,10 @@ export function App() {
     showToast,
   ]);
 
-  const attachReconnectStream = useCallback(
-    (threadId: string, options?: { serverStopping?: boolean; retryAttempt?: number }) => {
-      if (abortControllersRef.current[threadId]) {
-        return;
-      }
-      const controller = new AbortController();
-      abortControllersRef.current[threadId] = controller;
-
-      // 优先恢复内存运行态，其次尝试 sessionStorage 中带游标的快照（用于刷新零重复续流）
-      const memState = runStatesRef.current[threadId];
-      const storedSnap = !memState?.lastEventId ? loadRunSnapshot(threadId) : null;
-      const resumeLastEventId = memState?.lastEventId ?? storedSnap?.lastEventId ?? null;
-      const hasCursor = Boolean(resumeLastEventId);
-      const startedAt = hasCursor
-        ? (memState?.startedAt ?? storedSnap?.startedAt ?? Date.now())
-        : Date.now();
-      const initialStopping = Boolean(
-        options?.serverStopping || memState?.isStopping || storedSnap?.isStopping,
-      );
-      const retryAttempt = options?.retryAttempt ?? 0;
-
-      setBackgroundRunning(threadId, true, initialStopping ? "stopping" : "running");
-      updateRunState(threadId, () => ({
-        isRunning: true,
-        isStopping: initialStopping,
-        lastEventId: resumeLastEventId,
-        steps: hasCursor ? (memState?.steps ?? storedSnap?.steps ?? []) : [],
-        startedAt,
-        elapsedSeconds: hasCursor ? Math.max(0, (Date.now() - startedAt) / 1000) : 0,
-        streamingText: hasCursor ? (memState?.streamingText ?? storedSnap?.streamingText ?? "") : "",
-        hasDeltaStarted: hasCursor
-          ? Boolean(memState?.hasDeltaStarted ?? storedSnap?.hasDeltaStarted)
-          : false,
-      }));
-
-      let receivedDone = false;
-      let receivedFatalError = false;
-      let receivedUnauthorized = false;
-
-      void reconnectThreadRunStream(threadId, {
-        lastEventId: resumeLastEventId,
-        signal: controller.signal,
-        onUnauthorized: () => {
-          receivedUnauthorized = true;
-          forceLogoutWithNotice();
-        },
-        onEventId: (eventId) => {
-          if (controller.signal.aborted) return;
-          updateRunState(threadId, (prev) => {
-            if (!prev) {
-              return {
-                isRunning: true,
-                isStopping: initialStopping,
-                lastEventId: eventId,
-                steps: [],
-                startedAt,
-                elapsedSeconds: 0,
-                streamingText: "",
-                hasDeltaStarted: false,
-              };
-            }
-            if (prev.lastEventId === eventId) {
-              return prev;
-            }
-            return { ...prev, lastEventId: eventId };
-          });
-        },
-        onProgress: (text, meta) => {
-          if (controller.signal.aborted) return;
-          updateRunState(threadId, (prev) => {
-            const base = prev ?? {
-              isRunning: true,
-              isStopping: initialStopping,
-              lastEventId: resumeLastEventId,
-              steps: [],
-              startedAt,
-              elapsedSeconds: 0,
-              streamingText: "",
-              hasDeltaStarted: false,
-            };
-            return {
-              ...base,
-              isRunning: true,
-              steps: upsertStepIntoList(base.steps, text, meta),
-            };
-          });
-        },
-        onDelta: (chunk) => {
-          if (controller.signal.aborted) return;
-          updateRunState(threadId, (prev) => {
-            const base = prev ?? {
-              isRunning: true,
-              isStopping: initialStopping,
-              lastEventId: resumeLastEventId,
-              steps: [],
-              startedAt,
-              elapsedSeconds: 0,
-              streamingText: "",
-              hasDeltaStarted: false,
-            };
-            return {
-              ...base,
-              isRunning: true,
-              hasDeltaStarted: true,
-              steps: markStepsDoneInList(base.steps),
-              streamingText: `${base.streamingText}${chunk}`,
-            };
-          });
-        },
-        onDone: (updated, draft, stopped, finishReason) => {
-          receivedDone = true;
-          if (abortControllersRef.current[threadId] === controller) {
-            delete abortControllersRef.current[threadId];
-          }
-          clearRunState(threadId);
-          setBackgroundRunning(threadId, false, "idle");
-          if (activeThreadIdRef.current === updated.id) {
-            activeThreadRef.current = updated;
-            setActiveThread(updated);
-          }
-          if (updated.category === "Copilot" && draft) {
-            setCopilotDrafts((prev) => ({ ...prev, [updated.id]: draft }));
-            setCopilotDraftTexts((prev) => ({ ...prev, [updated.id]: draft.rewritten_text }));
-          }
-          const finishReasonMeta = getTraceFinishReasonMeta(finishReason);
-          if (finishReasonMeta.toastText) {
-            showToast(finishReasonMeta.toastText, "warn");
-          } else if (stopped && initialStopping) {
-            showToast("已停止生成", "warn");
-          }
-          void refreshThreadLists(searchQueryRef.current);
-        },
-        onError: (msg, status) => {
-          if (abortControllersRef.current[threadId] === controller) {
-            delete abortControllersRef.current[threadId];
-          }
-          if (controller.signal.aborted) {
-            return;
-          }
-          if (status === 404 || status === 403) {
-            receivedFatalError = true;
-            clearRunState(threadId);
-            setBackgroundRunning(threadId, false, "idle");
-            if (status === 404) {
-              // 重连瞬间任务已自然完成，静默刷新最新详情
-              void (async () => {
-                const latest = await fetchWorkspaceThreadDetail(threadId);
-                if (latest.ok && latest.data && activeThreadIdRef.current === threadId) {
-                  activeThreadRef.current = latest.data;
-                  setActiveThread(latest.data);
-                }
-                void refreshThreadLists(searchQueryRef.current);
-              })();
-              return;
-            }
-            showToast(msg, "warn");
-            return;
-          }
-          // 网络闪断且仍有有效游标时允许自动退避续传
-          if (!status && runStatesRef.current[threadId]?.lastEventId && retryAttempt < RECONNECT_RETRY_DELAYS_MS.length) {
-            return;
-          }
-          receivedFatalError = true;
-          clearRunState(threadId);
-          setBackgroundRunning(threadId, false, "idle");
-          showToast(msg, "warn");
-        },
-      }).then(() => {
-        if (abortControllersRef.current[threadId] === controller) {
-          delete abortControllersRef.current[threadId];
-        }
-        if (controller.signal.aborted || receivedDone || receivedFatalError || receivedUnauthorized) {
-          return;
-        }
-        // 流在未收到 done 的情况下断开（网络闪断或已消费至终态游标）
-        const currentCursor = runStatesRef.current[threadId]?.lastEventId;
-        if (currentCursor && retryAttempt < RECONNECT_RETRY_DELAYS_MS.length) {
-          const delayMs = RECONNECT_RETRY_DELAYS_MS[retryAttempt];
-          window.setTimeout(() => {
-            if (activeThreadIdRef.current !== threadId || abortControllersRef.current[threadId]) {
-              return;
-            }
-            attachReconnectStream(threadId, {
-              serverStopping: Boolean(runStatesRef.current[threadId]?.isStopping),
-              retryAttempt: retryAttempt + 1,
-            });
-          }, delayMs);
-          return;
-        }
-        // 重试耗尽或无游标提前收流时，以服务端最新详情对齐终态
-        void (async () => {
-          const latest = await fetchWorkspaceThreadDetail(threadId);
-          if (latest.ok && latest.data && !latest.data.is_running) {
-            clearRunState(threadId);
-            setBackgroundRunning(threadId, false, "idle");
-            if (activeThreadIdRef.current === threadId) {
-              activeThreadRef.current = latest.data;
-              setActiveThread(latest.data);
-            }
-            void refreshThreadLists(searchQueryRef.current);
-          }
-        })();
-      });
-    },
-    [clearRunState, forceLogoutWithNotice, refreshThreadLists, setBackgroundRunning, showToast, updateRunState],
-  );
-
   const loadThreadDetail = useCallback(
     async (threadId: string) => {
       const seq = ++detailSeqRef.current;
-      // 切换会话时仅解除旧会话的本地 SSE 订阅，绝不中止服务端后台任务
-      detachLocalStreams(true);
+      threadRuns.viewThread(threadId);
       setLoadingThread(true);
       try {
         const res = await fetchWorkspaceThreadDetail(threadId);
@@ -915,56 +428,7 @@ export function App() {
           activeThreadRef.current = detail;
           setActiveThreadId(detail.id);
           setActiveThread(detail);
-          if (detail.is_running || detail.run_status === "stopping") {
-            attachReconnectStream(detail.id, {
-              serverStopping: detail.run_status === "stopping",
-            });
-            return;
-          }
-          clearRunState(detail.id);
-          setBackgroundRunning(detail.id, false, "idle");
-          if (detail.category !== "Copilot" && detail.status === "chatting") {
-            const controller = new AbortController();
-            abortControllersRef.current[detail.id] = controller;
-            const startedAt = Date.now();
-            updateRunState(detail.id, () => ({
-              isRunning: true,
-              steps: upsertStepIntoList([], "正在核查业务台账与合规规则…", {
-                stepId: "chatting-init",
-                status: "running",
-                kind: "thinking",
-              }),
-              startedAt,
-              elapsedSeconds: 0,
-              streamingText: "",
-              hasDeltaStarted: false,
-            }));
-            void consumeThreadProgress(threadId, {
-              signal: controller.signal,
-              onProgress: (text, meta) => {
-                updateRunState(detail.id, (prev) =>
-                  prev
-                    ? { ...prev, steps: upsertStepIntoList(prev.steps, text, meta) }
-                    : null,
-                );
-              },
-              onDone: (updated) => {
-                if (abortControllersRef.current[detail.id] === controller) {
-                  delete abortControllersRef.current[detail.id];
-                }
-                clearRunState(detail.id);
-                setActiveThread(updated);
-                void refreshThreadLists(searchQueryRef.current);
-              },
-              onError: (msg) => {
-                if (abortControllersRef.current[detail.id] === controller) {
-                  delete abortControllersRef.current[detail.id];
-                }
-                clearRunState(detail.id);
-                showToast(msg, "warn");
-              },
-            });
-          }
+          threadRuns.open(detail);
           return;
         }
         // 访问不存在或无权访问的会话深链时，提示并平滑回落至 / 空白工作空间
@@ -979,6 +443,7 @@ export function App() {
         activeThreadRef.current = null;
         setActiveThreadId(null);
         setActiveThread(null);
+        threadRuns.viewThread(null);
         replaceThreadUrl(null);
       } finally {
         if (seq === detailSeqRef.current) {
@@ -986,16 +451,7 @@ export function App() {
         }
       }
     },
-    [
-      attachReconnectStream,
-      clearRunState,
-      detachLocalStreams,
-      forceLogoutWithNotice,
-      refreshThreadLists,
-      setBackgroundRunning,
-      showToast,
-      updateRunState,
-    ],
+    [forceLogoutWithNotice, showToast, threadRuns],
   );
 
   useEffect(() => {
@@ -1003,83 +459,38 @@ export function App() {
     void (async () => {
       const profile = await fetchCurrentStaff();
       if (!active) return;
+      if (!profile) threadRuns.clearAccount();
       setCurrentStaff(profile);
       setStaffChecking(false);
     })();
     return () => {
       active = false;
-      detachLocalStreams(false);
+      threadRuns.reset();
       clearAutoTitleTimers();
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
     };
-  }, [clearAutoTitleTimers, detachLocalStreams]);
+  }, [clearAutoTitleTimers, threadRuns]);
+
+  const sidebarRows = [...pendingThreads, ...pinnedThreads, ...recentThreads, ...archivedThreads];
+  const hasDetachedRun = [...runViews.values()].some((run) => run.phase === "detached") ||
+    sidebarRows.some((row) => row.id !== activeThreadId && row.is_running && !runViews.has(row.id));
 
   useEffect(() => {
-    const runningEntries = Object.entries(runStatesByThreadId).filter(
-      ([, state]) => state.isRunning,
-    );
-    if (runningEntries.length === 0) {
-      return;
-    }
-    const timer = window.setInterval(() => {
-      const now = Date.now();
-      setRunStatesByThreadId((prev) => {
-        let changed = false;
-        const copy = { ...prev };
-        for (const [tid, state] of Object.entries(prev)) {
-          if (!state.isRunning) continue;
-          const nextElapsed = Math.max(0, (now - state.startedAt) / 1000);
-          if (Math.abs(nextElapsed - state.elapsedSeconds) >= 0.08) {
-            changed = true;
-            copy[tid] = { ...state, elapsedSeconds: nextElapsed };
-          }
-        }
-        if (changed) {
-          runStatesRef.current = copy;
-          return copy;
-        }
-        return prev;
-      });
-    }, 100);
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [runStatesByThreadId]);
-
-  // 当存在切走后仍在后台运行的会话时，轻量轮询列表直到全部自然完成
-  useEffect(() => {
-    if (!currentStaff || currentStaff.must_change_password || viewMode !== "workspace") return;
-    const hasDetachedBackgroundRun =
-      backgroundRunningIds.some((tid) => !abortControllersRef.current[tid]) ||
-      [...pendingThreads, ...pinnedThreads, ...recentThreads].some(
-        (item) => item.is_running && !abortControllersRef.current[item.id],
-      );
-    if (!hasDetachedBackgroundRun) {
-      return;
-    }
+    if (!currentStaff || currentStaff.must_change_password || viewMode !== "workspace" || !hasDetachedRun) return;
     const timer = window.setInterval(() => {
       void refreshThreadLists(searchQueryRef.current);
     }, 1200);
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [
-    backgroundRunningIds,
-    currentStaff,
-    pendingThreads,
-    pinnedThreads,
-    recentThreads,
-    refreshThreadLists,
-    viewMode,
-  ]);
+    return () => window.clearInterval(timer);
+  }, [currentStaff, hasDetachedRun, refreshThreadLists, viewMode]);
 
   const applyRouteForStaff = useCallback(
     (profile: StaffAccountProfile, options?: { replace?: boolean }) => {
       if (profile.must_change_password) {
         return;
       }
+      threadRuns.setAccount(profile.id);
       const route = parseAppRoute(window.location.pathname);
       const canAdmin = hasAdminPermission(profile);
       const canWorkspace = hasWorkspacePermission(profile);
@@ -1087,7 +498,7 @@ export function App() {
       if (route.kind === "admin") {
         if (!canAdmin) {
           detailSeqRef.current += 1;
-          detachLocalStreams(true);
+          threadRuns.viewThread(null);
           setViewMode("workspace");
           activeThreadIdRef.current = null;
           activeThreadRef.current = null;
@@ -1098,7 +509,7 @@ export function App() {
           return;
         }
         detailSeqRef.current += 1;
-        detachLocalStreams(true);
+        threadRuns.viewThread(undefined);
         setViewMode("admin");
         setAdminSection(route.section);
         if (options?.replace && window.location.pathname === "/admin") {
@@ -1111,7 +522,7 @@ export function App() {
       if (!canWorkspace && canAdmin) {
         const defaultSection = resolveDefaultAdminSection(profile);
         detailSeqRef.current += 1;
-        detachLocalStreams(true);
+        threadRuns.viewThread(undefined);
         setViewMode("admin");
         setAdminSection(defaultSection);
         replaceAdminUrl(defaultSection);
@@ -1125,7 +536,7 @@ export function App() {
         void loadThreadDetail(route.threadId);
       } else {
         detailSeqRef.current += 1;
-        detachLocalStreams(true);
+        threadRuns.viewThread(null);
         setLoadingThread(false);
         activeThreadIdRef.current = null;
         activeThreadRef.current = null;
@@ -1133,7 +544,7 @@ export function App() {
         setActiveThread(null);
       }
     },
-    [detachLocalStreams, loadThreadDetail, showToast],
+    [loadThreadDetail, showToast, threadRuns],
   );
 
   useEffect(() => {
@@ -1360,14 +771,14 @@ export function App() {
   const handleStartNewChat = useCallback(() => {
     // 懒创建：仅切换到 / 空白对话画布，不向后端创建空工作会话，且不中止后台运行任务
     detailSeqRef.current += 1;
-    detachLocalStreams(true);
+    threadRuns.viewThread(null);
     setLoadingThread(false);
     activeThreadIdRef.current = null;
     activeThreadRef.current = null;
     setActiveThreadId(null);
     setActiveThread(null);
     pushThreadUrl(null);
-  }, [detachLocalStreams]);
+  }, [threadRuns]);
 
   const handleToggleEvidence = useCallback((threadId: string) => {
     setExpandedEvidenceIds((prev) => ({
@@ -1494,521 +905,122 @@ export function App() {
     [forceLogoutWithNotice, loadThreadDetail, refreshThreadLists, resolvingConfirmId, showToast],
   );
 
-  const handleStopStreaming = useCallback(async () => {
-    const targetId = activeThreadIdRef.current;
-    if (!targetId) {
-      // 懒创建尚未返回 thread_created 时仅中止本地发起连接
-      const lazyController = abortControllersRef.current[LAZY_RUN_KEY];
-      delete abortControllersRef.current[LAZY_RUN_KEY];
-      lazyController?.abort();
-      clearRunState(LAZY_RUN_KEY);
-      showToast("已停止生成", "warn");
+  useEffect(() => threadRuns.observe((update) => {
+    if (update.type === "unauthorized") {
+      forceLogoutWithNotice();
       return;
     }
-    if (stoppingThreadIdsRef.current.has(targetId)) {
+    if (update.type === "warning") {
+      showToast(update.message, "warn");
+      if (update.refresh) void refreshThreadLists(searchQueryRef.current);
       return;
     }
-    stoppingThreadIdsRef.current.add(targetId);
-
-    const controller = abortControllersRef.current[targetId];
-    delete abortControllersRef.current[targetId];
-    controller?.abort();
-
-    try {
-      const res = await stopThreadRun(targetId);
-      if (res.status === 401) {
-        forceLogoutWithNotice();
-        return;
+    if (update.type === "created") {
+      const { threadId: newId, title, focused } = update;
+      if (focused) {
+        activeThreadIdRef.current = newId;
+        setActiveThreadId(newId);
+        replaceThreadUrl(newId);
       }
-      if (!res.ok || !res.data) {
-        showToast(res.errorDetail ?? "停止生成失败，请刷新确认", "danger");
-        await loadThreadDetail(targetId);
-        return;
-      }
-      const resultDetail = res.data;
-      if (resultDetail.run_status === "stopping") {
-        // 宿主存活但超 10s 仍在收尾：进入「正在停止…」过渡态并重连等待终态
-        setBackgroundRunning(targetId, true, "stopping");
-        updateRunState(targetId, (prev) => ({
-          ...(prev ?? {
-            isRunning: true,
-            steps: [],
-            startedAt: Date.now(),
-            elapsedSeconds: 0,
-            streamingText: "",
-            hasDeltaStarted: false,
-          }),
-          isRunning: true,
-          isStopping: true,
-        }));
-        if (activeThreadIdRef.current === resultDetail.id) {
-          activeThreadRef.current = resultDetail;
-          setActiveThread(resultDetail);
-        }
-        void refreshThreadLists(searchQueryRef.current);
-        showToast("正在停止…，正在等待后台收尾", "warn");
-        attachReconnectStream(targetId, { serverStopping: true });
-        return;
-      }
-      clearRunState(targetId);
-      setBackgroundRunning(targetId, false, "idle");
-      if (activeThreadIdRef.current === resultDetail.id) {
-        activeThreadRef.current = resultDetail;
-        setActiveThread(resultDetail);
-      }
-      void refreshThreadLists(searchQueryRef.current);
-      showToast("已停止生成", "warn");
-    } finally {
-      stoppingThreadIdsRef.current.delete(targetId);
+      const stubSummary: WorkThreadSummary = {
+        id: newId,
+        category: "Copilot",
+        entity_type: null,
+        entity_id: null,
+        assigned_role:
+          currentStaffRef.current?.role === "CaseSpecialist" ||
+          currentStaffRef.current?.role === "ComplianceReviewer"
+            ? currentStaffRef.current.role
+            : null,
+        title,
+        subtitle: "正在生成回复…",
+        status: "chatting",
+        risk_level: "neutral",
+        risk_label: "对话中",
+        updated_at: new Date().toISOString(),
+        updated_at_label: "刚刚",
+        custom_title: null,
+        title_locked: false,
+        is_pinned: false,
+        pinned_at: null,
+        is_archived: false,
+        archived_at: null,
+        is_running: true,
+        run_status: "running",
+        match_snippet: null,
+        uncovered_scope_warning: false,
+      };
+      setRecentThreads((prev) =>
+        prev.some((item) => item.id === newId) ? prev : [stubSummary, ...prev],
+      );
+      return;
     }
-  }, [
-    attachReconnectStream,
-    clearRunState,
-    forceLogoutWithNotice,
-    loadThreadDetail,
-    refreshThreadLists,
-    setBackgroundRunning,
-    showToast,
-    updateRunState,
-  ]);
 
-  const handleSendMessage = useCallback(
-    async (threadId: string | null, text: string) => {
-      const trimmed = text.trim();
-      if (!trimmed) {
-        return;
-      }
+    const { thread } = update;
+    const previous = activeThreadRef.current;
+    if (activeThreadIdRef.current === thread.id) {
+      activeThreadRef.current = thread;
+      setActiveThread(thread);
+    }
+    if (update.type === "detail") return;
+    const settled = (row: WorkThreadSummary) => row.id === thread.id
+      ? { ...row, is_running: thread.is_running, run_status: thread.run_status }
+      : row;
+    setPendingThreads((rows) => rows.map(settled));
+    setPinnedThreads((rows) => rows.map(settled));
+    setRecentThreads((rows) => rows.map(settled));
+    setArchivedThreads((rows) => rows.map(settled));
+    const lastAi = thread.messages?.filter((message) => message.sender === "ai").at(-1);
+    if (lastAi && !lastAi.trace && update.trace.steps.length > 0 && update.sent &&
+        (!update.reason || update.reason === "completed")) {
+      setCompletedTracesByMsgId((prev) => ({ ...prev, [lastAi.id]: update.trace }));
+    }
+    if (thread.category === "Copilot" && update.draft !== undefined) {
+      const draft = update.draft;
+      setCopilotDrafts((prev) => ({ ...prev, [thread.id]: draft }));
+      if (draft) setCopilotDraftTexts((prev) => ({ ...prev, [thread.id]: draft.rewritten_text }));
+    }
+    if (thread.draft && previous?.id === thread.id && thread.draft.content !== previous.draft?.content) {
+      setDraftOverrides((prev) => {
+        const next = { ...prev };
+        delete next[thread.id];
+        return next;
+      });
+    }
+    const previousTitle = previous?.id === thread.id ? previous.title.trim() : undefined;
+    if ((update.created || (update.sent && (previousTitle === "" || previousTitle === "新对话"))) &&
+        thread.category === "Copilot" && !thread.title_locked && !thread.custom_title) {
+      scheduleAutoTitleSync(thread.id, thread.title);
+    }
+    const notice = getTraceFinishReasonMeta(update.reason).toastText;
+    if (notice || update.reason === "stopped") showToast(notice ?? "已停止生成", "warn");
+    void refreshThreadLists(searchQueryRef.current);
+  }), [forceLogoutWithNotice, refreshThreadLists, scheduleAutoTitleSync, showToast, threadRuns]);
 
-      const isLazyNewChat = threadId === null;
-      const initialKey = isLazyNewChat ? LAZY_RUN_KEY : threadId;
-      if (runStatesRef.current[initialKey]?.isRunning) {
-        return;
-      }
-
-      if (!isLazyNewChat) {
-        if (!activeThreadRef.current || activeThreadRef.current.id !== threadId) {
-          return;
-        }
-        if (activeThreadRef.current.read_only_reason) {
-          showToast(activeThreadRef.current.read_only_reason, "warn");
-          return;
-        }
-      }
-
-      const nowIso = new Date().toISOString();
-      const optimisticUserMsg: WorkThreadMessageView = {
-        id: `tmp-user-${Date.now()}`,
-        sender: "user" as const,
-        sender_name: currentStaff?.display_name ?? "我",
-        timestamp: "刚刚",
-        text: trimmed,
-        fact_summary_card: null,
-        action_confirm: null,
-        created_at: nowIso,
-      };
-
-      const isCopilot = isLazyNewChat || activeThreadRef.current?.category === "Copilot";
-      const previousThreadTitle = isLazyNewChat ? "" : (activeThreadRef.current?.title ?? "").trim();
-      const shouldSyncAutoTitle =
-        isLazyNewChat ||
-        (isCopilot && (previousThreadTitle === "" || previousThreadTitle === "新对话"));
-      const previousDraftContent = isLazyNewChat
-        ? null
-        : (activeThreadRef.current?.draft?.content ?? null);
-
-      const controller = new AbortController();
-      abortControllersRef.current[initialKey] = controller;
-      let currentKey = initialKey;
-      const startedAt = Date.now();
-
-      updateRunState(currentKey, () => ({
-        isRunning: true,
-        steps: upsertStepIntoList(
-          [],
-          isCopilot
-            ? "正在只读检索业务记录与合规口径…"
-            : "正在处理你的指令并复检合规边界…",
-          {
-            stepId: "init",
-            status: "running",
-            kind: "thinking",
-          },
-        ),
-        startedAt,
-        elapsedSeconds: 0,
-        streamingText: "",
-        hasDeltaStarted: false,
-        optimisticUserMessage: isLazyNewChat ? optimisticUserMsg : null,
-      }));
-
-      if (!isLazyNewChat) {
-        setBackgroundRunning(threadId, true);
-        setActiveThread((prev) =>
-          prev && prev.id === threadId
-            ? {
-                ...prev,
-                is_running: true,
-                messages: [...(prev.messages ?? []), optimisticUserMsg],
-              }
-            : prev,
-        );
-      }
-
-      const streamOutcome: {
-        unauthorized: boolean;
-        error: string | null;
-        thread: WorkThreadDetail | null;
-        copilotDraft: CopilotDraftPayload | null;
-        createdThreadId: string | null;
-      } = {
-        unauthorized: false,
-        error: null,
-        thread: null,
-        copilotDraft: null,
-        createdThreadId: null,
-      };
-
-      const handleEventId = (eventId: string) => {
-        if (controller.signal.aborted) return;
-        updateRunState(currentKey, (prev) => {
-          if (!prev) {
-            return {
-              isRunning: true,
-              lastEventId: eventId,
-              steps: [],
-              startedAt,
-              elapsedSeconds: 0,
-              streamingText: "",
-              hasDeltaStarted: false,
-            };
-          }
-          if (prev.lastEventId === eventId) {
-            return prev;
-          }
-          return { ...prev, lastEventId: eventId };
-        });
-      };
-
-      const handleProgress = (stepText: string, meta?: ProgressMeta) => {
-        if (controller.signal.aborted) return;
-        updateRunState(currentKey, (prev) => {
-          const base = prev ?? {
-            isRunning: true,
-            steps: [],
-            startedAt,
-            elapsedSeconds: 0,
-            streamingText: "",
-            hasDeltaStarted: false,
-          };
-          return {
-            ...base,
-            isRunning: true,
-            steps: upsertStepIntoList(base.steps, stepText, meta),
-          };
-        });
-      };
-
-      const handleDelta = (chunk: string) => {
-        if (controller.signal.aborted) return;
-        updateRunState(currentKey, (prev) => {
-          const base = prev ?? {
-            isRunning: true,
-            steps: [],
-            startedAt,
-            elapsedSeconds: 0,
-            streamingText: "",
-            hasDeltaStarted: false,
-          };
-          return {
-            ...base,
-            isRunning: true,
-            hasDeltaStarted: true,
-            steps: markStepsDoneInList(base.steps),
-            streamingText: `${base.streamingText}${chunk}`,
-          };
-        });
-      };
-
-      const applyCompleted = (
-        finalThread: WorkThreadDetail,
-        nextDraft: CopilotDraftPayload | null,
-      ) => {
-        const resolvedId = finalThread.id;
-        const aiMessages = (finalThread.messages ?? []).filter((m) => m.sender === "ai");
-        const finalAiMsg = aiMessages[aiMessages.length - 1] ?? null;
-        const runSnapshot = runStatesRef.current[currentKey];
-        const finalElapsed = runSnapshot ? (Date.now() - runSnapshot.startedAt) / 1000 : 0;
-        const finalSteps = (runSnapshot?.steps ?? []).map((s) => ({
-          ...s,
-          status: "done" as const,
-        }));
-        if (finalAiMsg && finalSteps.length > 0 && !finalAiMsg.trace) {
-          setCompletedTracesByMsgId((prev) => ({
-            ...prev,
-            [finalAiMsg.id]: { steps: finalSteps, elapsedSeconds: finalElapsed },
-          }));
-        }
-        clearRunState(currentKey);
-        if (resolvedId !== currentKey) {
-          clearRunState(resolvedId);
-        }
-        setBackgroundRunning(resolvedId, false);
-        if (activeThreadIdRef.current === resolvedId || activeThreadIdRef.current === null) {
-          activeThreadIdRef.current = resolvedId;
-          activeThreadRef.current = finalThread;
-          setActiveThreadId(resolvedId);
-          setActiveThread(finalThread);
-        }
-        if (isCopilot) {
-          setCopilotDrafts((prev) => ({
-            ...prev,
-            [resolvedId]: nextDraft,
-          }));
-          if (nextDraft) {
-            setCopilotDraftTexts((prev) => ({
-              ...prev,
-              [resolvedId]: nextDraft.rewritten_text,
-            }));
-          }
-        } else if (
-          finalThread.draft &&
-          finalThread.draft.content !== previousDraftContent
-        ) {
-          setDraftOverrides((prev) => {
-            const next = { ...prev };
-            delete next[resolvedId];
-            return next;
-          });
-        }
-        void refreshThreadLists(searchQueryRef.current);
-        if (
-          shouldSyncAutoTitle &&
-          !finalThread.title_locked &&
-          !finalThread.custom_title
-        ) {
-          scheduleAutoTitleSync(resolvedId, finalThread.title);
-        }
-      };
-
-      try {
-        if (isLazyNewChat) {
-          await streamNewThreadMessage(trimmed, {
-            signal: controller.signal,
-            onUnauthorized: () => {
-              streamOutcome.unauthorized = true;
-            },
-            onThreadCreated: ({ threadId: newId, title }) => {
-              streamOutcome.createdThreadId = newId;
-              // 将懒创建运行态与 AbortController 迁移至真实 thread_id
-              if (abortControllersRef.current[LAZY_RUN_KEY] === controller) {
-                delete abortControllersRef.current[LAZY_RUN_KEY];
-                abortControllersRef.current[newId] = controller;
-              }
-              const oldLazyState = runStatesRef.current[LAZY_RUN_KEY];
-              clearRunState(LAZY_RUN_KEY);
-              if (!controller.signal.aborted) {
-                updateRunState(newId, () => ({
-                  ...(oldLazyState ?? {
-                    isRunning: true,
-                    steps: [],
-                    startedAt,
-                    elapsedSeconds: 0,
-                    streamingText: "",
-                    hasDeltaStarted: false,
-                  }),
-                  isRunning: true,
-                  optimisticUserMessage: null,
-                }));
-              }
-              currentKey = newId;
-              setBackgroundRunning(newId, true);
-
-              if (!controller.signal.aborted && activeThreadIdRef.current === null) {
-                activeThreadIdRef.current = newId;
-                setActiveThreadId(newId);
-                replaceThreadUrl(newId);
-              }
-              const stubSummary: WorkThreadSummary = {
-                id: newId,
-                category: "Copilot",
-                entity_type: null,
-                entity_id: null,
-                assigned_role:
-                  currentStaff?.role === "CaseSpecialist" ||
-                  currentStaff?.role === "ComplianceReviewer"
-                    ? currentStaff.role
-                    : null,
-                title,
-                subtitle: "正在生成回复…",
-                status: "chatting",
-                risk_level: "neutral",
-                risk_label: "对话中",
-                updated_at: new Date().toISOString(),
-                updated_at_label: "刚刚",
-                custom_title: null,
-                title_locked: false,
-                is_pinned: false,
-                pinned_at: null,
-                is_archived: false,
-                archived_at: null,
-                is_running: true,
-                run_status: "running",
-                match_snippet: null,
-                uncovered_scope_warning: false,
-              };
-              setRecentThreads((prev) =>
-                prev.some((item) => item.id === newId) ? prev : [stubSummary, ...prev],
-              );
-            },
-            onEventId: handleEventId,
-            onProgress: handleProgress,
-            onDelta: handleDelta,
-            onDone: (updatedThread, nextDraft) => {
-              streamOutcome.thread = updatedThread;
-              streamOutcome.copilotDraft = nextDraft;
-            },
-            onError: (msg) => {
-              streamOutcome.error = msg;
-            },
-          });
-
-          if (streamOutcome.unauthorized) {
-            forceLogoutWithNotice();
-            return;
-          }
-          if (!streamOutcome.thread) {
-            if (!controller.signal.aborted) {
-              clearRunState(currentKey);
-              if (streamOutcome.createdThreadId) {
-                setBackgroundRunning(streamOutcome.createdThreadId, false);
-                await loadThreadDetail(streamOutcome.createdThreadId);
-              }
-              showToast(streamOutcome.error ?? "发送对话失败，请稍后重试", "danger");
-            }
-            return;
-          }
-
-          if (!controller.signal.aborted) {
-            applyCompleted(streamOutcome.thread, streamOutcome.copilotDraft);
-          }
-          return;
-        }
-
-        if (isCopilot) {
-          await streamCopilotMessage(threadId, trimmed, {
-            signal: controller.signal,
-            onUnauthorized: () => {
-              streamOutcome.unauthorized = true;
-            },
-            onEventId: handleEventId,
-            onProgress: handleProgress,
-            onDelta: handleDelta,
-            onDone: (updatedThread, nextDraft) => {
-              streamOutcome.thread = updatedThread;
-              streamOutcome.copilotDraft = nextDraft;
-            },
-            onError: (msg) => {
-              streamOutcome.error = msg;
-            },
-          });
-
-          if (streamOutcome.unauthorized) {
-            forceLogoutWithNotice();
-            return;
-          }
-          if (!streamOutcome.thread) {
-            if (!controller.signal.aborted) {
-              if (runStatesRef.current[threadId]?.lastEventId) {
-                // 网络闪断但已有有效游标：保留快照并自动重连增量续流
-                releaseStreamController(threadId, controller);
-                attachReconnectStream(threadId, { retryAttempt: 0 });
-                return;
-              }
-              clearRunState(threadId);
-              setBackgroundRunning(threadId, false);
-              showToast(streamOutcome.error ?? "发送对话失败，请稍后重试", "danger");
-              await loadThreadDetail(threadId);
-            }
-            return;
-          }
-
-          if (!controller.signal.aborted) {
-            applyCompleted(streamOutcome.thread, streamOutcome.copilotDraft);
-          }
-          return;
-        }
-
-        await streamThreadMessage(threadId, trimmed, {
-          signal: controller.signal,
-          onUnauthorized: () => {
-            streamOutcome.unauthorized = true;
-          },
-          onEventId: handleEventId,
-          onProgress: handleProgress,
-          onDelta: handleDelta,
-          onDone: (updatedThread) => {
-            streamOutcome.thread = updatedThread;
-          },
-          onError: (msg) => {
-            streamOutcome.error = msg;
-          },
-        });
-
-        if (streamOutcome.unauthorized) {
-          forceLogoutWithNotice();
-          return;
-        }
-        if (!streamOutcome.thread) {
-          if (!controller.signal.aborted) {
-            if (runStatesRef.current[threadId]?.lastEventId) {
-              releaseStreamController(threadId, controller);
-              attachReconnectStream(threadId, { retryAttempt: 0 });
-              return;
-            }
-            clearRunState(threadId);
-            setBackgroundRunning(threadId, false);
-            showToast(streamOutcome.error ?? "处理指令失败，请稍后重试", "danger");
-            await loadThreadDetail(threadId);
-          }
-          return;
-        }
-
-        if (!controller.signal.aborted) {
-          applyCompleted(streamOutcome.thread, null);
-        }
-      } finally {
-        if (abortControllersRef.current[currentKey] === controller) {
-          delete abortControllersRef.current[currentKey];
-        }
-        if (abortControllersRef.current[initialKey] === controller) {
-          delete abortControllersRef.current[initialKey];
-        }
-        if (!controller.signal.aborted && !streamOutcome.thread) {
-          if (!runStatesRef.current[currentKey]?.lastEventId) {
-            clearRunState(currentKey);
-          }
-        } else if (!controller.signal.aborted) {
-          clearRunState(currentKey);
-        } else if (currentKey === LAZY_RUN_KEY) {
-          clearRunState(currentKey);
-        }
-      }
-    },
-    [
-      attachReconnectStream,
-      clearRunState,
-      forceLogoutWithNotice,
-      currentStaff?.display_name,
-      currentStaff?.role,
-      loadThreadDetail,
-      refreshThreadLists,
-      releaseStreamController,
-      scheduleAutoTitleSync,
-      setBackgroundRunning,
-      showToast,
-      updateRunState,
-    ],
-  );
+  const handleSendMessage = useCallback((threadId: string | null, text: string) => {
+    const trimmed = text.trim();
+    const detail = activeThreadRef.current;
+    if (!trimmed || (threadId !== null && detail?.id !== threadId)) return;
+    if (detail?.read_only_reason) {
+      showToast(detail.read_only_reason, "warn");
+      return;
+    }
+    const optimisticMessage: WorkThreadMessageView = {
+      id: `tmp-user-${Date.now()}`,
+      sender: "user",
+      sender_name: currentStaffRef.current?.display_name ?? "我",
+      timestamp: "刚刚",
+      text: trimmed,
+      fact_summary_card: null,
+      action_confirm: null,
+      created_at: new Date().toISOString(),
+    };
+    if (threadRuns.send(threadId, detail?.category ?? "Copilot", optimisticMessage) && threadId !== null) {
+      setActiveThread((prev) => prev?.id === threadId
+        ? { ...prev, messages: [...(prev.messages ?? []), optimisticMessage] }
+        : prev);
+    }
+  }, [showToast, threadRuns]);
 
   const handleLogout = useCallback(async () => {
     resetWorkspaceClientState();
@@ -2027,12 +1039,12 @@ export function App() {
     }
     const targetSection = resolveDefaultAdminSection(profile);
     detailSeqRef.current += 1;
-    detachLocalStreams(true);
+    threadRuns.viewThread(undefined);
     setSearchModalOpen(false);
     setAdminSection(targetSection);
     setViewMode("admin");
     pushAdminUrl(targetSection);
-  }, [detachLocalStreams, showToast]);
+  }, [showToast, threadRuns]);
 
   const handleChangeAdminSection = useCallback((nextSection: AdminSection) => {
     setAdminSection(nextSection);
@@ -2040,13 +1052,14 @@ export function App() {
   }, []);
 
   const handleBackToWorkspace = useCallback(() => {
+    threadRuns.viewThread(null);
     setViewMode("workspace");
     activeThreadIdRef.current = null;
     activeThreadRef.current = null;
     setActiveThreadId(null);
     setActiveThread(null);
     pushThreadUrl(null);
-  }, []);
+  }, [threadRuns]);
 
   const handleCloseSearchModal = useCallback(() => {
     setSearchModalOpen(false);
@@ -2134,27 +1147,12 @@ export function App() {
     ? copilotDraftTexts[activeThread.id]
     : undefined;
   const evidenceExpanded = activeThread ? Boolean(expandedEvidenceIds[activeThread.id]) : false;
-  const activeRunKey = activeThreadId ?? LAZY_RUN_KEY;
-  const activeRunState = runStatesByThreadId[activeRunKey] ?? null;
-  const runningThreadIdSet = new Set<string>(backgroundRunningIds);
+  const runningThreadIdSet = new Set<string>();
   const stoppingThreadIdSet = new Set<string>();
-  for (const [tid, state] of Object.entries(runStatesByThreadId)) {
-    if (state.isRunning && tid !== LAZY_RUN_KEY) {
-      runningThreadIdSet.add(tid);
-      if (state.isStopping) {
-        stoppingThreadIdSet.add(tid);
-      }
-    }
-  }
-  for (const row of [...pendingThreads, ...pinnedThreads, ...recentThreads, ...archivedThreads]) {
-    if (row.run_status === "stopping") {
-      runningThreadIdSet.add(row.id);
-      stoppingThreadIdSet.add(row.id);
-    }
-  }
-  if (activeThread?.run_status === "stopping") {
-    runningThreadIdSet.add(activeThread.id);
-    stoppingThreadIdSet.add(activeThread.id);
+  for (const row of sidebarRows) {
+    const run = runViews.get(row.id);
+    if (row.is_running || run) runningThreadIdSet.add(row.id);
+    if (row.run_status === "stopping" || run?.stopping) stoppingThreadIdSet.add(row.id);
   }
 
   const pinnedIdSet = new Set(
@@ -2214,19 +1212,19 @@ export function App() {
           draftOverride={activeDraftOverride}
           copilotDraft={activeCopilotDraft}
           copilotDraftText={activeCopilotDraftText}
-          streamingReplyText={activeRunState?.streamingText ?? ""}
-          activeTraceSteps={activeRunState?.steps ?? []}
-          traceElapsedSeconds={activeRunState?.elapsedSeconds ?? 0}
-          hasDeltaStarted={Boolean(activeRunState?.hasDeltaStarted)}
+          streamingReplyText={activeRun?.text ?? ""}
+          activeTraceSteps={activeRun?.steps ?? []}
+          traceElapsedSeconds={activeRun ? elapsedSeconds : 0}
+          hasDeltaStarted={Boolean(activeRun?.text)}
           completedTracesByMsgId={completedTracesByMsgId}
-          sendingMessage={Boolean(activeRunState?.isRunning)}
+          sendingMessage={Boolean(activeRun)}
           isStopping={Boolean(
-            activeRunState?.isStopping || activeThread?.run_status === "stopping",
+            activeRun?.stopping || activeThread?.run_status === "stopping",
           )}
-          pendingDraftMessage={
-            activeThreadId === null ? (activeRunState?.optimisticUserMessage ?? null) : null
-          }
-          onStopStreaming={() => void handleStopStreaming()}
+          pendingDraftMessage={activeRun?.optimisticMessage}
+          runDisconnected={activeRun?.phase === "disconnected"}
+          onReconnectRun={activeThreadId ? () => threadRuns.reconnect(activeThreadId) : undefined}
+          onStopStreaming={() => threadRuns.stop(activeThreadId)}
           onOpenMobileSidebar={() => setSidebarOpenMobile((v) => !v)}
           onToggleEvidence={handleToggleEvidence}
           onUpdateDraftText={handleUpdateDraftText}
