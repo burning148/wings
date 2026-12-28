@@ -1,0 +1,192 @@
+.wings-login {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: max(540px, 100dvh);
+  width: 100%;
+  display: grid;
+  align-items: center;
+  background: light-dark(#ffe5cf, #071931);
+  color: light-dark(#442d22, #f5f9ff);
+}
+.owl-stage {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+.owl-room, .owl-frame, .owl-stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.owl-stage:has(canvas[data-ready="true"]) .owl-frame { display: none; }
+.owl-stage[data-closed] .frame-blink { opacity: 1; }
+.owl-stage[data-night="true"] .frame-blink { filter: brightness(.92) saturate(1.15); }
+.owl-frame {
+  opacity: 0;
+  clip-path: inset(0 40% 12% 10%);
+  transition: opacity 90ms ease;
+}
+.owl-frame[data-active="true"], .frame-base { opacity: 1; }
+.frame-base { clip-path: none; }
+.frame-blink { clip-path: polygon(18% 30%, 41% 13%, 47% 28%, 26% 53%); transition-duration: 70ms; mask-image: radial-gradient(ellipse 6.1% 10.8% at 27.2% 38.6%, black 81%, transparent), radial-gradient(ellipse 6.1% 10.8% at 38% 26.5%, black 81%, transparent); }
+@keyframes owl-blink {
+  0%, 93%, 99%, 100% { opacity: 0; }
+  95%, 97% { opacity: 1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .owl-stage[data-pose="base"]:not([data-performance]):not(:has(canvas[data-eyes])) .frame-blink { animation: owl-blink 4.6s infinite; }
+}
+.wings-login .owl-stage button, .wings-login .owl-stage button:hover {
+  cursor: pointer;
+  position: absolute;
+  inset: 6% 43% 11% 13%;
+  background: transparent;
+  border: none;
+  border-radius: 45%;
+}
+.owl-panel {
+  position: relative;
+  width: min(31vw, 485px);
+  margin: 0 0 6vh 62%;
+  padding-block: 30px;
+}
+.owl-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font: 800 clamp(29px, 2.85vw, 46px) Arial, sans-serif;
+  letter-spacing: -.05em;
+}
+.owl-brand svg { color: light-dark(#ff6700, #ffa14f); width: 1.6em; height: 1.2em; }
+.owl-panel h1 {
+  font-size: clamp(36px, 3.55vw, 58px);
+  margin: .58em 0 .7em;
+  line-height: 1.25;
+  letter-spacing: .02em;
+  color: inherit;
+}
+.owl-panel form { gap: clamp(16px, 2.7vh, 30px); }
+.owl-panel .field { position: relative; }
+.owl-panel .field label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.owl-panel .field > svg {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  left: 19px;
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+.owl-panel .field input, .owl-submit {
+  height: clamp(52px, 6.9vh, 70px);
+  border-radius: 16px;
+  font-size: clamp(16px, 1.3vw, 20px);
+}
+.owl-panel .field input {
+  background: light-dark(#fffcf9ba, #0b2243c4);
+  color: inherit;
+  border: 1px solid light-dark(#bd815d80, #a4cbfb80);
+  padding: 0 50px 0 55px;
+}
+.owl-panel .field input::placeholder { color: light-dark(#72503d, #d0e1f7); }
+.owl-panel .field input:focus {
+  border-color: light-dark(#fc7824, #99ceff);
+  box-shadow: 0 0 0 4px light-dark(#ff812122, #8cc7ff28);
+  background: light-dark(#fffaf4, #102e53);
+}
+.owl-theme, .owl-eye {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  width: 42px;
+  height: 42px;
+  color: inherit;
+  cursor: pointer;
+  border: none;
+  background: transparent;
+}
+.owl-theme {
+  top: 22px;
+  right: 26px;
+  border-radius: 50%;
+  background: light-dark(#ffffff82, #123058bf);
+  box-shadow: 0 0 0 1px #ffffff40;
+  z-index: 1;
+}
+.owl-eye { top: calc(50% - 21px); right: 7px; }
+.owl-submit {
+  border: 0;
+  color: white;
+  font-weight: 700;
+  cursor: pointer;
+  background: linear-gradient(#ff8107, #ff5c00);
+  box-shadow: 0 9px 24px light-dark(#ed600031, #ff8e2926), inset 0 1px #ffac54;
+  font-size: clamp(19px, 1.65vw, 26px);
+}
+.owl-submit:hover { filter: brightness(1.05); }
+.owl-submit:disabled { opacity: .7; cursor: wait; }
+.owl-panel > .alert-banner { margin-bottom: 16px; }
+@media (min-aspect-ratio: 2/1) {
+  .owl-stage { width: 195vh; margin: auto; mask-image: linear-gradient(90deg, transparent, black 7% 93%, transparent); }
+  .owl-panel { margin-left: calc(50% + 23vh); width: min(57vh, 485px); }
+}
+@media (max-aspect-ratio: 3/2) {
+  .owl-stage { width: 120%; left: -13%; }
+  .owl-panel { margin-left: 60%; width: 36%; }
+}
+@media (max-width: 800px) and (min-height: 501px), (max-aspect-ratio: 11/10) {
+  .wings-login { display: flex; flex-direction: column; min-height: 100dvh; }
+  .owl-stage {
+    position: relative;
+    width: 100%;
+    left: auto;
+    overflow: hidden;
+    height: clamp(270px, 54svh, 95vw);
+    min-height: min(56.28vw, 59svh);
+    container-type: size;
+    background: none;
+  }
+  .owl-stage .owl-room, .owl-stage .owl-frame, .owl-stage canvas {
+    /* 三层共用原画比例，宽屏竖放时保留左侧布景。 */
+    width: calc(100cqh * 1672 / 941);
+    height: 100cqh;
+    left: min(0px, 50% - 60cqh);
+    right: auto;
+  }
+  .owl-stage { mask-image: linear-gradient(black 91%, transparent); }
+  .wings-login .owl-stage button, .wings-login .owl-stage button:hover { inset: 5% 15% 10%; }
+  .owl-panel { width: min(86%, 410px); margin: min(4vh, 34px) auto auto; padding: 8px 0 32px; }
+  .owl-brand { font-size: 25px; }
+  .owl-panel h1 { font-size: 32px; margin: .36em 0 .65em; }
+  .owl-panel form { gap: 16px; }
+  .owl-theme { top: 12px; right: 12px; }
+}
+.owl-panel input::-ms-reveal { display: none; }
+@media (max-height: 670px) and (max-aspect-ratio: 11/10) {
+  .owl-stage { height: 44svh; min-height: 0; }
+  .owl-panel { margin-top: 5px; padding: 0 0 14px; }
+  .owl-brand { font-size: 22px; }
+  .owl-panel h1 { font-size: 27px; margin: 7px 0 14px; }
+  .owl-panel form { gap: 12px; }
+  .owl-panel .field input, .owl-submit { height: 46px; }
+}
+@media (max-height: 500px) and (min-aspect-ratio: 11/10) {
+  .wings-login { min-height: max(312px, 100dvh); }
+  .owl-panel { width: min(37%, 340px); margin: 0 0 0 60%; padding-block: 16px; }
+  .owl-theme { width: 34px; height: 34px; top: 8px; right: 10px; }
+  .owl-brand { font-size: 20px; }
+  .owl-panel h1 { font-size: 26px; margin: 8px 0 14px; }
+  .owl-panel form { gap: 10px; }
+  .owl-panel .field input, .owl-submit { height: 44px; border-radius: 11px; }
+  .owl-panel .field input { padding-left: 38px; padding-right: 38px; font-size: 14px; }
+  .owl-panel .field > svg { left: 10px; width: 17px; }
+  .owl-eye { right: 0; }
+}
