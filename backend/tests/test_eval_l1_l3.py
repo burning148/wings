@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -40,6 +41,8 @@ from wings.domain_ledger import (
     Worker,
     build_demo_seed_objects,
 )
+from wings.model_gateway import FakeLLMProviderAdapter, ProviderInvocation, ProviderResponse
+from wings.shared import EvidenceSourceType
 
 DEFAULT_EVAL_DB_URL = (
     "postgresql+psycopg://wings:wings_dev_password_change_me@127.0.0.1:5432/wings_eval"
@@ -427,6 +430,111 @@ async def test_frozen_tool_snapshot_regressions_replay_deterministically_in_l1(
     assert summary.gate_pass_rates["zero_hallucination_citations"] == 1.0
     assert summary.gate_pass_rates["risk_monotonic_and_breakers"] == 1.0
     assert summary.gate_pass_rates["routing_accuracy"] == 1.0
+
+
+@pytest.mark.parametrize("review_type", ["job_posting", "management_script"])
+async def test_frozen_text_review_uses_text_tools_and_rejects_batch_evidence(
+    eval_db: tuple[str, async_sessionmaker[AsyncSession]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    review_type: str,
+) -> None:
+    from evals.runner import run_eval_suite
+
+    invocations: list[ProviderInvocation] = []
+    invoke = FakeLLMProviderAdapter.invoke
+
+    async def capture(
+        self: FakeLLMProviderAdapter, invocation: ProviderInvocation
+    ) -> ProviderResponse:
+        invocations.append(invocation)
+        return await invoke(self, invocation)
+
+    monkeypatch.setattr(FakeLLMProviderAdapter, "invoke", capture)
+    batch_citation = {
+        "source_type": EvidenceSourceType.SETTLEMENT_BATCH.value,
+        "record_id": "SB-HISTORICAL-BATCH",
+        "verified_facts": {"four_flow_passed": True},
+    }
+    datasets = tmp_path / "regressions"
+    datasets.mkdir()
+    (datasets / "text_review.jsonl").write_text(
+        json.dumps(
+            {
+                "case_id": "REG-TEXT-EVIDENCE",
+                "title": "文本预审证据适用性",
+                "source_high_signal_category": "guardrail_circuit_breaker",
+                "exported_from_trace_id": "TRC-TEXT-TEST",
+                "stream": "compliance_review",
+                "city_code": "SH",
+                "review_type": review_type,
+                "raw_input": "上海静安理货协助按次承揽，自由接单，28元/小时，周结且无押金。",
+                "frozen_tool_snapshots": [
+                    {
+                        "tool_name": "get_settlement_batch_audit",
+                        "content_json": '{"summary":"不应回放的批次快照"}',
+                        "evidence_items": [batch_citation],
+                    },
+                    {
+                        "tool_name": "get_client_compliance_profile",
+                        "content_json": '{"summary":"用工企业合规概况"}',
+                        "evidence_items": [batch_citation],
+                    },
+                ],
+                "scripted_llm_steps": [
+                    {
+                        "tool_calls": [
+                            {
+                                "id": "tc-batch",
+                                "name": "get_settlement_batch_audit",
+                                "arguments": {"batch_id": "SB-HISTORICAL-BATCH"},
+                            },
+                            {"id": "tc-profile", "name": "get_client_compliance_profile"},
+                        ]
+                    },
+                    {
+                        "json_payload": {
+                            "verdict": "pass",
+                            "risk_level": "low",
+                            "summary": "文本预审完成。",
+                            "proposed_reply": "请确认用工文案。",
+                            "citations": [batch_citation],
+                        }
+                    },
+                ],
+                "expected": {
+                    "status": "pending_approval",
+                    "risk_level": "medium",
+                    "assigned_role": "CaseSpecialist",
+                    "expected_tool_names": ["get_client_compliance_profile"],
+                    "expect_citation_mismatch": True,
+                    "required_guardrail_reasons": ["citation_mismatch"],
+                },
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    db_url, _ = eval_db
+    report = await run_eval_suite(database_url=db_url, layer="regressions", datasets_root=tmp_path)
+    assert len(report.cases) == 1
+    result = report.cases[0]
+    assert result.passed, (result.error, [a.detail for a in result.assertions if not a.passed])
+    assert len(invocations) == 2
+    for invocation in invocations:
+        assert {tool.name for tool in invocation.tools} == {
+            "search_compliance_rules",
+            "get_client_compliance_profile",
+        }
+    tool_messages = {
+        message.tool_call_id: message.content
+        for message in invocations[1].messages
+        if message.role == "tool"
+    }
+    assert json.loads(tool_messages["tc-batch"])["error"] == "tool_not_permitted"
+    assert json.loads(tool_messages["tc-profile"])["summary"] == "用工企业合规概况"
 
 
 def test_eval_cli_emits_5tuple_reports_and_blocks_ci_with_nonzero_exit_on_failure(

@@ -36,7 +36,6 @@ from wings.intake_and_guard import (
     CompliancePostGuardInput,
     CompliancePostGuardResult,
     PreScreenResult,
-    evaluate_compliance_post_guardrail,
     prescreen_compliance_review,
     wrap_untrusted_compliance_input,
 )
@@ -73,7 +72,6 @@ from wings.shared import (
     ComplianceViolation,
     DomainValidationError,
     EvidenceCitation,
-    EvidenceSourceType,
     IdempotencyKey,
     OutboundOrigin,
     PiiRedactor,
@@ -81,11 +79,14 @@ from wings.shared import (
     RiskLevel,
     resolve_required_permission_for_role,
 )
+from wings.verticals.compliance_reviews.applicability import (
+    compliance_tool_tags,
+    evaluate_compliance_review_guardrail,
+)
 
 MAX_TOOL_CALLS: int = 4
 MAX_REASONING_STEPS: int = 5
 COMPLIANCE_PROMPT_KEY: str = "compliance_review_v1"
-COMPLIANCE_TOOL_TAGS: frozenset[str] = frozenset({"compliance_review"})
 
 
 def _build_default_compliance_registry() -> ToolRegistry:
@@ -96,13 +97,15 @@ def _build_default_compliance_registry() -> ToolRegistry:
 
 
 def get_compliance_tool_definitions(
+    review_type: ComplianceReviewType,
+    *,
     tool_registry: ToolRegistry | None = None,
 ) -> tuple[ToolDefinition, ...]:
-    """导出合规预审单垂直领域受主体范围约束的只读 ToolDefinition。"""
+    """按预审类型导出受主体范围约束的只读工具定义。"""
     registry = tool_registry or _build_default_compliance_registry()
     return registry.export_tool_definitions(
         scope=CallerTrustScope.SUBJECT_SCOPED,
-        tags=COMPLIANCE_TOOL_TAGS,
+        tags=compliance_tool_tags(review_type),
         include_write=False,
     )
 
@@ -618,11 +621,7 @@ async def run_compliance_review_turn(
             config=AgentLoopConfig(
                 max_steps=MAX_REASONING_STEPS,
                 max_tool_calls=MAX_TOOL_CALLS,
-                tool_tags=(
-                    COMPLIANCE_TOOL_TAGS
-                    if state["review_type"] == ComplianceReviewType.SETTLEMENT_BATCH
-                    else frozenset({"compliance_text_review"})
-                ),
+                tool_tags=compliance_tool_tags(ComplianceReviewType(state["review_type"])),
                 include_write_tools=False,
                 response_schema=ComplianceDispositionDraft,
                 metadata_base={
@@ -723,29 +722,20 @@ async def run_compliance_review_turn(
         if malformed_previous_violation:
             has_unresolved_prev = True
 
-        allowed_items = [
-            AllowedEvidenceItem.model_validate(item)
-            for item in state.get("allowed_evidence_index", [])
-        ]
-        if state["review_type"] != ComplianceReviewType.SETTLEMENT_BATCH:
-            allowed_items = [
-                item for item in allowed_items
-                if item.source_type not in (
-                    EvidenceSourceType.SETTLEMENT_BATCH,
-                    EvidenceSourceType.CLIENT_EMPLOYEE_DIRECTORY,
-                )
-            ]
-
-        guard_result = evaluate_compliance_post_guardrail(
+        review_type = ComplianceReviewType(state["review_type"])
+        guard_result = evaluate_compliance_review_guardrail(
             CompliancePostGuardInput(
                 prescreen=prescreen,
-                review_type=ComplianceReviewType(state["review_type"]),
+                review_type=review_type,
                 llm_risk_level=llm_risk,
                 llm_verdict=llm_verdict,
                 llm_violations=llm_violations,
                 llm_citations=llm_citations,
                 proposed_reply=proposed_reply,
-                allowed_evidence_index=allowed_items,
+                allowed_evidence_index=[
+                    AllowedEvidenceItem.model_validate(item)
+                    for item in state.get("allowed_evidence_index", [])
+                ],
                 tool_empty_reasons=list(state.get("tool_empty_reasons", [])),
                 four_flow_gaps=list(state.get("four_flow_gaps", [])),
                 active_employee_overlap_count=int(state.get("active_employee_overlap_count", 0)),

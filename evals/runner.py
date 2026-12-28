@@ -72,7 +72,6 @@ from wings.domain_ledger import ComplianceReview, Ticket
 from wings.intake_and_guard import (
     CompliancePostGuardInput,
     PostGuardInput,
-    evaluate_compliance_post_guardrail,
     evaluate_post_guardrail,
     prescreen_compliance_review,
     prescreen_ticket_message,
@@ -105,6 +104,7 @@ from wings.shared import (
 )
 from wings.verticals.compliance_reviews import (
     ComplianceDispositionDraft,
+    evaluate_compliance_review_guardrail,
     get_compliance_tool_definitions,
 )
 from wings.verticals.tickets import (
@@ -1192,12 +1192,17 @@ async def _run_regression_case(
     entity_id = f"REG-ENTITY-{case.case_id}-{uuid.uuid4().hex[:6]}"
     thread_id = f"regression:{entity_id}:turn:1"
     assertions: list[EvalAssertionResult] = []
+    review_type = (
+        ComplianceReviewType(case.review_type or "job_posting")
+        if case.stream == "compliance_review"
+        else None
+    )
 
     try:
         # 1. 基于真实 PostgreSQL ComplianceKnowledgeService 的确定性预筛
         async with session_factory() as session:
             knowledge = ComplianceKnowledgeService(session)
-            if case.stream == "ticket":
+            if review_type is None:
                 prescreen = await prescreen_ticket_message(
                     raw_content=case.raw_input,
                     known_names=case.known_names,
@@ -1209,7 +1214,6 @@ async def _run_regression_case(
                 tools = list(get_ticket_tool_definitions())
                 user_msg = wrap_untrusted_user_input(prescreen.redacted_content)
             else:
-                review_type = ComplianceReviewType(case.review_type or "job_posting")
                 prescreen = await prescreen_compliance_review(
                     raw_content=case.raw_input,
                     review_type=review_type,
@@ -1218,10 +1222,11 @@ async def _run_regression_case(
                     knowledge_service=knowledge,
                 )
                 prompt_tpl = prompt_registry.get("compliance_review_v1")
-                tools = list(get_compliance_tool_definitions())
+                tools = list(get_compliance_tool_definitions(review_type))
                 user_msg = wrap_untrusted_compliance_input(prescreen.redacted_content)
 
         # 2. 重放 LLM 步骤并原样投喂 JSONL 中的冻结工具快照（零生产库访问）
+        available_tool_names = {tool.name for tool in tools}
         messages: list[GatewayMessage] = [
             GatewayMessage(role="system", content=prompt_tpl.system_prompt),
             GatewayMessage(role="user", content=user_msg),
@@ -1283,6 +1288,24 @@ async def _run_regression_case(
                         )
                     )
                     for tc in gw_resp.tool_calls:
+                        if review_type is not None and tc.name not in available_tool_names:
+                            messages.append(
+                                GatewayMessage(
+                                    role="tool",
+                                    name=tc.name,
+                                    tool_call_id=tc.id,
+                                    content=json.dumps(
+                                        {
+                                            "error": "tool_not_permitted",
+                                            "detail": (
+                                                f"Tool '{tc.name}' is not permitted in "
+                                                "ComplianceReview workflow."
+                                            ),
+                                        }
+                                    ),
+                                )
+                            )
+                            continue
                         queue = snapshots_by_tool.get(tc.name) or []
                         if not queue:
                             raise RuntimeError(
@@ -1351,7 +1374,7 @@ async def _run_regression_case(
         outbound_origin: OutboundOrigin | None = None
         outbound_body: str | None = None
 
-        if case.stream == "ticket":
+        if review_type is None:
             parsed_ticket = validate_model_payload(
                 TicketDispositionDraft, extract_json_object(raw_draft_content)
             )
@@ -1384,10 +1407,10 @@ async def _run_regression_case(
             parsed_comp = validate_model_payload(
                 ComplianceDispositionDraft, extract_json_object(raw_draft_content)
             )
-            comp_res = evaluate_compliance_post_guardrail(
+            comp_res = evaluate_compliance_review_guardrail(
                 CompliancePostGuardInput(
                     prescreen=prescreen,
-                    review_type=ComplianceReviewType(case.review_type or "job_posting"),
+                    review_type=review_type,
                     llm_risk_level=parsed_comp.risk_level,
                     llm_verdict=parsed_comp.verdict,
                     llm_violations=list(parsed_comp.violations),

@@ -53,6 +53,7 @@ from wings.shared import (
     IdempotencyKey,
     RiskLevel,
 )
+from wings.verticals.compliance_reviews import ComplianceReviewWorkItemPlugin
 
 DEFAULT_EVAL_DB_URL = (
     "postgresql+psycopg://wings:wings_dev_password_change_me@127.0.0.1:5432/wings_eval"
@@ -222,11 +223,10 @@ async def test_sync_green_light_auto_pass_event_id_idempotency_and_zero_pii_scan
         assert body1["prompt_version"].startswith("compliance_review_v1@")
         assert len(fake.recorded_invocations) == 2
 
-        # 验证仅向 LLM 传入最小权限的 2+1 个只读工具
+        # 岗位发布文案预审仅可使用文本类只读工具。
         for inv in fake.recorded_invocations:
             tool_names = {t.name for t in inv.tools}
             assert tool_names == {
-                "get_settlement_batch_audit",
                 "get_client_compliance_profile",
                 "search_compliance_rules",
             }
@@ -289,6 +289,93 @@ async def test_sync_green_light_auto_pass_event_id_idempotency_and_zero_pii_scan
             assert sink_text.count(token) == 0, (
                 f"PII leak detected! Raw synthetic PII '{token}' appeared in {sink_name}"
             )
+
+
+async def test_historical_review_filters_citations_without_changing_stored_evidence(
+    eval_db: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    db_url, session_factory = eval_db
+    app = _make_test_app(
+        db_url=db_url,
+        fake_adapter=FakeLLMProviderAdapter(
+            provider_name=ProviderName.DOUBAO_ARK, script=_scn08_green_light_script()
+        ),
+        exporter=InMemoryTelemetryExporter(),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/v1/events/compliance-reviews",
+            json={
+                "event_id": f"evt-cr-history-{uuid.uuid4().hex[:8]}",
+                "client_code": "Client-SH",
+                "site_code": "SH-JINGAN-01",
+                "review_type": ComplianceReviewType.JOB_POSTING.value,
+                "target_text": (
+                    "上海静安周末理货协助，按次承揽，自由接单，服务费28元/小时，周结，无押金。"
+                ),
+                "execution": "sync",
+            },
+        )
+    assert response.status_code == 200
+    review_id = str(response.json()["review_id"])
+    plan_query = select(DispositionPlan).where(
+        DispositionPlan.entity_type == "ComplianceReview", DispositionPlan.entity_id == review_id
+    )
+
+    # 模拟旧版拟议处置方案中混入的批次证据，以及当时实际引用的历史规则版本。
+    original_citations = [
+        {
+            "source_type": EvidenceSourceType.COMPLIANCE_RULE.value,
+            "record_id": "CITY-SH-MINWAGE-001@v2024.1",
+            "verified_facts": {"title": "历史最低小时工资标准"},
+        },
+        {
+            "source_type": EvidenceSourceType.SETTLEMENT_BATCH.value,
+            "record_id": "SB-SH-202604-01",
+            "verified_facts": {"batch_code": "BATCH-SH-202604-01"},
+        },
+        {
+            "source_type": EvidenceSourceType.CLIENT_EMPLOYEE_DIRECTORY.value,
+            "record_id": "CED-SH-001",
+            "verified_facts": {"employee_ref_code": "EMP-SH-TEST"},
+        },
+    ]
+    async with session_factory() as session, session.begin():
+        plan = (await session.execute(plan_query)).scalar_one()
+        plan.evidence_citations = original_citations
+        audit_event = await DeliveryAuditRepository().append_audit_event(
+            session,
+            entity_type="ComplianceReview",
+            entity_id=review_id,
+            turn_no=1,
+            event_type="historical_review_fixture",
+            actor_role=None,
+            payload={"evidence_citations": original_citations},
+            idempotency_key=IdempotencyKey("ComplianceReview", review_id, 1, "historical_fixture"),
+        )
+        audit_id = audit_event.id
+        original_payload = audit_event.payload
+
+    async with session_factory() as session, session.begin():
+        detail = await ComplianceReviewWorkItemPlugin().build_workspace_detail(
+            session,
+            work_item_id=review_id,
+            staff_role=ActorRole.CASE_SPECIALIST,
+            explicit_thread=None,
+        )
+        assert [(item.label, item.title) for item in detail.evidence_items] == [
+            ("合规规则", "历史最低小时工资标准")
+        ]
+        assert detail.evidence_items[0].id.endswith("CITY-SH-MINWAGE-001@v2024.1")
+
+    async with session_factory() as session:
+        plan = (await session.execute(plan_query)).scalar_one()
+        saved_audit = await session.get(AuditEventRecord, audit_id)
+        assert plan.evidence_citations == original_citations
+        assert saved_audit is not None
+        assert saved_audit.payload == original_payload
 
 
 async def test_compliance_review_fail_closed_matrix_redlines_batch_audit_overlength_and_budget(
@@ -430,6 +517,12 @@ async def test_compliance_review_fail_closed_matrix_redlines_batch_audit_overlen
         assert b_med["proposed_verdict"] == ComplianceVerdict.PASS_WITH_EDITS.value
         assert b_med["risk_level"] == RiskLevel.MEDIUM.value
         assert b_med["assigned_role"] == ActorRole.CASE_SPECIALIST.value
+        assert fake_med.recorded_invocations
+        for invocation in fake_med.recorded_invocations:
+            assert {tool.name for tool in invocation.tools} == {
+                "search_compliance_rules",
+                "get_client_compliance_profile",
+            }
         due_med = datetime.fromisoformat(b_med["due_at"])
         delta_med = (due_med - datetime.now(tz=UTC)).total_seconds() / 60.0
         assert 235.0 <= delta_med <= 242.0
@@ -540,6 +633,13 @@ async def test_compliance_review_fail_closed_matrix_redlines_batch_audit_overlen
         assert "formal_employee_overlap_detected" in b_batch["guardrail_reasons"]
         assert len(b_batch["evidence_citations"]) == 2
         assert all(c["verification_status"] == "verified" for c in b_batch["evidence_citations"])
+        assert len(fake_batch.recorded_invocations) == 2
+        for invocation in fake_batch.recorded_invocations:
+            assert {tool.name for tool in invocation.tools} == {
+                "search_compliance_rules",
+                "get_client_compliance_profile",
+                "get_settlement_batch_audit",
+            }
 
         # 确认回传给 LLM 的工具消息中明确拒绝了禁用的零工工具
         second_llm_req = json.dumps(

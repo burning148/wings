@@ -65,11 +65,11 @@ from wings.shared import (
     DataScope,
     EntityNotFoundError,
     EvidenceCitation,
-    EvidenceSourceType,
     IdempotencyConflictError,
     RiskLevel,
     resolve_required_permission_for_role,
 )
+from wings.verticals.compliance_reviews.applicability import filter_applicable_evidence
 from wings.verticals.compliance_reviews.workflow import (
     ComplianceReviewRunInput,
     run_compliance_review_turn,
@@ -573,24 +573,16 @@ class ComplianceReviewWorkItemPlugin:
             and data_scope.is_all
         )
 
-        citations = (
-            [EvidenceCitation.model_validate(c) for c in latest_plan.evidence_citations or []]
-            if latest_plan is not None
-            else []
+        review_type = ComplianceReviewType(cr.review_type)
+        is_batch = review_type == ComplianceReviewType.SETTLEMENT_BATCH
+        stored_citations = (latest_plan.evidence_citations or []) if latest_plan is not None else []
+        citations = filter_applicable_evidence(
+            review_type,
+            (EvidenceCitation.model_validate(citation) for citation in stored_citations),
         )
-        review_type_val = str(cr.review_type)
-        is_batch = review_type_val == ComplianceReviewType.SETTLEMENT_BATCH
-        if not is_batch:
-            citations = [
-                citation for citation in citations
-                if citation.source_type not in (
-                    EvidenceSourceType.SETTLEMENT_BATCH,
-                    EvidenceSourceType.CLIENT_EMPLOYEE_DIRECTORY,
-                )
-            ]
         evidence_summary, evidence_items = humanize_evidence(citations)
 
-        type_label = _REVIEW_TYPE_LABELS.get(review_type_val, "合规预审")
+        type_label = _REVIEW_TYPE_LABELS[review_type.value]
         incoming_text = (
             cr.target_text_redacted
             or (

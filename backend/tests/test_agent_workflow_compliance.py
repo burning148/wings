@@ -167,7 +167,7 @@ async def test_compliance_tool_executor_enforces_least_privilege_and_audits_batc
             "search_compliance_rules",
         }
     )
-    compliance_defs = get_compliance_tool_definitions()
+    compliance_defs = get_compliance_tool_definitions(ComplianceReviewType.SETTLEMENT_BATCH)
     assert {t.name for t in compliance_defs} == expected_tools
     for tool_def in compliance_defs:
         props = tool_def.parameters_schema.get("properties", {})
