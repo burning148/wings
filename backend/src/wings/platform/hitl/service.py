@@ -43,6 +43,15 @@ from wings.shared import (
 )
 
 
+def _finalize_compliance_reply(reply: str, verdict: ComplianceVerdict | None) -> str:
+    """将已批准的旧版拦截草稿转换为正式通知。"""
+    if verdict == ComplianceVerdict.BLOCK and reply.startswith("【合规预审拦截建议】"):
+        return reply.replace("【合规预审拦截建议】", "【合规预审拦截通知】", 1).replace(
+            "，当前拟议拦截（block），", "。本批次未通过合规预审。", 1
+        )
+    return reply
+
+
 @runtime_checkable
 class StaffAuthContext(Protocol):
     """HITL 服务校验所需的已认证员工主体最小只读协议（避免与 workspace 循环导入）。"""
@@ -453,7 +462,19 @@ class HitlApprovalService:
 
                 # 动作 1：直接批准（APPROVE）
                 if payload.action == ApprovalAction.APPROVE:
-                    raw_reply = plan.proposed_reply.strip()
+                    proposed_verdict: ComplianceVerdict | None = None
+                    if entity_type == "ComplianceReview" and isinstance(
+                        plan.reconcile_action, dict
+                    ):
+                        raw_pv = plan.reconcile_action.get("proposed_verdict")
+                        if isinstance(raw_pv, str) and raw_pv in {
+                            v.value for v in ComplianceVerdict
+                        }:
+                            proposed_verdict = ComplianceVerdict(raw_pv)
+
+                    raw_reply = _finalize_compliance_reply(
+                        plan.proposed_reply.strip(), proposed_verdict
+                    )
                     redacted_check = self._redactor.redact_text(raw_reply, known_names=known_names)
                     pii_redacted = redacted_check != raw_reply
 
@@ -487,15 +508,6 @@ class HitlApprovalService:
                     approval.has_new_pending_message = False
                     approval.updated_at = now
 
-                    proposed_verdict: ComplianceVerdict | None = None
-                    if entity_type == "ComplianceReview" and isinstance(
-                        plan.reconcile_action, dict
-                    ):
-                        raw_pv = plan.reconcile_action.get("proposed_verdict")
-                        if isinstance(raw_pv, str) and raw_pv in {
-                            v.value for v in ComplianceVerdict
-                        }:
-                            proposed_verdict = ComplianceVerdict(raw_pv)
                     entity.mark_resolved(now=now, verdict=proposed_verdict)
 
                     audit_payload: dict[str, Any] = {
@@ -588,12 +600,6 @@ class HitlApprovalService:
                             PermissionCode.APPROVAL_RISK_HIGH.value,
                         )
                     else:
-                        raw_edited_reply = payload.proposed_reply.strip()
-                        redacted_final_reply = self._redactor.redact_text(
-                            raw_edited_reply, known_names=known_names
-                        )
-                        pii_redacted = redacted_final_reply != raw_edited_reply
-
                         redacted_reconcile = (
                             cast(
                                 dict[str, Any],
@@ -632,6 +638,14 @@ class HitlApprovalService:
                                 original_verdict if entity_type == "ComplianceReview" else None
                             )
                         )
+                        raw_edited_reply = _finalize_compliance_reply(
+                            payload.proposed_reply.strip(),
+                            effective_verdict if entity_type == "ComplianceReview" else None,
+                        )
+                        redacted_final_reply = self._redactor.redact_text(
+                            raw_edited_reply, known_names=known_names
+                        )
+                        pii_redacted = redacted_final_reply != raw_edited_reply
                         original_rewrites_raw: Any = getattr(plan, "rewrite_suggestions", None)
                         original_rewrites: list[str] | None = (
                             [str(item) for item in cast(list[Any], original_rewrites_raw)]

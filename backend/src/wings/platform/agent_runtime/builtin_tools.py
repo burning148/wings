@@ -73,6 +73,8 @@ def register_compliance_knowledge_tools(registry: ToolRegistry) -> None:
             allowed_scopes=frozenset(
                 {CallerTrustScope.SUBJECT_SCOPED, CallerTrustScope.INTERNAL_STAFF}
             ),
-            tags=frozenset({"ticket", "compliance_review", "copilot", "copilot_free"}),
+            tags=frozenset(
+                {"ticket", "compliance_review", "compliance_text_review", "copilot", "copilot_free"}
+            ),
         )
     )

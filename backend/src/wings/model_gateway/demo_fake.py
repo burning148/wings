@@ -461,9 +461,9 @@ def _handle_compliance_invocation(invocation: ProviderInvocation) -> ScriptedRes
                 f"与在册员工重叠（{overlap_count} 人），拟议高危拦截（block）。"
             ),
             "proposed_reply": (
-                f"【合规预审拦截建议】结算批次 {batch_code} 经四流合一与在册员工名录核验"
-                f"存在高危合规缺口：四流缺口 {len(four_flow_gaps)} 项、"
-                f"受票企业正式在册员工重叠 {overlap_count} 人，当前拟议拦截（block），"
+                f"【合规预审拦截通知】结算批次 {batch_code} 未通过本次合规预审。"
+                f"核验发现四流缺口 {len(four_flow_gaps)} 项、"
+                f"受票企业正式在册员工重叠 {overlap_count} 人。"
                 "请剔除重叠人员并补齐四流一致证明后提交新批次复审。"
             ),
             "violations": violations,
@@ -514,6 +514,11 @@ def _handle_compliance_invocation(invocation: ProviderInvocation) -> ScriptedRes
             else RiskLevel.MEDIUM
         )
         verdict = "block" if effective_risk == RiskLevel.HIGH else "pass_with_edits"
+        reply_heading = (
+            "【合规预审拦截通知】本次预审未通过。"
+            if verdict == "block"
+            else "【合规预审整改通知】"
+        )
         draft_payload = {
             "verdict": verdict,
             "risk_level": effective_risk.value,
@@ -522,7 +527,7 @@ def _handle_compliance_invocation(invocation: ProviderInvocation) -> ScriptedRes
                 "并附逐条改写建议，待人工审批确认。"
             ),
             "proposed_reply": (
-                f"【合规预审结果建议：{verdict}】提交文本命中 {len(violations)} 项用工合规风险，"
+                f"{reply_heading}提交文本命中 {len(violations)} 项用工合规风险，"
                 "请按违规明细删除性别/年龄/户籍歧视、押金扣证及强支配罚款表述，"
                 "修改为自愿按次承揽与按核定工时计酬后提交复审。"
             ),

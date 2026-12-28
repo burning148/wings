@@ -60,10 +60,12 @@ from wings.shared import (
     ApprovalStatus,
     AuthorizationError,
     ComplianceReviewStatus,
+    ComplianceReviewType,
     ComplianceVerdict,
     DataScope,
     EntityNotFoundError,
     EvidenceCitation,
+    EvidenceSourceType,
     IdempotencyConflictError,
     RiskLevel,
     resolve_required_permission_for_role,
@@ -576,9 +578,18 @@ class ComplianceReviewWorkItemPlugin:
             if latest_plan is not None
             else []
         )
+        review_type_val = str(cr.review_type)
+        is_batch = review_type_val == ComplianceReviewType.SETTLEMENT_BATCH
+        if not is_batch:
+            citations = [
+                citation for citation in citations
+                if citation.source_type not in (
+                    EvidenceSourceType.SETTLEMENT_BATCH,
+                    EvidenceSourceType.CLIENT_EMPLOYEE_DIRECTORY,
+                )
+            ]
         evidence_summary, evidence_items = humanize_evidence(citations)
 
-        review_type_val = str(cr.review_type)
         type_label = _REVIEW_TYPE_LABELS.get(review_type_val, "合规预审")
         incoming_text = (
             cr.target_text_redacted
@@ -600,7 +611,7 @@ class ComplianceReviewWorkItemPlugin:
         ]
 
         batch_snapshot: BatchMetricsSnapshot | None = None
-        if review_type_val == "settlement_batch" and cr.settlement_batch_code:
+        if is_batch and cr.settlement_batch_code:
             batch_obj = (
                 await session.execute(
                     select(SettlementBatch).where(
@@ -619,7 +630,7 @@ class ComplianceReviewWorkItemPlugin:
 
         diffs_preview = (
             None
-            if review_type_val == "settlement_batch"
+            if is_batch
             else extract_diffs(cr_violations=list(cr.violations_json or []), plan=latest_plan)
         )
 
@@ -715,7 +726,6 @@ class ComplianceReviewWorkItemPlugin:
             and latest_appr is not None
             and latest_plan is not None
         ):
-            is_batch = review_type_val == "settlement_batch"
             draft_kind: DraftKind = "settlement_block" if is_batch else "compliance_rewrite"
             action_label = "确认发出拦截通知" if is_batch else "确认发出合规建议"
             diffs = None if is_batch else extract_diffs(

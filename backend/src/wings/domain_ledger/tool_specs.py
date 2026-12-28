@@ -209,7 +209,9 @@ async def _handle_client_compliance_profile(
             data_scope=_resolve_tool_data_scope(ctx),
         ),
     )
-    envelope = await ledger.get_client_compliance_profile()
+    envelope = await ledger.get_client_compliance_profile(
+        include_recent_batches=ctx.work_item_type != "ComplianceReview"
+    )
     return _envelope_to_invocation_result("get_client_compliance_profile", envelope)
 
 
@@ -359,7 +361,7 @@ def register_domain_ledger_tools(registry: ToolRegistry) -> None:
             name="get_client_compliance_profile",
             description=(
                 "Query a Client's compliance profile, risk_tier, historical_violation_count, "
-                "Sites, and recent SettlementBatch overview."
+                "and Sites. Recent SettlementBatch overview is limited to staff queries."
             ),
             input_schema=UnifiedClientComplianceProfileInput,
             handler=_handle_client_compliance_profile,
@@ -368,7 +370,7 @@ def register_domain_ledger_tools(registry: ToolRegistry) -> None:
             subject_bound_fields=("client_id",),
             required_permission=PermissionCode.LEDGER_READ.value,
             requires_data_scope_check=True,
-            tags=frozenset({"compliance_review", "copilot"}),
+            tags=frozenset({"compliance_review", "compliance_text_review", "copilot"}),
         ),
         ToolSpec(
             name="search_workers_read_only",

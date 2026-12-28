@@ -850,7 +850,9 @@ class ClientLedgerTools:
             known_names=known_names,
         )
 
-    async def get_client_compliance_profile(self) -> ToolEnvelope:
+    async def get_client_compliance_profile(
+        self, *, include_recent_batches: bool = True
+    ) -> ToolEnvelope:
         """查询绑定用工企业（Client）的合规画像、用工站点与近期结算批次概览。"""
         as_of = self._context.resolve_as_of()
         client = (
@@ -902,20 +904,22 @@ class ClientLedgerTools:
                 ).scalar_one()
             )
 
-        recent_batches_stmt = (
-            select(SettlementBatch)
-            .where(SettlementBatch.client_id == client.id)
-            .order_by(SettlementBatch.period_end.desc(), SettlementBatch.id.asc())
-            .limit(5)
-        )
-        batch_scope = build_data_scope_clause(
-            self._context.data_scope,
-            client_col=SettlementBatch.client_id,
-            site_col=SettlementBatch.site_id,
-        )
-        if batch_scope is not None:
-            recent_batches_stmt = recent_batches_stmt.where(batch_scope)
-        recent_batches = (await self._session.execute(recent_batches_stmt)).scalars().all()
+        recent_batches: list[SettlementBatch] = []
+        if include_recent_batches:
+            recent_batches_stmt = (
+                select(SettlementBatch)
+                .where(SettlementBatch.client_id == client.id)
+                .order_by(SettlementBatch.period_end.desc(), SettlementBatch.id.asc())
+                .limit(5)
+            )
+            batch_scope = build_data_scope_clause(
+                self._context.data_scope,
+                client_col=SettlementBatch.client_id,
+                site_col=SettlementBatch.site_id,
+            )
+            if batch_scope is not None:
+                recent_batches_stmt = recent_batches_stmt.where(batch_scope)
+            recent_batches = list((await self._session.execute(recent_batches_stmt)).scalars())
 
         profile: dict[str, Any] = {
             "client_id": client.id,

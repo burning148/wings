@@ -324,14 +324,17 @@ def _deterministic_rewrite_draft(
 
     extra_clauses: list[str] = []
     timing_match = re.search(
-        r"(?:明晚|今晚|今天|明日|明天|\d{1,2}\s*点前|\d+\s*小时内|\d+\s*个?工作日内)"
-        r"[^，。,；;]*(?:补发|发放|核发|处理|退还|联系|同步)?",
+        r"(?P<time>(?:明晚|今晚|今天|明日|明天)(?:之前|以前|前|内)?|"
+        r"\d{1,2}\s*点前|\d+\s*小时内|\d+\s*个?工作日内)\s*"
+        r"(?P<action>完成处理|完成核查|同步处理进展|补发|发放|核发|处理|退还|联系|同步)?",
         clean_instr,
     )
     if timing_match:
-        clause = timing_match.group(0).strip(" ，。,；;")
-        if clause and clause not in body:
-            extra_clauses.append(f"预计将在{clause}为您优先安排落实")
+        timing = timing_match.group("time")
+        action = timing_match.group("action") or "同步处理进展"
+        clause = f"{timing}{action}"
+        if clause not in body:
+            extra_clauses.append(f"我们预计{clause}")
 
     if any(k in clean_instr for k in ("不收取任何押金", "不押扣", "押金", "证件")) and (
         "押金" not in body and "证件" not in body

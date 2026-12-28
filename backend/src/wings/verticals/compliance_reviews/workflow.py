@@ -73,6 +73,7 @@ from wings.shared import (
     ComplianceViolation,
     DomainValidationError,
     EvidenceCitation,
+    EvidenceSourceType,
     IdempotencyKey,
     OutboundOrigin,
     PiiRedactor,
@@ -617,7 +618,11 @@ async def run_compliance_review_turn(
             config=AgentLoopConfig(
                 max_steps=MAX_REASONING_STEPS,
                 max_tool_calls=MAX_TOOL_CALLS,
-                tool_tags=COMPLIANCE_TOOL_TAGS,
+                tool_tags=(
+                    COMPLIANCE_TOOL_TAGS
+                    if state["review_type"] == ComplianceReviewType.SETTLEMENT_BATCH
+                    else frozenset({"compliance_text_review"})
+                ),
                 include_write_tools=False,
                 response_schema=ComplianceDispositionDraft,
                 metadata_base={
@@ -722,6 +727,14 @@ async def run_compliance_review_turn(
             AllowedEvidenceItem.model_validate(item)
             for item in state.get("allowed_evidence_index", [])
         ]
+        if state["review_type"] != ComplianceReviewType.SETTLEMENT_BATCH:
+            allowed_items = [
+                item for item in allowed_items
+                if item.source_type not in (
+                    EvidenceSourceType.SETTLEMENT_BATCH,
+                    EvidenceSourceType.CLIENT_EMPLOYEE_DIRECTORY,
+                )
+            ]
 
         guard_result = evaluate_compliance_post_guardrail(
             CompliancePostGuardInput(
