@@ -24,6 +24,7 @@ frontend/test-results/
 
 # IDE & OS
 .idea/
+/.openidea/
 .vscode/
 .DS_Store
 Thumbs.db
