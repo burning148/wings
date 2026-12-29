@@ -17,3 +17,5 @@ status: accepted
 
 - **四条合规安全红线毫不动摇**：① `SUBJECT_SCOPED` 信任域下读写工具均强制主体绑定与 Schema 裁剪，杜绝提示词注入横向越权；② 审批决策权 100% 在确定性 `ToolPolicyGate` 而非 Prompt/LLM；③ 写执行强制携带业务幂等键且 `interrupt()` 独立零写库副作用，防止恢复重跑重复写库；④ 全部写操作与改参 Diff 写入 Append-Only `AuditEvent`，与业务变更共享单库 ACID 事务。
 - **工具层代码体量与跨流耦合大幅收敛**：合并 `domain_ledger/tools.py` 与 `internal_read_tools.py` 的双份查数逻辑，四条千行平行工作流可收敛为各自轻量的声明式图装配。
+
+> **演进注记**：[ADR-0018](./0018-three-tier-identity-zero-trust-external-agents-and-cross-portal-handoff.md) 废止旧 `SUBJECT_SCOPED`，将 `CallerTrustScope` 演进为显式四域（`EXTERNAL_WORKER`、`EXTERNAL_CLIENT`、`INTERNAL_STAFF`、`SYSTEM_PIPELINE`），并确立外部 C/B 端物理独立的 `外部服务会话（ExternalThread）`（零 Checkpointer 无状态流式运行、经 `AudienceEventProjector` 白名单投影与内部敏感模式出站拦截，严禁 LLM 直接调用台账写工具落盘，所有外部确认均走单库 ACID 交接桥与确定性 HTTP 接口）。

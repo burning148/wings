@@ -49,3 +49,5 @@ status: accepted
 
 - **数据库与后端契约演进**：后续实施需新增 Alembic 迁移落地 `attachments`、`attachment_blobs`、`attachment_extracts` 表及索引，扩展 `EvidenceSourceType.ATTACHMENT_EXTRACT`、`AttachmentBlobStore` 抽象、统一上传与鉴权预览/下载 API、2 个宿主白名单隔离只读工具、`post_guard` 不可单独自动闭环规则及 `StaffMemory` 抽取过滤；前后端变更后须同步导出 OpenAPI 并执行 `npm run api:generate`。
 - **与后续路线图工单协同**：异步解析任务执行器、超时隔离与三档留存定时清理任务将与多 Worker 运行时架构决策工单协同落盘；文档隐藏文本、OCR 注入与敏感证件 Fail-Closed 将作为强制对抗样本纳入安全红队与新能力 Eval 闭环。
+
+> **演进注记**：[ADR-0018](./0018-three-tier-identity-zero-trust-external-agents-and-cross-portal-handoff.md) 将`业务附件（Attachment）`宿主范围延伸至`外部服务会话（ExternalThread）`，明确跨端隐私铁幕（B 端站点核认物理禁止解密 C 端未脱敏原件，仅可见脱敏摘要与`附件提取片段`，仅内部`运营专员`经 `attachment:view_original` 权限与审计留痕可查原件），并将外部消息与 `OutboundMessage` 电子存证留存统一对齐 730 天基线。

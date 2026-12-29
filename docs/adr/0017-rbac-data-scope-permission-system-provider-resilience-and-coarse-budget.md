@@ -36,3 +36,5 @@ status: accepted
 
 - **数据库与后端架构演进**：后续实施需新增权限体系 Alembic 迁移（`roles`、`permissions`、`role_permissions`、`staff_roles`、`staff_data_scopes` 及 `staff_accounts.auth_version` / `must_change_password`）、升级 `StaffPrincipal` 与 `ToolPolicyGate` 为权限码 + 数据域双重校验、在所有 `domain_ledger` / `verticals` 查询与 `ADR-0011` 子核查注入统一 `DataScope` 过滤、在 `model_gateway` 实现供应商健康熔断器并移除细粒度单轮/单单硬熔断、补充 PG 轻量限流器，以及开发前端「权限与组织管理」独立模块并同步更新 OpenAPI 契约。
 - **既有 ADR 显式修订与领域术语同步**：同步在 `ADR-0002`、`ADR-0006`、`ADR-0007`、`ADR-0011`、`ADR-0012` 补充演进注记，并在 `GLOSSARY.md` 沉淀 `系统管理员（SystemAdmin）`、`权限角色（Role）` 与 `数据域范围（DataScope）`。
+
+> **演进注记**：[ADR-0018](./0018-three-tier-identity-zero-trust-external-agents-and-cross-portal-handoff.md) 进一步演进本文三项边界：① 面向外部 C/B 端新增与 `staff_accounts` 物理隔离的 `worker_accounts`（`零工账号`）与 `client_contact_accounts`（`企业联系人账号`，内置 `企业主联系人`/`站点核认员` 两档职能），统一纳管至 `系统管理员` 专属的 `/admin` 外部账号管理模块；② 将原内置双一线角色 `CaseSpecialist` 与 `ComplianceReviewer` 迁移合并下线为单一受保护内置角色 `运营专员（Operator）` 并取消二级升级路由（完整保留底层 12 个细粒度原子 `PermissionCode` 与自定义角色拆岗能力）；③ 将 `BudgetGuard` 全局单桶安全阀升级为 `internal_staff`、`external_portal`、`proactive_system` 三池独立预算安全阀，并基于单库 PG 增设外部单账号并发上限（1）、消息/上传频次限流、日度对话轮次配额与独立外部 SSE 连接配额池。

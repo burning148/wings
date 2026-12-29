@@ -30,3 +30,5 @@ status: accepted
 
 - **明确平台重构与首个新插件落地蓝图**：后续 `/to-spec` 需包含 Alembic 迁移（新建 `settlement_reconciliations`、`reconciliation_items` 及批次部分唯一防重索引，移除 `work_threads.category` 二元 `CHECK`）、`Ticket`/`ComplianceReview` ORM 迁回各自 `verticals/` 包、`WorkItemDescriptor` + `WorkThreadAssembler` + `SubjectScope` + 通用 HITL ACID 骨架重构、`tests/test_architecture_dag.py` 守卫增强、以及 `WorkspaceProposalView` / `WorkspaceTableCard` 前后端契约与 OpenAPI 同步生成。
 - **平台具备真实第 N 插件零硬编码扩展能力**：完成本轮重构后，引入任意新垂直 `WorkItem`（无论是否面向外部发消息、是否单步或多步审裁、是否多明细清单）均只需新建自治 `verticals/<domain>/` 包并在组合根注册一次。
+
+> **演进注记**：[ADR-0019](./0019-shared-ledger-increments-and-single-operator-write-governance.md) 延续本文提纯 `domain_ledger` 与零新增第 4 类重型 `WorkItem` 原则，明确将 `站点核认项（SiteVerification）` 内聚于 `verticals/tickets`，并直接在 `verticals/settlement_reconciliations` 的 `reconciliation_items` 扩展外部来源标记与 `附件提取片段（AttachmentExtract）` 单元格锚点；跨场景未决考勤争议统一通过 `platform` 只读接口（`BatchOpenDisputeCounter`）由 `api` 组合根注入，保持 `verticals/*` 零横向互导。[ADR-0022](./0022-b-side-closing-reconciliation-copilot-and-four-flow-tax-checkup.md) 进一步确立 B 端关账多次上传差异清单统一按业务键增量去重合并至该批次唯一未终结核销单，并硬保护已 `resolved`/`waived` 明细项。
