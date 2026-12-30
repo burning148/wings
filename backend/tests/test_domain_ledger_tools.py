@@ -797,3 +797,163 @@ async def test_payout_adjustment_execution_in_place_append_only_conflict_and_ide
     assert audit_row.event_type == "ledger_write_executed"
     assert audit_row.payload["adjustment_id"] == adj_id
     assert audit_row.payload["proposal_id"] == paid_prop.proposal_id
+
+
+async def test_requeue_failed_payout_preflight_execution_and_idempotency(
+    seeded_session: AsyncSession,
+) -> None:
+    """验证失败发薪重发的资格红线、金额不可改、状态重置、版本冲突与重复审批幂等。"""
+    from wings.domain_ledger.models import PayoutItem, SettlementBatch
+    from wings.shared import IdempotencyConflictError, PermissionCode
+
+    gate = build_default_policy_gate()
+    staff_ctx = ToolExecutionContext(
+        trust_scope=CallerTrustScope.INTERNAL_STAFF,
+        staff_account_id="STAFF-OP",
+        actor_role=ActorRole.OPERATOR,
+        staff_permissions=frozenset(
+            {
+                PermissionCode.LEDGER_READ.value,
+                PermissionCode.APPROVAL_TICKET_STANDARD.value,
+            }
+        ),
+        data_scope=DataScope.all_access(),
+        as_of=FIXED_AS_OF,
+    )
+
+    # 1. PO-20260414-002 初始批次已结清且银行卡未核验 -> 硬拒绝
+    settled_denied, _ = await gate.invoke(
+        tool_name="requeue_failed_payout",
+        ctx=staff_ctx,
+        session=seeded_session,
+        raw_arguments={
+            "payout_item_id": "PO-20260414-002",
+            "worker_id": "WK-SH-002",
+            "reason": "尝试重发已结清批次失败明细",
+        },
+    )
+    assert settled_denied.decision is PolicyDecision.DENY
+    assert "已结清" in settled_denied.reason
+
+    # 将批次改回 approved 但银行卡仍非 verified -> 硬拒绝
+    batch = await seeded_session.get(SettlementBatch, "SB-SH-202604-01")
+    assert batch is not None
+    batch.batch_status = "approved"
+    await seeded_session.flush()
+    worker = await seeded_session.get(Worker, "WK-SH-002")
+    assert worker is not None
+    worker.bank_card_status = "frozen"
+    await seeded_session.flush()
+    card_denied, _ = await gate.invoke(
+        tool_name="requeue_failed_payout",
+        ctx=staff_ctx,
+        session=seeded_session,
+        raw_arguments={
+            "payout_item_id": "PO-20260414-002",
+            "worker_id": "WK-SH-002",
+            "reason": "银行卡异常尝试重发",
+        },
+    )
+    assert card_denied.decision is PolicyDecision.DENY
+    assert "未核验" in card_denied.reason
+
+    # 非失败态 -> 硬拒绝
+    status_denied, _ = await gate.invoke(
+        tool_name="requeue_failed_payout",
+        ctx=staff_ctx,
+        session=seeded_session,
+        raw_arguments={
+            "payout_item_id": "PO-20260414-101",
+            "worker_id": "WK-SZ-001",
+            "reason": "非失败态尝试重发",
+        },
+    )
+    assert status_denied.decision is PolicyDecision.DENY
+    assert "打款失败" in status_denied.reason
+
+    # 试图传入金额字段 -> 硬拒绝
+    extra_denied, _ = await gate.invoke(
+        tool_name="requeue_failed_payout",
+        ctx=staff_ctx,
+        session=seeded_session,
+        raw_arguments={
+            "payout_item_id": "PO-20260414-002",
+            "worker_id": "WK-SH-002",
+            "net_amount_cny": "999.00",
+            "reason": "尝试夹带金额",
+        },
+    )
+    assert extra_denied.decision is PolicyDecision.DENY
+
+    # 银行卡核验后，SYSTEM_PIPELINE 与 INTERNAL_STAFF 均可提案；仅允许编辑 reason
+    worker.bank_card_status = "verified"
+    await seeded_session.flush()
+    verdict, res = await gate.invoke(
+        tool_name="requeue_failed_payout",
+        ctx=ToolExecutionContext(
+            trust_scope=CallerTrustScope.SYSTEM_PIPELINE,
+            worker_id="WK-SH-002",
+            work_item_type="Ticket",
+            work_item_id="TKT-REQUEUE",
+            as_of=FIXED_AS_OF,
+        ),
+        session=seeded_session,
+        raw_arguments={
+            "payout_item_id": "PO-20260414-002",
+            "worker_id": "WK-OTHER",
+            "reason": "零工已更换核验卡",
+        },
+    )
+    assert res is None
+    assert verdict.decision is PolicyDecision.REQUIRE_APPROVAL
+    prop = verdict.proposal
+    assert prop is not None
+    assert prop.arguments["worker_id"] == "WK-SH-002"
+    assert prop.editable_fields == ("reason",)
+    assert prop.required_permission == PermissionCode.APPROVAL_TICKET_STANDARD.value
+
+    # 执行前允许改 reason；审批后进入 pending_retry、清除旧失败码、金额不变、版本 +1
+    async with seeded_session.begin_nested():
+        exec_res, _ = await gate.execute_approved(
+            tool_name="requeue_failed_payout",
+            ctx=staff_ctx,
+            session=seeded_session,
+            original_arguments=prop.arguments,
+            edited_fields={"reason": "人工复核银行卡已核验，重新打款"},
+            proposal_id=prop.proposal_id,
+            precondition_snapshot=prop.precondition_snapshot,
+        )
+    assert exec_res.data["payout_status"] == "pending_retry"
+    assert exec_res.data["version"] == 2
+    assert exec_res.data["net_amount_cny"] == "448.00"
+    payout = await seeded_session.get(PayoutItem, "PO-20260414-002")
+    assert payout is not None
+    assert payout.payout_status == "pending_retry"
+    assert payout.failure_reason_code is None
+    assert payout.failure_reason_detail is None
+    assert payout.net_amount_cny == Decimal("448.00")
+    assert payout.version == 2
+
+    # 重复审批幂等，不会二次递增版本
+    async with seeded_session.begin_nested():
+        replay, _ = await gate.execute_approved(
+            tool_name="requeue_failed_payout",
+            ctx=staff_ctx,
+            session=seeded_session,
+            original_arguments=prop.arguments,
+            proposal_id=prop.proposal_id,
+            precondition_snapshot=prop.precondition_snapshot,
+        )
+    assert replay.data["version"] == 2
+
+    # 新提案使用旧快照 -> 版本冲突
+    with pytest.raises(IdempotencyConflictError):
+        async with seeded_session.begin_nested():
+            await gate.execute_approved(
+                tool_name="requeue_failed_payout",
+                ctx=staff_ctx,
+                session=seeded_session,
+                original_arguments=prop.arguments,
+                proposal_id="PROP-REQUEUE-STALE",
+                precondition_snapshot=prop.precondition_snapshot,
+            )

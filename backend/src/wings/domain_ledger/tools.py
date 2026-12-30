@@ -33,7 +33,9 @@ from wings.domain_ledger.models import (
 )
 from wings.shared import DataScope, DomainValidationError, EvidenceSourceType, PiiRedactor
 
-PayoutStatusFilter = Literal["pending_settlement", "processing", "paid", "failed"]
+PayoutStatusFilter = Literal[
+    "pending_settlement", "processing", "pending_retry", "paid", "failed"
+]
 VerifiedFactValue = str | int | float | bool
 
 _APPROVED_INVOICE_KEYWORDS: tuple[str, ...] = ("灵活用工", "人力", "外包服务")

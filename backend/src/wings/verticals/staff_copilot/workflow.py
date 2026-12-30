@@ -91,6 +91,7 @@ _ATTENDANCE_LABELS: dict[str, str] = {
 _PAYOUT_STATUS_LABELS: dict[str, str] = {
     "paid": "已发放",
     "failed": "打款失败",
+    "pending_retry": "待重发",
     "pending_settlement": "待结算",
     "processing": "处理中",
 }
