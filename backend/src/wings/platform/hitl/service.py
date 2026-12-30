@@ -366,9 +366,12 @@ class HitlApprovalService:
             turn_no=approval.turn_no,
             known_names=tuple(known_names),
             approval_request_id=approval.id,
+            initiated_by_actor_type=approval.initiated_by_actor_type,
+            initiated_by_actor_id=approval.initiated_by_actor_id,
             as_of=now,
         )
         results: dict[str, Any] = {}
+        flags: set[str] = set()
         for proposal in proposals:
             result, final_arguments = await self._policy_gate.execute_approved(
                 tool_name=proposal.tool_name,
@@ -380,6 +383,7 @@ class HitlApprovalService:
                 edited_fields=payload.action_edits.get(proposal.proposal_id),
                 decision_note=payload.decision_note,
             )
+            flags.update(result.applied_high_impact_flags)
             results[proposal.proposal_id] = {
                 "result": result.data,
                 "edited_fields": {
@@ -387,6 +391,7 @@ class HitlApprovalService:
                     for field in payload.action_edits.get(proposal.proposal_id, {})
                 },
             }
+        approval.high_impact_flags = sorted(flags)
         return cast(dict[str, Any], self._redactor.redact_payload(results, known_names=known_names))
 
     async def execute_approval_action(
@@ -621,9 +626,12 @@ class HitlApprovalService:
 
                 # 动作 2：编辑并批准（EDIT_AND_APPROVE）
                 if payload.action == ApprovalAction.EDIT_AND_APPROVE:
-                    if payload.proposed_reply is None or not payload.proposed_reply.strip():
+                    edited_reply = payload.proposed_reply
+                    if edited_reply is None and plan.action_proposals and payload.action_edits:
+                        edited_reply = plan.proposed_reply
+                    if edited_reply is None or not edited_reply.strip():
                         raise DomainValidationError(
-                            "edit_and_approve requires a non-empty proposed_reply"
+                            "edit_and_approve requires a non-empty proposed_reply or action edits"
                         )
 
                     current_approval_risk = RiskLevel(approval.risk_level)
@@ -702,7 +710,7 @@ class HitlApprovalService:
                             )
                         )
                         raw_edited_reply = _finalize_compliance_reply(
-                            payload.proposed_reply.strip(),
+                            edited_reply.strip(),
                             effective_verdict if entity_type == "ComplianceReview" else None,
                         )
                         redacted_final_reply = self._redactor.redact_text(

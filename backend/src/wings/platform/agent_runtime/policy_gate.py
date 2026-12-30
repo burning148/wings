@@ -423,15 +423,7 @@ class ToolPolicyGate:
         """校验锁定目标的实际数据域。"""
         if ctx.trust_scope is not CallerTrustScope.INTERNAL_STAFF:
             return
-        if (
-            ctx.data_scope is None
-            or ctx.data_scope.is_empty
-            or (not snapshot.target_scopes and not ctx.data_scope.is_all)
-            or any(
-                not ctx.data_scope.covers(target.client_id, target.site_id)
-                for target in snapshot.target_scopes
-            )
-        ):
+        if not snapshot.is_covered_by(ctx.data_scope):
             raise AuthorizationError("当前数据域范围未覆盖台账目标")
 
     async def _propose_ledger_write(
@@ -525,7 +517,9 @@ class ToolPolicyGate:
                 raise AuthorizationError("缺少此台账审批所需权限")
             return ToolInvocationResult.model_validate(
                 receipt.payload["execution_result"]
-            ), final_args
+            ).model_copy(update={
+                "applied_high_impact_flags": tuple(receipt.payload.get("high_impact_flags", ())),
+            }), receipt.payload.get("final_arguments", final_args)
         if current_version != snapshot.expected_version:
             raise IdempotencyConflictError("台账记录有更新，请刷新并重新核查")
 
@@ -552,7 +546,7 @@ class ToolPolicyGate:
             for key in change.before.keys() | change.after.keys()
             if change.before.get(key) != change.after.get(key)
         }
-        await self._audit.append_audit_event(
+        receipt = await self._audit.append_audit_event(
             session,
             entity_type=current.entity_type,
             entity_id=current.entity_id,
@@ -571,6 +565,10 @@ class ToolPolicyGate:
                 "source_work_item_type": ctx.work_item_type,
                 "source_work_item_id": ctx.work_item_id,
                 "source_thread_id": ctx.thread_id,
+                "initiated_by_actor_type": ctx.initiated_by_actor_type,
+                "initiated_by_actor_id": ctx.initiated_by_actor_id,
+                "worker_id": current.worker_id,
+                "target_scopes": [scope.model_dump(mode="json") for scope in current.target_scopes],
                 "edited_by_human": bool(edited_fields),
                 "edited_fields": sorted(edited_fields),
                 "decision_note": decision_note,
@@ -584,6 +582,11 @@ class ToolPolicyGate:
                 "reversal_of_audit_event_id": change.reversal_of_audit_event_id,
                 "reversal_of_adjustment_id": change.reversal_of_adjustment_id,
                 "execution_result": result.model_dump(mode="json"),
+                "final_arguments": final_args,
             },
         )
-        return result, final_args
+        if receipt.entity_type != current.entity_type or receipt.entity_id != current.entity_id:
+            raise IdempotencyConflictError("拟议动作已由另一台账目标执行")
+        return result.model_copy(
+            update={"applied_high_impact_flags": outcome.high_impact_flags}
+        ), final_args

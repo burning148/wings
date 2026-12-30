@@ -1200,6 +1200,15 @@ async def test_ticket_approval_executes_shift_correction_in_one_postgres_transac
                     )
                 )
             ).all()
+            denied_audit = await session.scalar(
+                select(AuditEventRecord).where(
+                    AuditEventRecord.event_type == "security_access_denied",
+                    AuditEventRecord.entity_id == "correct_shift_record",
+                )
+            )
+            assert denied_audit is not None
+            assert denied_audit.actor_type == "internal_staff"
+
 
         approved = await client.post(
             url,

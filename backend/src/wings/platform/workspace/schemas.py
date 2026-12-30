@@ -234,7 +234,7 @@ class WorkspaceActionConfirm(BaseModel):
     execution_result: dict[str, Any] | None = None
 
 
-def build_ledger_action_card(proposal: ActionProposalPayload) -> dict[str, Any]:
+def build_ledger_action_card(proposal: ActionProposalPayload, staff_id: str) -> dict[str, Any]:
     """构建持久化拟议动作确认卡，批准前保留完整预检快照。"""
     return WorkspaceActionConfirm(
         id=proposal.proposal_id,
@@ -244,7 +244,7 @@ def build_ledger_action_card(proposal: ActionProposalPayload) -> dict[str, Any]:
         confirm_label="批准并执行",
         proposal=proposal,
         status="pending",
-    ).model_dump(mode="json")
+    ).model_dump(mode="json") | {"_proposed_by_staff_id": staff_id}
 
 
 class WorkspaceDiffItem(BaseModel):

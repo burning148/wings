@@ -178,6 +178,7 @@ async def _preflight_shift(
         precondition_snapshot=PreconditionSnapshot(
             entity_type="ShiftRecord",
             entity_id=shift.id,
+            worker_id=shift.worker_id,
             expected_version=shift.version,
             target_scopes=(LedgerTargetScope(client_id=shift.client_id, site_id=shift.site_id),),
             facts={

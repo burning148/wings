@@ -1355,6 +1355,8 @@ export interface components {
             };
             /** Target Scopes */
             target_scopes: components["schemas"]["LedgerTargetScope"][];
+            /** Worker Id */
+            worker_id?: string | null;
         };
         /**
          * PreviousViolationCheck

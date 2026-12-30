@@ -680,7 +680,7 @@ class WorkspaceActionService:
 
             confirm_payload: dict[str, Any] | None = None
             if cmd_result.pending_proposal is not None:
-                confirm_payload = build_ledger_action_card(cmd_result.pending_proposal)
+                confirm_payload = build_ledger_action_card(cmd_result.pending_proposal, staff.id)
             elif cmd_result.action_confirm is not None:
                 confirm_payload = {
                     "id": cmd_result.action_confirm.id,
@@ -1061,6 +1061,11 @@ class WorkspaceActionService:
                 raise AuthorizationError(detail.read_only_reason)
 
             card = dict(message.action_confirm_json)
+            proposal = ActionProposalPayload.model_validate(card.get("proposal"))
+            if not proposal.can_view(staff.data_scope) and (
+                payload.action != "approve" or card.get("resolved")
+            ):
+                raise AuthorizationError("当前数据域范围未覆盖台账目标")
             if card.get("resolved"):
                 if card.get("status") == _LEDGER_ACTION_STATUSES[payload.action]:
                     return True
@@ -1068,7 +1073,6 @@ class WorkspaceActionService:
             if payload.action == "approve":
                 if self._policy_gate is None:
                     raise ServiceUnavailableError("台账审批执行服务不可用")
-                proposal = ActionProposalPayload.model_validate(card.get("proposal"))
                 result, final_args = await self._policy_gate.execute_approved(
                     tool_name=proposal.tool_name,
                     ctx=ToolExecutionContext(
@@ -1081,6 +1085,8 @@ class WorkspaceActionService:
                         work_item_type=detail.entity_type if detail.entity_id else None,
                         work_item_id=detail.entity_id,
                         thread_id=thread.id,
+                        initiated_by_actor_type="internal_staff",
+                        initiated_by_actor_id=card.get("_proposed_by_staff_id"),
                     ),
                     session=session,
                     proposal_id=proposal.proposal_id,
@@ -1092,6 +1098,7 @@ class WorkspaceActionService:
                 card["proposal"] = proposal.model_copy(
                     update={
                         "arguments": PiiRedactor().redact_payload(final_args),
+                        "high_impact_flags": result.applied_high_impact_flags,
                         "preview": proposal.preview
                         | {key: result.data[key] for key in proposal.preview if key in result.data},
                     }

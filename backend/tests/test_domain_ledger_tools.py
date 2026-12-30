@@ -457,3 +457,41 @@ async def test_shift_preflight_proposes_without_writing(seeded_session: AsyncSes
     shift = await seeded_session.get(ShiftRecord, "SH-20260412-101")
     assert shift is not None
     assert shift.approved_hours == Decimal("0.00")
+
+
+@pytest.mark.parametrize(
+    ("shift_id", "worker_id", "extra", "expected_reason"),
+    [
+        ("SH-20260410-001", "WK-SH-001", {}, "已结清批次的班次无法更正"),
+        ("SH-20260412-101", "WK-SZ-002", {}, "班次不存在或不属于绑定零工"),
+        ("SH-20260412-101", "WK-SZ-001", {"hourly_rate_cny": "1.00"}, "参数无效"),
+    ],
+)
+async def test_shift_preflight_denies_invalid_and_settled_records(
+    seeded_session: AsyncSession,
+    shift_id: str,
+    worker_id: str,
+    extra: dict[str, str],
+    expected_reason: str,
+) -> None:
+    policy = build_default_policy_gate()
+    verdict, result = await policy.invoke(
+        tool_name="correct_shift_record",
+        ctx=ToolExecutionContext(
+            trust_scope=CallerTrustScope.INTERNAL_STAFF,
+            actor_role=ActorRole.OPERATOR,
+            staff_account_id="STAFF-TEST",
+            data_scope=DataScope.all_access(),
+        ),
+        session=seeded_session,
+        raw_arguments={
+            "shift_record_id": shift_id,
+            "worker_id": worker_id,
+            "approved_hours": "6.00",
+            "reason": "复核班次",
+            **extra,
+        },
+    )
+    assert verdict.decision == PolicyDecision.DENY
+    assert expected_reason in verdict.reason
+    assert result is None

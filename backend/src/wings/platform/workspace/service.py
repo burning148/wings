@@ -481,9 +481,20 @@ class WorkspaceService:
         self,
         session: AsyncSession,
         *,
-        staff_id: str,
+        staff: StaffPrincipal,
         detail: WorkThreadDetail,
     ) -> WorkThreadDetail:
+        staff_id = staff.id
+        # 单据可见范围与拟议台账目标可见范围分别以实际授权校验。
+        if detail.draft and any(
+            not proposal.can_view(staff.data_scope) for proposal in detail.draft.action_proposals
+        ):
+            detail.draft = None
+            detail.read_only_reason = "当前数据域范围未覆盖待审批的台账目标"
+        for message in detail.messages:
+            card = message.action_confirm
+            if card and card.proposal and not card.proposal.can_view(staff.data_scope):
+                message.action_confirm = None
         vs = (
             await session.execute(
                 select(StaffThreadState).where(
@@ -604,7 +615,7 @@ class WorkspaceService:
                             read_only_reason=None,
                         )
                         return await self._merge_detail_view_state(
-                            session, staff_id=staff.id, detail=detail
+                            session, staff=staff, detail=detail
                         )
 
                 elif explicit.entity_type and explicit.entity_id:
@@ -620,7 +631,7 @@ class WorkspaceService:
                             uncovered_index=uncovered_index,
                         )
                         return await self._merge_detail_view_state(
-                            session, staff_id=staff.id, detail=detail
+                            session, staff=staff, detail=detail
                         )
                     except AuthorizationError as exc:
                         denied_info = (
@@ -655,7 +666,7 @@ class WorkspaceService:
                         uncovered_index=uncovered_index,
                     )
                     return await self._merge_detail_view_state(
-                        session, staff_id=staff.id, detail=detail
+                        session, staff=staff, detail=detail
                     )
                 except AuthorizationError as exc:
                     denied_info = (entity_type, entity_id, exc.message, None)

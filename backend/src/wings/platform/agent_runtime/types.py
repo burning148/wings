@@ -96,6 +96,8 @@ class ToolExecutionContext:
     as_of: datetime | None = None
     approval_request_id: str | None = None
     proposal_id: str | None = None
+    initiated_by_actor_type: str | None = None
+    initiated_by_actor_id: str | None = None
 
     def resolve_effective_permissions(self) -> frozenset[str]:
         """解析调用者生效的功能权限点集合；显式传入时严格按集合校验。"""
@@ -133,6 +135,19 @@ class PreconditionSnapshot(BaseModel):
     expected_version: int
     target_scopes: tuple[LedgerTargetScope, ...]
     facts: dict[str, Any] = Field(default_factory=_empty_dict)
+    worker_id: str | None = None
+
+    def is_covered_by(self, data_scope: DataScope | None) -> bool:
+        """要求数据域覆盖预检中定位的全部实际台账目标。"""
+        return data_scope is not None and (
+            data_scope.is_all or (
+                bool(self.target_scopes)
+                and all(
+                    data_scope.covers(target.client_id, target.site_id)
+                    for target in self.target_scopes
+                )
+            )
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,6 +196,12 @@ class ActionProposalPayload(BaseModel):
     precondition_snapshot: PreconditionSnapshot | None = None
     preview: dict[str, Any] = Field(default_factory=_empty_dict)
 
+    def can_view(self, data_scope: DataScope) -> bool:
+        """仅向覆盖拟议动作实际目标的员工展示台账快照。"""
+        return self.precondition_snapshot is None or self.precondition_snapshot.is_covered_by(
+            data_scope
+        )
+
 
 class ToolInvocationResult(BaseModel):
     """ToolSpec 处理函数产出的结构化执行结果。"""
@@ -192,6 +213,7 @@ class ToolInvocationResult(BaseModel):
     data: dict[str, Any] = Field(default_factory=_empty_dict)
     evidence_items: list[AllowedEvidenceItem] = Field(default_factory=_empty_evidence_items)
     ledger_change: LedgerChange | None = Field(default=None, exclude=True)
+    applied_high_impact_flags: tuple[str, ...] = Field(default=(), exclude=True)
     redacted: bool = True
     error_code: str | None = None
     error_message: str | None = None

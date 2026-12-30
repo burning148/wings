@@ -246,7 +246,7 @@ class CopilotSessionService:
                         else None
                     ),
                     action_confirm_json=(
-                        build_ledger_action_card(turn_result.pending_proposal)
+                        build_ledger_action_card(turn_result.pending_proposal, staff.id)
                         if turn_result.pending_proposal is not None
                         else None
                     ),
