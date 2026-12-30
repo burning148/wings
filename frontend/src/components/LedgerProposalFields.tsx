@@ -16,10 +16,11 @@ interface Props {
   proposal: ActionProposalPayload;
   edits: ProposalEdits;
   disabled?: boolean;
+  stepLabel?: string;
   onEdit?: (field: string, value: unknown) => void;
 }
 
-export function LedgerProposalFields({ proposal, edits, disabled, onEdit }: Props) {
+export function LedgerProposalFields({ proposal, edits, disabled, stepLabel, onEdit }: Props) {
   const flags = proposalFlags(proposal, edits);
   const preview = payoutPreview(proposal, edits);
   const facts = proposal.precondition_snapshot?.facts ?? {};
@@ -27,8 +28,12 @@ export function LedgerProposalFields({ proposal, edits, disabled, onEdit }: Prop
   const editable = proposal.editable_fields ?? [];
 
   return (
-    <fieldset className="ws-ledger-proposal" disabled={disabled}>
-      <legend>{proposal.title}</legend>
+    <fieldset
+      className="ws-ledger-proposal"
+      disabled={disabled}
+      data-testid={`ledger-proposal-${proposal.tool_name}`}
+    >
+      <legend>{stepLabel ? `${stepLabel} · ${proposal.title}` : proposal.title}</legend>
       <span>{proposal.precondition_snapshot?.entity_id}</span>
       {flags.length > 0 && (
         <div className="ws-status-tag tone-high" role="status">

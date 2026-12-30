@@ -1441,3 +1441,167 @@ async def test_compliance_review_batch_decision_atomic_commit_and_rollback(
                 )
             )
         ).one()
+
+
+async def test_ticket_two_step_attendance_supplement_commit_idempotency_and_rollback(
+    eval_db: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    """验证两步考勤补差有序校验、联动改参、重复确认幂等及第二步失败整事务回滚。"""
+    from decimal import Decimal
+
+    from wings.domain_ledger.models import PayoutItem
+
+    db_url, session_factory = eval_db
+    two_step_script = [
+        _script_shift_proposal(),
+        ScriptedResponse(
+            content="",
+            tool_calls=[
+                ToolCall(
+                    id="adjust-payout",
+                    name="adjust_payout_item",
+                    arguments={
+                        "payout_item_id": "PO-20260414-101",
+                        "adjustment_type": "base_pay_supplement",
+                        "delta_amount_cny": "130.00",
+                        "reason": "联动考勤更正补差",
+                    },
+                )
+            ],
+            usage=TokenUsage(input_tokens=60, output_tokens=30),
+        ),
+        ScriptedResponse(
+            content=json.dumps(
+                {
+                    "intent": "attendance_supplement",
+                    "risk_level": "medium",
+                    "summary": "两步考勤更正与结算补差",
+                    "proposed_reply": "您好，已完成考勤工时更正与对应结算差额补发。",
+                },
+                ensure_ascii=False,
+            ),
+            usage=TokenUsage(input_tokens=80, output_tokens=40),
+        ),
+    ]
+    fake = FakeLLMProviderAdapter(
+        provider_name=ProviderName.DOUBAO_ARK,
+        script=[*two_step_script, *two_step_script],
+    )
+    app = _make_test_app(db_url=db_url, fake_adapter=fake)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        await _login_staff(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
+
+        # 场景 A：两步成功 + 联动改参 + 重复确认幂等
+        evt_a = await client.post(
+            "/api/v1/events/ticket-messages",
+            json={
+                "event_id": f"evt-twostep-ok-{uuid.uuid4().hex[:8]}",
+                "worker_code": "WK-SZ-001",
+                "site_code": "SZ-BAOAN-01",
+                "content": "请核查 SH-20260412-101 并对 PO-20260414-101 联动补差。",
+                "occurred_at": "2026-04-15T10:15:00Z",
+                "execution": "sync",
+            },
+        )
+        assert evt_a.status_code == 200, evt_a.text
+        data_a = evt_a.json()
+        detail_a = await client.get(f"/api/v1/workspace/threads/tkt-{data_a['ticket_id']}")
+        proposals_a = detail_a.json()["draft"]["action_proposals"]
+        assert [p["tool_name"] for p in proposals_a] == [
+            "correct_shift_record",
+            "adjust_payout_item",
+        ]
+        p1_id, p2_id = proposals_a[0]["proposal_id"], proposals_a[1]["proposal_id"]
+        url_a = f"/api/v1/approvals/{data_a['approval_request_id']}/actions"
+
+        # 第二步触发红线（> ¥5,000）时整体回滚，第一步 ShiftRecord 不得落盘
+        rb_redline = await client.post(
+            url_a,
+            json={
+                "action": "approve",
+                "decision_note": "尝试超额补差",
+                "action_edits": {
+                    p1_id: {"approved_hours": "6.00"},
+                    p2_id: {"delta_amount_cny": "6000.00"},
+                },
+            },
+        )
+        assert rb_redline.status_code == 422, rb_redline.text
+        async with session_factory() as s:
+            shift = await s.get(ShiftRecord, "SH-20260412-101")
+            payout = await s.get(PayoutItem, "PO-20260414-101")
+            assert shift is not None and shift.version == 1
+            assert payout is not None and payout.version == 1
+            assert not (
+                await s.scalars(
+                    select(AuditEventRecord).where(
+                        AuditEventRecord.event_type == "ledger_write_executed"
+                    )
+                )
+            ).all()
+
+        # 正常联动改参并一次批准完成两步落账
+        ok_a = await client.post(
+            url_a,
+            json={
+                "action": "approve",
+                "decision_note": "复核考勤与补差金额无误",
+                "action_edits": {
+                    p1_id: {"approved_hours": "6.00"},
+                    p2_id: {"delta_amount_cny": "156.00"},
+                },
+            },
+        )
+        assert ok_a.status_code == 200, ok_a.text
+        assert (await client.post(url_a, json={"action": "approve"})).status_code == 409
+
+        async with session_factory() as s:
+            shift = await s.get(ShiftRecord, "SH-20260412-101")
+            payout = await s.get(PayoutItem, "PO-20260414-101")
+            ticket = await s.get(Ticket, data_a["ticket_id"])
+            assert shift is not None and shift.version == 2 and str(shift.approved_hours) == "6.00"
+            assert payout is not None and payout.version == 2
+            assert payout.net_amount_cny == Decimal("364.00")
+            assert ticket is not None and ticket.status == "resolved"
+            ledger_audits = (
+                await s.scalars(
+                    select(AuditEventRecord).where(
+                        AuditEventRecord.event_type == "ledger_write_executed"
+                    )
+                )
+            ).all()
+            assert len(ledger_audits) == 2
+
+        # 场景 B：第二步发生并发版本冲突时整事务回滚
+        evt_b = await client.post(
+            "/api/v1/events/ticket-messages",
+            json={
+                "event_id": f"evt-twostep-conflict-{uuid.uuid4().hex[:8]}",
+                "worker_code": "WK-SZ-001",
+                "site_code": "SZ-BAOAN-01",
+                "content": "再次核查 SH-20260412-101 与 PO-20260414-101。",
+                "occurred_at": "2026-04-15T10:20:00Z",
+                "execution": "sync",
+            },
+        )
+        assert evt_b.status_code == 200, evt_b.text
+        data_b = evt_b.json()
+        # 人为推进 PayoutItem.version 制造第二步并发版本冲突
+        async with session_factory() as s, s.begin():
+            po = await s.get(PayoutItem, "PO-20260414-101")
+            assert po is not None
+            po.version += 1
+        url_b = f"/api/v1/approvals/{data_b['approval_request_id']}/actions"
+        conflict_b = await client.post(
+            url_b,
+            json={"action": "approve", "decision_note": "版本冲突回滚测试"},
+        )
+        assert conflict_b.status_code == 409, conflict_b.text
+        async with session_factory() as s:
+            shift_b = await s.get(ShiftRecord, "SH-20260412-101")
+            ticket_b = await s.get(Ticket, data_b["ticket_id"])
+            assert shift_b is not None and shift_b.version == 2
+            assert ticket_b is not None and ticket_b.status == "pending_approval"

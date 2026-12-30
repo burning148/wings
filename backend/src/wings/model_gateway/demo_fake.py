@@ -139,12 +139,64 @@ def _shift_correction_proposal(
     )
 
 
+def _payout_supplement_proposal(
+    invocation: ProviderInvocation,
+    text: str,
+) -> ScriptedResponse | None:
+    """在确定性演示模式中紧随考勤更正提案生成关联的结算明细补差提案。"""
+    if not any(tool.name == "adjust_payout_item" for tool in invocation.tools):
+        return None
+    payout = re.search(r"\bPO-\d{8}-\d+\b", text)
+    if payout is None:
+        return None
+    shift_outputs = [
+        msg
+        for msg in invocation.messages
+        if msg.role == "tool" and msg.name == "correct_shift_record"
+    ]
+    if not shift_outputs or any(
+        msg.role == "tool" and msg.name == "adjust_payout_item" for msg in invocation.messages
+    ):
+        return None
+    delta = "130.00"
+    try:
+        parsed_raw: Any = json.loads(shift_outputs[-1].content)
+        if isinstance(parsed_raw, dict):
+            parsed = cast(dict[str, Any], parsed_raw)
+            preview_raw = parsed.get("preview")
+            if isinstance(preview_raw, dict):
+                raw_delta = cast(dict[str, Any], preview_raw).get("suggested_payout_delta_cny")
+                if isinstance(raw_delta, (int, float, str)) and float(raw_delta) > 0:
+                    delta = f"{float(raw_delta):.2f}"
+    except Exception:
+        pass
+    return ScriptedResponse(
+        content="",
+        tool_calls=[
+            ToolCall(
+                id="call_adjust_payout",
+                name="adjust_payout_item",
+                arguments={
+                    "payout_item_id": payout[0],
+                    "adjustment_type": "base_pay_supplement",
+                    "delta_amount_cny": delta,
+                    "reason": "联动考勤更正补发结算差额",
+                },
+            )
+        ],
+        usage=TokenUsage(input_tokens=120, output_tokens=35),
+    )
+
+
 def _handle_ticket_invocation(invocation: ProviderInvocation) -> ScriptedResponse:
     full_text, body = _extract_user_context(invocation)
     if not any(msg.role == "tool" for msg in invocation.messages):
         proposal = _shift_correction_proposal(invocation, body, worker_bound=True)
         if proposal is not None:
             return proposal
+    payout_proposal = _payout_supplement_proposal(invocation, body)
+    if payout_proposal is not None:
+        return payout_proposal
     tool_outputs = _collect_tool_outputs(invocation)
     city_code = _parse_context_field(full_text, "city_code")
     prescreen_floor_raw = _parse_context_field(full_text, "prescreen_risk_floor") or "low"

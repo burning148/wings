@@ -1690,3 +1690,37 @@ test("工作会话展示考勤拟议动作并允许改参批准", async ({ page,
   await expect(card.getByTestId("action-confirm-resolved")).toHaveText("已执行");
   await expect(card).toContainText("建议结算差额 ¥182.00");
 });
+
+test("服务工单两步考勤补差卡支持工时联动重算差额并一次批准", async ({ page, request }) => {
+  expect((await request.post("/api/v1/sandbox/reset")).ok()).toBeTruthy();
+  const event = await request.post("/api/v1/events/ticket-messages", {
+    data: {
+      event_id: `e2e-twostep-ticket-${Date.now()}`,
+      worker_code: "WK-SZ-001",
+      site_code: "SZ-BAOAN-01",
+      content:
+        "4月12日夜班缺卡，班次 SH-20260412-101 的核定工时更正为5小时，并联动结算明细 PO-20260414-101 补差。",
+      occurred_at: "2026-04-15T10:15:00Z",
+      execution: "sync",
+    },
+  });
+  expect(event.ok()).toBeTruthy();
+  const item = await event.json();
+  expect(item.status).toBe("pending_approval");
+
+  await loginAsStaff(page, OPERATOR_ACCOUNT, OPERATOR_PASSWORD);
+  await page.getByTestId(`thread-row-tkt-${item.ticket_id}`).click();
+  const draft = page.getByTestId("workspace-draft-card");
+  await expect(draft.getByTestId("ledger-proposal-correct_shift_record")).toContainText("步骤 1");
+  await expect(draft.getByTestId("ledger-proposal-adjust_payout_item")).toContainText("步骤 2");
+  await expect(draft).toContainText("建议结算差额 ¥130.00");
+
+  // 修改第 1 步工时时，第 1 步建议差额与第 2 步调账金额即时联动重算
+  await draft.getByLabel("核定工时").fill("6.00");
+  await expect(draft).toContainText("建议结算差额 ¥156.00");
+  await expect(draft.getByLabel("调账差额（元）")).toHaveValue("156.00");
+
+  await draft.getByLabel(/审批说明/).fill("复核门岗签到并同步补差");
+  await draft.getByTestId("draft-confirm-btn").click();
+  await expect(page.getByTestId("sent-summary-card")).toContainText("由 AI 智能助手生成");
+});

@@ -1,7 +1,7 @@
 import { ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { LedgerProposalFields } from "./LedgerProposalFields";
-import { proposalFlags, type ActionEdits } from "./ledgerProposal";
+import { payoutPreview, proposalFlags, type ActionEdits } from "./ledgerProposal";
 import type { WorkspaceDraftView } from "../api/workspace";
 
 interface InlineDraftCardProps {
@@ -22,12 +22,49 @@ export function InlineDraftCard({
   onConfirm,
 }: InlineDraftCardProps) {
   const [actionEdits, setActionEdits] = useState<ActionEdits>({});
+  const [deltaManuallyEdited, setDeltaManuallyEdited] = useState(false);
   const [note, setNote] = useState("");
   const proposals = draft.action_proposals ?? [];
+  const isTwoStepAttendance =
+    proposals.length === 2 &&
+    proposals[0].tool_name === "correct_shift_record" &&
+    proposals[1].tool_name === "adjust_payout_item";
   const noteRequired = proposals.some((proposal) =>
     proposalFlags(proposal, actionEdits[proposal.proposal_id] ?? {}).length > 0,
   );
   const canConfirm = !confirming && Boolean(content.trim()) && (!noteRequired || Boolean(note.trim()));
+
+  const handleProposalEdit = (proposalId: string, field: string, value: unknown) => {
+    setActionEdits((previous) => {
+      const next: ActionEdits = {
+        ...previous,
+        [proposalId]: { ...previous[proposalId], [field]: value },
+      };
+      if (isTwoStepAttendance) {
+        const shiftProposal = proposals[0];
+        const payoutProposal = proposals[1];
+        if (
+          proposalId === payoutProposal.proposal_id &&
+          field === "delta_amount_cny"
+        ) {
+          setDeltaManuallyEdited(true);
+        } else if (
+          proposalId === shiftProposal.proposal_id &&
+          (field === "approved_hours" || field === "overtime_hours") &&
+          !deltaManuallyEdited
+        ) {
+          const recalculated = payoutPreview(shiftProposal, next[shiftProposal.proposal_id] ?? {});
+          if (recalculated != null && Number(recalculated) > 0) {
+            next[payoutProposal.proposal_id] = {
+              ...next[payoutProposal.proposal_id],
+              delta_amount_cny: recalculated,
+            };
+          }
+        }
+      }
+      return next;
+    });
+  };
 
   return (
     <section className="ws-draft-card" data-testid="workspace-draft-card">
@@ -71,16 +108,14 @@ export function InlineDraftCard({
         aria-label={draft.recipient_label}
       />
 
-      {proposals.map((proposal) => (
+      {proposals.map((proposal, index) => (
         <LedgerProposalFields
           key={proposal.proposal_id}
           proposal={proposal}
+          stepLabel={proposals.length > 1 ? `步骤 ${index + 1}` : undefined}
           disabled={confirming}
           edits={actionEdits[proposal.proposal_id] ?? {}}
-          onEdit={(field, value) => setActionEdits((previous) => ({
-            ...previous,
-            [proposal.proposal_id]: { ...previous[proposal.proposal_id], [field]: value },
-          }))}
+          onEdit={(field, value) => handleProposalEdit(proposal.proposal_id, field, value)}
         />
       ))}
       {proposals.length > 0 && (

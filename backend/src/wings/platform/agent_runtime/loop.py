@@ -117,6 +117,7 @@ class AgentLoopConfig:
     tool_tags: frozenset[str] | None = None
     include_write_tools: bool = True
     draft_after_ledger_proposal: bool = False
+    max_ledger_proposals: int = 1
     response_schema: type[BaseModel] | None = None
     stream_reply_field: str | None = None
     skip_structured_on_sentinel: bool = False
@@ -167,6 +168,10 @@ class ApprovalResumeDecision:
     decision_note: str | None = None
 
 
+def _empty_proposals() -> list[ActionProposalPayload]:
+    return []
+
+
 @dataclass
 class AgentLoopOutcome:
     """AgentLoopRunner 产出的终态或中断态执行结果。"""
@@ -183,6 +188,7 @@ class AgentLoopOutcome:
     emitted_live_delta: bool
     metrics: RunMetricsAccumulator
     messages: list[GatewayMessage]
+    pending_proposals: list[ActionProposalPayload] = field(default_factory=_empty_proposals)
 
 
 class _LoopGraphState(TypedDict):
@@ -195,6 +201,7 @@ class _LoopGraphState(TypedDict):
     final_text: str
     parsed_output: dict[str, Any] | None
     pending_proposal: dict[str, Any] | None
+    pending_proposals: list[dict[str, Any]]
     pending_tool_call_id: str | None
     approval_decision: dict[str, Any] | None
     approved_tool_result: dict[str, Any] | None
@@ -429,6 +436,7 @@ def _build_compiled_graph(runtime: _LoopRuntime, checkpointer: Any | None) -> An
         evidence_items = list(state["evidence_items"])
         empty_reasons = list(state["tool_empty_reasons"])
         tool_calls_used = int(state["tool_calls_used"])
+        pending_proposals = list(state.get("pending_proposals") or [])
 
         allowed_names = frozenset(
             spec.name
@@ -546,36 +554,62 @@ def _build_compiled_graph(runtime: _LoopRuntime, checkpointer: Any | None) -> An
                         summary=verdict.reason,
                     )
                     await runtime.stream_sink.emit_policy_interrupt(verdict.proposal)
-                    status = "awaiting_approval"
                     if (
                         runtime.config.draft_after_ledger_proposal
                         and verdict.proposal.precondition_snapshot
                     ):
-                        # 工单继续生成待审答复，拟议动作留给外层审批事务执行。
-                        for pending_call in last_msg.tool_calls:
-                            if any(m.tool_call_id == pending_call.id for m in messages):
-                                continue
-                            messages.append(
-                                GatewayMessage(
-                                    role="tool",
-                                    name=pending_call.name,
-                                    tool_call_id=pending_call.id,
-                                    content=(
-                                        "拟议动作已生成，等待人工批准。"
-                                        if pending_call.id == call.id
-                                        else "该工具尚未执行。"
-                                    ),
-                                )
+                        pending_proposals.append(verdict.proposal.model_dump(mode="json"))
+                        preview_json = json.dumps(
+                            {
+                                "status": "pending_approval",
+                                "proposal_id": verdict.proposal.proposal_id,
+                                "tool_name": verdict.proposal.tool_name,
+                                "preview": verdict.proposal.preview,
+                                "message": "拟议动作已生成，等待人工批准。",
+                            },
+                            ensure_ascii=False,
+                        )
+                        messages.append(
+                            GatewayMessage(
+                                role="tool",
+                                name=call.name,
+                                tool_call_id=call.id,
+                                content=preview_json,
                             )
-                        status = "drafting_after_proposal"
+                        )
+                        if len(pending_proposals) >= runtime.config.max_ledger_proposals:
+                            for pending_call in last_msg.tool_calls:
+                                if any(m.tool_call_id == pending_call.id for m in messages):
+                                    continue
+                                messages.append(
+                                    GatewayMessage(
+                                        role="tool",
+                                        name=pending_call.name,
+                                        tool_call_id=pending_call.id,
+                                        content="该工具尚未执行。",
+                                    )
+                                )
+                            return {
+                                "messages": [m.model_dump(mode="json") for m in messages],
+                                "tool_calls_used": tool_calls_used,
+                                "evidence_items": evidence_items,
+                                "tool_empty_reasons": empty_reasons,
+                                "pending_proposal": pending_proposals[0],
+                                "pending_proposals": pending_proposals,
+                                "pending_tool_call_id": call.id,
+                                "status": "drafting_after_proposal",
+                                "metrics": _metrics_to_dict(metrics),
+                            }
+                        continue
                     return {
                         "messages": [m.model_dump(mode="json") for m in messages],
                         "tool_calls_used": tool_calls_used,
                         "evidence_items": evidence_items,
                         "tool_empty_reasons": empty_reasons,
                         "pending_proposal": verdict.proposal.model_dump(mode="json"),
+                        "pending_proposals": [verdict.proposal.model_dump(mode="json")],
                         "pending_tool_call_id": call.id,
-                        "status": status,
+                        "status": "awaiting_approval",
                         "metrics": _metrics_to_dict(metrics),
                     }
 
@@ -667,6 +701,17 @@ def _build_compiled_graph(runtime: _LoopRuntime, checkpointer: Any | None) -> An
                 )
 
         if int(state["step_idx"]) >= runtime.config.max_steps:
+            if pending_proposals and runtime.config.draft_after_ledger_proposal:
+                return {
+                    "messages": [m.model_dump(mode="json") for m in messages],
+                    "tool_calls_used": tool_calls_used,
+                    "evidence_items": evidence_items,
+                    "tool_empty_reasons": empty_reasons,
+                    "pending_proposal": pending_proposals[0],
+                    "pending_proposals": pending_proposals,
+                    "status": "drafting_after_proposal",
+                    "metrics": _metrics_to_dict(metrics),
+                }
             metrics.record_error_span("max_steps_exceeded", "max_steps_exceeded")
             return {
                 "messages": [m.model_dump(mode="json") for m in messages],
@@ -683,6 +728,8 @@ def _build_compiled_graph(runtime: _LoopRuntime, checkpointer: Any | None) -> An
             "tool_calls_used": tool_calls_used,
             "evidence_items": evidence_items,
             "tool_empty_reasons": empty_reasons,
+            "pending_proposal": pending_proposals[0] if pending_proposals else None,
+            "pending_proposals": pending_proposals,
             "status": "running",
             "metrics": _metrics_to_dict(metrics),
         }
@@ -1144,6 +1191,16 @@ class AgentLoopRunner:
         proposal_raw = raw_state.get("pending_proposal")
         if isinstance(proposal_raw, Mapping):
             pending_proposal = ActionProposalPayload.model_validate(proposal_raw)
+        pending_proposals_raw = raw_state.get("pending_proposals")
+        pending_proposals: list[ActionProposalPayload] = []
+        if isinstance(pending_proposals_raw, list):
+            pending_proposals = [
+                ActionProposalPayload.model_validate(item)
+                for item in cast(list[Any], pending_proposals_raw)
+                if isinstance(item, Mapping)
+            ]
+        if not pending_proposals and pending_proposal is not None:
+            pending_proposals = [pending_proposal]
 
         approved_result: ToolInvocationResult | None = None
         approved_raw = raw_state.get("approved_tool_result")
@@ -1178,6 +1235,7 @@ class AgentLoopRunner:
             emitted_live_delta=bool(raw_state.get("emitted_live_delta", False)),
             metrics=metrics,
             messages=messages,
+            pending_proposals=pending_proposals,
         )
 
     async def run(
@@ -1215,6 +1273,7 @@ class AgentLoopRunner:
             "final_text": "",
             "parsed_output": None,
             "pending_proposal": None,
+            "pending_proposals": [],
             "pending_tool_call_id": None,
             "approval_decision": None,
             "approved_tool_result": None,

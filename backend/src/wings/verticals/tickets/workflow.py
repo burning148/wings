@@ -527,6 +527,7 @@ async def run_ticket_turn(
                 max_tool_calls=MAX_TOOL_CALLS,
                 tool_tags=TICKET_TOOL_TAGS | {"ticket_ledger_write"},
                 draft_after_ledger_proposal=True,
+                max_ledger_proposals=2,
                 response_schema=TicketDispositionDraft,
                 metadata_base={
                     "entity_type": "Ticket",
@@ -570,6 +571,18 @@ async def run_ticket_turn(
                 ),
             )
 
+        collected_proposals = [
+            p.model_dump(mode="json") for p in loop_outcome.pending_proposals
+        ]
+        if len(collected_proposals) > 2 or (
+            len(collected_proposals) == 2
+            and [p["tool_name"] for p in collected_proposals]
+            != ["correct_shift_record", "adjust_payout_item"]
+        ):
+            collected_proposals = collected_proposals[:1]
+            if failure_reason is None:
+                failure_reason = "invalid_action_proposal_sequence"
+
         return {
             "step_spans": spans,
             "allowed_evidence_index": allowed_evidence,
@@ -577,11 +590,7 @@ async def run_ticket_turn(
             "has_ledger_discrepancy": has_ledger_discrepancy,
             "has_unlawful_deduction": has_unlawful_deduction,
             "draft": redacted_draft_dict,
-            "action_proposals": (
-                [loop_outcome.pending_proposal.model_dump(mode="json")]
-                if loop_outcome.pending_proposal is not None
-                else []
-            ),
+            "action_proposals": collected_proposals,
             "llm_failure_reason": failure_reason,
             "extra_guardrail_reasons": extra_guardrail_reasons,
             "ttft_ms": loop_outcome.metrics.ttft_ms,
