@@ -94,7 +94,7 @@ def _build_registry() -> tuple[ToolRegistry, list[str]]:
             editable_fields=frozenset({"amended_content", "reason"}),
             required_permission=PermissionCode.WORKSPACE_USE.value,
             required_approval_permission=PermissionCode.WORK_ITEM_REOPEN_AMEND.value,
-            required_approval_role=ActorRole.COMPLIANCE_REVIEWER,
+            required_approval_role=ActorRole.OPERATOR,
             action_title="重开并追加更正",
         )
     )

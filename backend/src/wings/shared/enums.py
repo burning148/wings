@@ -29,8 +29,8 @@ class RiskLevel(StrEnum):
 class ActorRole(StrEnum):
     """限定人工审批权限边界的内部工作台操作员岗位角色。"""
 
-    CASE_SPECIALIST = "CaseSpecialist"
-    COMPLIANCE_REVIEWER = "ComplianceReviewer"
+    OPERATOR = "Operator"
+    SYSTEM_ADMIN = "SystemAdmin"
 
 
 class TicketStatus(StrEnum):
@@ -82,7 +82,6 @@ class ApprovalAction(StrEnum):
     APPROVE = "approve"
     EDIT_AND_APPROVE = "edit_and_approve"
     REJECT_AND_TAKEOVER = "reject_and_takeover"
-    ESCALATE = "escalate"
 
 
 class OutboundOrigin(StrEnum):

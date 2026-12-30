@@ -78,7 +78,7 @@ from wings.shared import (
     RiskLevel,
     ServiceUnavailableError,
     WingsError,
-    resolve_required_permission_for_role,
+    resolve_required_permission_for_risk,
 )
 
 _STEP_PROGRESS_LABELS: dict[str, str] = {
@@ -252,7 +252,7 @@ class WorkspaceActionService:
                 raise IdempotencyConflictError("当前事项没有待确认的人工审批单")
             required_perm = (
                 latest_appr.required_permission
-                or resolve_required_permission_for_role(latest_appr.assigned_role).value
+                or resolve_required_permission_for_risk(latest_appr.risk_level).value
             )
             if not staff.has_permission(required_perm):
                 async with self._session_factory() as audit_session, audit_session.begin():
@@ -464,7 +464,7 @@ class WorkspaceActionService:
             and latest_appr.status == ApprovalStatus.PENDING.value
             and staff.has_permission(
                 latest_appr.required_permission
-                or resolve_required_permission_for_role(latest_appr.assigned_role).value
+                or resolve_required_permission_for_risk(latest_appr.risk_level).value
             )
         )
         is_closed = current_detail.status in ("resolved", "auto_closed")
@@ -646,7 +646,7 @@ class WorkspaceActionService:
                     or locked_appr.status != ApprovalStatus.PENDING.value
                     or not staff.has_permission(
                         locked_appr.required_permission
-                        or resolve_required_permission_for_role(locked_appr.assigned_role).value
+                        or resolve_required_permission_for_risk(locked_appr.risk_level).value
                     )
                 ):
                     raise IdempotencyConflictError("审批单状态已变化，无法更新草稿")
@@ -1021,7 +1021,7 @@ class WorkspaceActionService:
         thread_id: str,
         confirm_id: str,
     ) -> WorkspaceThreadMutationResponse:
-        """确定性执行待确认的升级、接管或更正确认卡片动作。"""
+        """确定性执行待确认的接管或更正确认卡片动作。"""
         workspace_service = self._workspace_service()
         current_detail = await workspace_service.get_thread_detail(staff=staff, thread_id=thread_id)
         if (
@@ -1107,26 +1107,7 @@ class WorkspaceActionService:
         next_assigned_role: str | None = None
         next_risk_level: str | None = None
 
-        if kind == "escalate":
-            if latest_appr is None:
-                raise IdempotencyConflictError("当前事项没有待确认的人工审批单")
-            appr_resp = await hitl_service.execute_approval_action(
-                approval_id=latest_appr.id,
-                actor_role=staff.role,
-                staff=staff,
-                payload=ApprovalActionRequest(
-                    action=ApprovalAction.ESCALATE,
-                    risk_level=RiskLevel.HIGH,
-                    decision_note=str(meta.get("decision_note") or "对话指令升级转交风控审核员"),
-                ),
-            )
-            now = appr_resp.decided_at or now
-            sys_msg_id = f"sys-{appr_resp.audit_event_id}"
-            sys_msg_text = "已升级转交风控审核员处理，专员侧已切换为只读跟进"
-            next_wt_status = "pending"
-            next_assigned_role = appr_resp.assigned_role.value
-            next_risk_level = appr_resp.risk_level.value
-        elif kind == "takeover":
+        if kind == "takeover":
             if latest_appr is None:
                 raise IdempotencyConflictError("当前事项没有待确认的人工审批单")
             appr_resp = await hitl_service.execute_approval_action(

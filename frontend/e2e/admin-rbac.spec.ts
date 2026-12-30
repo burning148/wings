@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
-const CASE_SPECIALIST_ACCOUNT = "lin.xiao@wings-hr.cn";
-const CASE_SPECIALIST_PASSWORD = "wings-staff-123";
+const OPERATOR_ACCOUNT = "lin.xiao@wings-hr.cn";
+const OPERATOR_PASSWORD = "wings-staff-123";
 const ADMIN_ACCOUNT = "admin@wings-hr.cn";
 const ADMIN_PASSWORD = "wings-admin-123";
 
@@ -61,7 +61,7 @@ test.describe.serial("Spec 1B-T6 Admin RBAC Center, Force Password Change, and S
   test("1. Frontline Staff Sees Pure Workspace Without Admin Entry or Model Switcher, Blocked on /admin, and Sees Uncovered Warning", async ({
     page,
   }) => {
-    await loginThroughUi(page, CASE_SPECIALIST_ACCOUNT, CASE_SPECIALIST_PASSWORD);
+    await loginThroughUi(page, OPERATOR_ACCOUNT, OPERATOR_PASSWORD);
 
     await expect(page.getByTestId("workspace-sidebar")).toBeVisible();
     await expect(page.getByTestId("workspace-canvas")).toBeVisible();
@@ -111,10 +111,13 @@ test.describe.serial("Spec 1B-T6 Admin RBAC Center, Force Password Change, and S
     await expect(page).toHaveURL(/\/admin\/roles$/);
     await expect(page.getByTestId("admin-roles-panel")).toBeVisible();
 
-    for (const builtinCode of ["CaseSpecialist", "ComplianceReviewer", "SystemAdmin"]) {
+    for (const builtinCode of ["Operator", "SystemAdmin"]) {
       await expect(page.getByTestId(`admin-role-builtin-badge-${builtinCode}`)).toContainText("系统内置");
       await expect(page.getByTestId(`admin-role-delete-${builtinCode}`)).toBeDisabled();
     }
+
+    await expect(page.getByTestId("admin-role-item-Operator")).toContainText("运营专员");
+    await expect(page.getByTestId("admin-role-item-SystemAdmin")).toContainText("系统管理员");
 
     await page.getByTestId("admin-create-role-btn").click();
     await page.getByTestId("admin-role-code-input").fill(customRoleCode);
@@ -139,7 +142,8 @@ test.describe.serial("Spec 1B-T6 Admin RBAC Center, Force Password Change, and S
     await page.getByTestId("create-staff-email").fill(tempEmail);
     await page.getByTestId("create-staff-name").fill(tempDisplayName);
     await page.getByTestId("create-staff-password").fill(initPassword);
-    // 分配多角色：CaseSpecialist + 新建自定义角色
+    // 分配运营专员和自定义角色
+    await page.getByTestId("create-staff-role-Operator").check();
     await page.getByTestId(`create-staff-role-${customRoleCode}`).check();
 
     // 勾选首个 Client 级初始数据域

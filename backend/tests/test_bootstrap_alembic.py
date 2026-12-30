@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import os
+import uuid
 from pathlib import Path
 
 import httpx
 import psycopg
 import pytest
+from alembic import command
 from alembic.config import Config as AlembicConfig
 from alembic.script import ScriptDirectory
+from psycopg import conninfo, sql
+from sqlalchemy.engine import make_url
 
 from wings.api.app import create_app
 from wings.api.bootstrap import (
@@ -166,3 +170,108 @@ async def test_live_readyz_passes_against_migrated_wings_eval() -> None:
     assert expected_head in body["checks"]["database"]["detail"]
     assert body["checks"]["config"]["ok"] is True
     assert body["checks"]["model_gateway"]["ok"] is True
+
+
+def test_operator_upgrade_preserves_legacy_work_and_custom_grants() -> None:
+    db_url = _get_eval_db_url()
+    if not _postgres_reachable(db_url):
+        pytest.skip("PostgreSQL wings_eval 未启动")
+    sync_dsn = to_sync_psycopg_dsn(db_url)
+    db_name = f"wings_operator_{uuid.uuid4().hex[:12]}"
+    with psycopg.connect(sync_dsn, autocommit=True) as admin:
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db_name)))
+        try:
+            test_dsn = conninfo.make_conninfo(sync_dsn, dbname=db_name)
+            config = AlembicConfig(str(resolve_alembic_ini_path()))
+            config.set_main_option(
+                "sqlalchemy.url",
+                make_url(db_url)
+                .set(database=db_name)
+                .render_as_string(hide_password=False)
+                .replace("%", "%%"),
+            )
+            command.upgrade(config, "20260401_0017")
+            with psycopg.connect(test_dsn) as conn:
+                conn.execute("""
+                    INSERT INTO staff_accounts (
+                        id, email, display_name, role, password_hash, created_at, updated_at
+                    ) VALUES
+                        ('legacy-dual', 'dual@example.org', '双角色员工', 'CaseSpecialist',
+                         'test', now(), now()),
+                        ('legacy-risk', 'risk@example.org', '风险审批员工', 'ComplianceReviewer',
+                         'test', now(), now())
+                    """)
+                conn.execute("""
+                    INSERT INTO roles (id, code, name, created_at, updated_at)
+                    VALUES ('custom-role', 'ScopeReviewer', '自定义复核', now(), now())
+                    """)
+                conn.execute("""
+                    INSERT INTO staff_roles (staff_id, role_id, created_at) VALUES
+                        ('legacy-dual', 'ROLE-CASE-SPECIALIST', now()),
+                        ('legacy-dual', 'ROLE-COMPLIANCE-REVIEWER', now()),
+                        ('legacy-dual', 'custom-role', now()),
+                        ('legacy-risk', 'ROLE-COMPLIANCE-REVIEWER', now())
+                    """)
+                conn.execute("""
+                    INSERT INTO staff_data_scopes (id, staff_id, scope_type, site_id, created_at)
+                    VALUES ('legacy-scope', 'legacy-dual', 'site', 'authorized-site', now())
+                    """)
+                conn.execute("""
+                    INSERT INTO disposition_plans (
+                        id, entity_type, entity_id, turn_no, risk_level, intent, summary,
+                        proposed_reply, idempotency_key, created_at
+                    ) VALUES (
+                        'legacy-plan', 'Ticket', 'legacy-ticket', 1, 'high', 'review',
+                        '历史方案', '历史答复', 'legacy-plan-key', now()
+                    )
+                    """)
+                conn.execute("""
+                    INSERT INTO approval_requests (
+                        id, entity_type, entity_id, turn_no, disposition_plan_id, status,
+                        risk_level, assigned_role, decided_by_role, decision_note, due_at,
+                        idempotency_key, created_at, updated_at, required_permission
+                    ) VALUES (
+                        'legacy-approval', 'Ticket', 'legacy-ticket', 1, 'legacy-plan', 'approved',
+                        'high', 'ComplianceReviewer', 'CaseSpecialist', '历史审批说明',
+                        now(), 'legacy-approval-key', now(), now(), 'approval:risk:high'
+                    )
+                    """)
+                conn.execute("""
+                    INSERT INTO work_threads (
+                        id, category, owner_staff_id, assigned_role, title, subtitle, status,
+                        risk_level, created_at, updated_at
+                    ) VALUES (
+                        'legacy-thread', 'Ticket', 'legacy-dual', 'ComplianceReviewer',
+                        '历史会话', '摘要', 'escalated', 'high', now(), now()
+                    )
+                    """)
+            command.upgrade(config, "head")
+            with psycopg.connect(test_dsn) as conn:
+                assert conn.execute("""
+                    SELECT sa.role, array_agg(r.code ORDER BY r.code)
+                    FROM staff_accounts sa
+                    JOIN staff_roles sr ON sr.staff_id = sa.id
+                    JOIN roles r ON r.id = sr.role_id
+                    GROUP BY sa.id ORDER BY sa.id
+                    """).fetchall() == [
+                    ("Operator", ["Operator", "ScopeReviewer"]),
+                    ("Operator", ["Operator"]),
+                ]
+                assert conn.execute("""
+                    SELECT assigned_role, decided_by_role, decision_note, required_permission
+                    FROM approval_requests WHERE id = 'legacy-approval'
+                    """).fetchone() == (
+                    "Operator",
+                    "Operator",
+                    "历史审批说明",
+                    "approval:risk:high",
+                )
+                assert conn.execute("""
+                    SELECT owner_staff_id, assigned_role, title, status
+                    FROM work_threads WHERE id = 'legacy-thread'
+                    """).fetchone() == ("legacy-dual", "Operator", "历史会话", "pending")
+                assert conn.execute("""
+                    SELECT site_id FROM staff_data_scopes WHERE id = 'legacy-scope'
+                    """).fetchone() == ("authorized-site",)
+        finally:
+            admin.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(db_name)))

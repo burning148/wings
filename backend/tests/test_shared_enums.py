@@ -21,7 +21,7 @@ from wings.shared import (
 
 def test_canonical_domain_enums_match_spec_values() -> None:
     assert [e.value for e in RiskLevel] == ["low", "medium", "high"]
-    assert [e.value for e in ActorRole] == ["CaseSpecialist", "ComplianceReviewer"]
+    assert [e.value for e in ActorRole] == ["Operator", "SystemAdmin"]
     assert [e.value for e in TicketStatus] == [
         "processing",
         "pending_approval",
@@ -45,7 +45,6 @@ def test_canonical_domain_enums_match_spec_values() -> None:
         "approve",
         "edit_and_approve",
         "reject_and_takeover",
-        "escalate",
     ]
     assert [e.value for e in OutboundOrigin] == [
         "ai_auto",
@@ -76,13 +75,13 @@ def test_risk_level_escalate_never_downgrades() -> None:
 
 def test_domain_errors_expose_structured_code_and_details() -> None:
     err = AuthorizationError(
-        "ComplianceReviewer role required",
-        details={"required_role": ActorRole.COMPLIANCE_REVIEWER.value},
+        "Operator role required",
+        details={"required_role": ActorRole.OPERATOR.value},
     )
     assert isinstance(err, WingsError)
     assert err.code == "authorization_error"
-    assert str(err) == "ComplianceReviewer role required"
-    assert err.details == {"required_role": "ComplianceReviewer"}
+    assert str(err) == "Operator role required"
+    assert err.details == {"required_role": "Operator"}
 
     assert issubclass(DomainValidationError, WingsError)
     assert issubclass(IdempotencyConflictError, WingsError)

@@ -34,7 +34,7 @@ from wings.shared import (
     OutboundOrigin,
     RiskLevel,
     TicketStatus,
-    resolve_required_permission_for_role,
+    resolve_required_permission_for_risk,
 )
 from wings.verticals.tickets.workflow import TicketTurnInput, run_ticket_turn
 
@@ -291,18 +291,8 @@ class TicketIntakeService:
                 )
                 escalated = new_risk != prev_appr_risk
 
-                prev_role = (
-                    ActorRole(pending_approval.assigned_role)
-                    if pending_approval is not None
-                    else ActorRole.CASE_SPECIALIST
-                )
-                new_role = (
-                    ActorRole.COMPLIANCE_REVIEWER if new_risk == RiskLevel.HIGH else prev_role
-                )
-                role_reassigned = new_role != prev_role
-
                 extra_tags = ["concurrent_pending_message"]
-                if escalated or role_reassigned:
+                if escalated:
                     extra_tags.append("concurrent_pending_escalation")
 
                 merged_ticket_reasons = _dedupe_str(
@@ -327,10 +317,9 @@ class TicketIntakeService:
                 if pending_approval is not None:
                     pending_approval.has_new_pending_message = True
                     pending_approval.risk_level = new_risk.value
-                    pending_approval.assigned_role = new_role.value
-                    pending_approval.required_permission = (
-                        resolve_required_permission_for_role(new_role).value
-                    )
+                    pending_approval.required_permission = resolve_required_permission_for_risk(
+                        new_risk
+                    ).value
                     pending_approval.guardrail_reasons = _dedupe_str(
                         [
                             *(pending_approval.guardrail_reasons or []),
@@ -361,7 +350,7 @@ class TicketIntakeService:
                     turn_no=db_ticket.turn_no,
                     event_type=(
                         "concurrent_pending_message_escalated"
-                        if (escalated or role_reassigned)
+                        if escalated
                         else "concurrent_pending_message_received"
                     ),
                     actor_role="system",
@@ -371,9 +360,6 @@ class TicketIntakeService:
                         "previous_risk_level": prev_appr_risk.value,
                         "new_risk_level": new_risk.value,
                         "escalated": escalated,
-                        "previous_assigned_role": prev_role.value,
-                        "new_assigned_role": new_role.value,
-                        "role_reassigned": role_reassigned,
                         "due_at": due_at.isoformat() if due_at is not None else None,
                         "has_new_pending_message": True,
                         "guardrail_reasons": merged_ticket_reasons,
@@ -402,7 +388,7 @@ class TicketIntakeService:
                     guardrail_reasons=merged_ticket_reasons,
                     disposition_plan_id=disposition_plan_id,
                     approval_request_id=approval_id,
-                    assigned_role=new_role,
+                    assigned_role=ActorRole.OPERATOR,
                     due_at=due_at,
                     rule_set_version=prescreen.rule_set_version,
                 )

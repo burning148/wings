@@ -4,8 +4,8 @@
       "ActorRole": {
         "description": "限定人工审批权限边界的内部工作台操作员岗位角色。",
         "enum": [
-          "CaseSpecialist",
-          "ComplianceReviewer"
+          "Operator",
+          "SystemAdmin"
         ],
         "title": "ActorRole",
         "type": "string"
@@ -59,8 +59,7 @@
         "enum": [
           "approve",
           "edit_and_approve",
-          "reject_and_takeover",
-          "escalate"
+          "reject_and_takeover"
         ],
         "title": "ApprovalAction",
         "type": "string"
@@ -82,7 +81,7 @@
                 "type": "null"
               }
             ],
-            "description": "Optional operator rationale, rejection reason, or escalation reason.",
+            "description": "审批说明或驳回原因。",
             "title": "Decision Note"
           },
           "finalize_takeover": {
@@ -140,7 +139,7 @@
                 "type": "null"
               }
             ],
-            "description": "Optional edited risk_level (edit_and_approve) or upward escalation target."
+            "description": "审批改参时提交的风险等级。"
           },
           "verdict": {
             "anyOf": [
@@ -3607,7 +3606,6 @@
               "pending",
               "resolved",
               "auto_closed",
-              "escalated",
               "human_takeover",
               "chatting"
             ],
@@ -3937,7 +3935,6 @@
               "pending",
               "resolved",
               "auto_closed",
-              "escalated",
               "human_takeover",
               "chatting"
             ],
@@ -5259,7 +5256,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Execute synchronous HITL approval action (approve/edit_and_approve/reject_and_takeover/escalate)",
+        "summary": "Execute synchronous HITL approval action (approve/edit_and_approve/reject_and_takeover)",
         "tags": [
           "approvals"
         ]
@@ -6146,7 +6143,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Execute a pending inline action confirmation card (escalate / takeover / amend)",
+        "summary": "执行待确认的人工接管或更正确认卡",
         "tags": [
           "workspace"
         ]

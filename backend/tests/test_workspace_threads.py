@@ -286,7 +286,7 @@ async def test_workspace_requires_staff_auth_and_ignores_spoofed_role_header(
             disposition_plan_id=plan.id,
             status=ApprovalStatus.PENDING.value,
             risk_level=RiskLevel.HIGH.value,
-            assigned_role=ActorRole.COMPLIANCE_REVIEWER.value,
+            assigned_role=ActorRole.OPERATOR.value,
             due_at=now + timedelta(hours=2),
             guardrail_reasons=["redline_rule_hit"],
             idempotency_key=f"cr-auth-appr-{uuid.uuid4().hex[:8]}",
@@ -301,7 +301,7 @@ async def test_workspace_requires_staff_auth_and_ignores_spoofed_role_header(
         # 未认证请求即使携带伪造请求头也必须返回 401
         unauth_list = await client.get(
             "/api/v1/workspace/threads",
-            headers={"X-Wings-Actor-Role": "ComplianceReviewer"},
+            headers={"X-Wings-Actor-Role": "Operator"},
         )
         assert unauth_list.status_code == 401
 
@@ -311,18 +311,18 @@ async def test_workspace_requires_staff_auth_and_ignores_spoofed_role_header(
         unauth_detail = await client.get("/api/v1/workspace/threads/cr-CR-WS-AUTH-1")
         assert unauth_detail.status_code == 401
 
-        # 已认证的处置专员携带伪造风控审核员请求头
+        # 运营专员携带伪造系统管理员请求头
         await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
         cs_list = await client.get(
             "/api/v1/workspace/threads",
-            headers={"X-Wings-Actor-Role": "ComplianceReviewer"},
+            headers={"X-Wings-Actor-Role": "SystemAdmin"},
         )
         assert cs_list.status_code == 200
         data = cs_list.json()
-        assert all(item["entity_id"] != "CR-WS-AUTH-1" for item in data["pending"])
+        assert any(item["entity_id"] == "CR-WS-AUTH-1" for item in data["pending"])
 
 
-async def test_workspace_threads_role_aggregation_auto_close_escalation_and_search(
+async def test_workspace_unified_inbox_orders_risk_and_preserves_search(
     workspace_db: tuple[str, async_sessionmaker[AsyncSession]],
 ) -> None:
     db_url, session_factory = workspace_db
@@ -442,7 +442,7 @@ async def test_workspace_threads_role_aggregation_auto_close_escalation_and_sear
             disposition_plan_id=p_cs_med.id,
             status=ApprovalStatus.PENDING.value,
             risk_level=RiskLevel.MEDIUM.value,
-            assigned_role=ActorRole.CASE_SPECIALIST.value,
+            assigned_role=ActorRole.OPERATOR.value,
             due_at=now + timedelta(hours=2),
             guardrail_reasons=["unlawful_deduction_detected"],
             idempotency_key=f"cs-med-appr-{uuid.uuid4().hex[:8]}",
@@ -496,7 +496,7 @@ async def test_workspace_threads_role_aggregation_auto_close_escalation_and_sear
             disposition_plan_id=p_esc.id,
             status=ApprovalStatus.PENDING.value,
             risk_level=RiskLevel.MEDIUM.value,
-            assigned_role=ActorRole.CASE_SPECIALIST.value,
+            assigned_role=ActorRole.OPERATOR.value,
             due_at=now + timedelta(hours=2),
             idempotency_key=f"esc-appr-{uuid.uuid4().hex[:8]}",
             created_at=now - timedelta(minutes=10),
@@ -568,7 +568,7 @@ async def test_workspace_threads_role_aggregation_auto_close_escalation_and_sear
             disposition_plan_id=p_cr_high.id,
             status=ApprovalStatus.PENDING.value,
             risk_level=RiskLevel.HIGH.value,
-            assigned_role=ActorRole.COMPLIANCE_REVIEWER.value,
+            assigned_role=ActorRole.OPERATOR.value,
             due_at=now + timedelta(hours=1),
             guardrail_reasons=["redline_rule_hit"],
             idempotency_key=f"cr-high-appr-{uuid.uuid4().hex[:8]}",
@@ -633,40 +633,21 @@ async def test_workspace_threads_role_aggregation_auto_close_escalation_and_sear
 
         pending_ids = [item["entity_id"] for item in cs_data["pending"]]
         recent_ids = [item["entity_id"] for item in cs_data["recent"]]
-        assert set(pending_ids) == {"TKT-CS-MED-001", "TKT-ESC-001"}
+        assert set(pending_ids) == {"TKT-CS-MED-001", "TKT-ESC-001", "CR-HIGH-001"}
+        assert pending_ids[0] == "CR-HIGH-001"
+        assert cs_data["pending"][0]["risk_label"] == "高危复核"
         assert "TKT-AUTO-001" not in pending_ids
         assert "TKT-AUTO-001" in recent_ids
         auto_item = next(i for i in cs_data["recent"] if i["entity_id"] == "TKT-AUTO-001")
         assert auto_item["status"] == "auto_closed"
-        assert "CR-HIGH-001" not in pending_ids
         assert "CR-HIGH-001" not in recent_ids
 
-        # 处置专员将 TKT-ESC-001 升级转交风控审核员
-        esc_resp = await client.post(
+        legacy_action = await client.post(
             "/api/v1/approvals/APR-ESC-001/actions",
-            json={
-                "action": "escalate",
-                "risk_level": "medium",
-                "decision_note": "涉及仲裁倾向，转风控审核员",
-            },
+            json={"action": "escalate"},
         )
-        assert esc_resp.status_code == 200
-
-        # 升级后处置专员视图：TKT-ESC-001 以已升级状态移入近期列表
-        cs_after = (await client.get("/api/v1/workspace/threads")).json()
-        assert [i["entity_id"] for i in cs_after["pending"]] == ["TKT-CS-MED-001"]
-        esc_summary = next(i for i in cs_after["recent"] if i["entity_id"] == "TKT-ESC-001")
-        assert esc_summary["status"] == "escalated"
-
-        # 处置专员查看已升级会话详情 -> 存在只读原因，无草稿
-        esc_detail_cs = await client.get(f"/api/v1/workspace/threads/{esc_summary['id']}")
-        assert esc_detail_cs.status_code == 200
-        esc_detail_json = esc_detail_cs.json()
-        assert esc_detail_json["draft"] is None
-        assert esc_detail_json["read_only_reason"]
-
-        # 处置专员查看 TKT-CS-MED-001 详情 -> 干净的证据与草稿，零字段泄露
-        med_item = cs_after["pending"][0]
+        assert legacy_action.status_code == 422
+        med_item = next(i for i in cs_data["pending"] if i["entity_id"] == "TKT-CS-MED-001")
         med_detail_resp = await client.get(f"/api/v1/workspace/threads/{med_item['id']}")
         assert med_detail_resp.status_code == 200
         med_detail = med_detail_resp.json()
@@ -705,7 +686,7 @@ async def test_workspace_threads_role_aggregation_auto_close_escalation_and_sear
         await _login(client, account="13900002002", password="wings-risk-123")
         cr_list = (await client.get("/api/v1/workspace/threads")).json()
         cr_pending_ids = [i["entity_id"] for i in cr_list["pending"]]
-        assert cr_pending_ids == ["CR-HIGH-001", "TKT-ESC-001"]
+        assert cr_pending_ids == pending_ids
 
         # 风控审核员查看 CR-HIGH-001 详情包含改写对比
         cr_thread_id = cr_list["pending"][0]["id"]
@@ -833,7 +814,7 @@ async def test_thread_view_state_lifecycle_and_two_same_role_accounts_isolation(
                     email="zhou.ning@wings-hr.cn",
                     phone="13900002003",
                     display_name="周宁",
-                    role="CaseSpecialist",
+                    role="Operator",
                     password_hash=hash_password("wings-staff-456"),
                     is_active=True,
                     created_at=now,
@@ -844,7 +825,7 @@ async def test_thread_view_state_lifecycle_and_two_same_role_accounts_isolation(
             session.add(
                 StaffRoleRecord(
                     staff_id="STAFF-CS-002",
-                    role_id="ROLE-CASE-SPECIALIST",
+                    role_id="ROLE-OPERATOR",
                     created_at=now,
                 )
             )
@@ -907,7 +888,7 @@ async def test_thread_view_state_lifecycle_and_two_same_role_accounts_isolation(
                     disposition_plan_id=f"DSP-VS-00{idx}",
                     status=ApprovalStatus.PENDING.value,
                     risk_level=risk.value,
-                    assigned_role=ActorRole.CASE_SPECIALIST.value,
+                    assigned_role=ActorRole.OPERATOR.value,
                     due_at=now + timedelta(hours=2),
                     idempotency_key=f"apr:vs:{tid}",
                     created_at=updated,
@@ -1133,49 +1114,6 @@ async def test_external_wakeup_hooks_restore_archived_and_deleted_threads(
         assert woken_item["is_pinned"] is True
         assert woken_item["is_archived"] is False
 
-        # 钩子 2（hitl/service.py）：陈默此前已归档隐藏该工单，升级转交时自动唤醒陈默视野
-        await client.post("/api/v1/auth/logout")
-        await _login(client, account="chen.mo@wings-hr.cn", password="wings-risk-123")
-        cr_hide = await client.patch(
-            f"/api/v1/workspace/threads/{thread_id}/view-state",
-            json={
-                "custom_title": "风控侧留存标题",
-                "pinned": True,
-                "archived": True,
-                "deleted": True,
-            },
-        )
-        assert cr_hide.status_code == 200
-
-        await client.post("/api/v1/auth/logout")
-        await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
-        async with session_factory() as session:
-            appr = (
-                await session.execute(
-                    select(ApprovalRequest)
-                    .where(
-                        ApprovalRequest.entity_type == "Ticket",
-                        ApprovalRequest.entity_id == ticket_id,
-                    )
-                    .order_by(ApprovalRequest.turn_no.desc())
-                    .limit(1)
-                )
-            ).scalar_one()
-        esc_resp = await client.post(
-            f"/api/v1/approvals/{appr.id}/actions",
-            json={"action": "escalate", "risk_level": "medium", "decision_note": "升级复核"},
-        )
-        assert esc_resp.status_code == 200
-
-        await client.post("/api/v1/auth/logout")
-        await _login(client, account="chen.mo@wings-hr.cn", password="wings-risk-123")
-        cr_list = (await client.get("/api/v1/workspace/threads")).json()
-        cr_woken = next((i for i in cr_list["pending"] if i["id"] == thread_id), None)
-        assert cr_woken is not None
-        assert cr_woken["title"] == "风控侧留存标题"
-        assert cr_woken["is_pinned"] is True
-        assert cr_woken["is_archived"] is False
-
         # 钩子 3 & 4：直接验证 wake_thread_for_pending 对 ComplianceReview 的唤醒语义
         from wings.platform.workspace.view_state import wake_thread_for_pending
 
@@ -1189,7 +1127,7 @@ async def test_external_wakeup_hooks_restore_archived_and_deleted_threads(
                     entity_type="ComplianceReview",
                     entity_id=cr_id,
                     owner_staff_id=None,
-                    assigned_role=ActorRole.COMPLIANCE_REVIEWER.value,
+                    assigned_role=ActorRole.OPERATOR.value,
                     title="预审唤醒测试",
                     subtitle="测试",
                     status="pending",

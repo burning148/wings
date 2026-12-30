@@ -43,10 +43,11 @@ from wings.domain_ledger.tools import (
 )
 from wings.platform.hitl import ApprovalRequest, DispositionPlan
 from wings.shared import (
+    ActorRole,
     DataScope,
     EvidenceSourceType,
     EvidenceVerificationStatus,
-    resolve_required_permission_for_role,
+    resolve_required_permission_for_risk,
 )
 
 _APPROVED_INVOICE_KEYWORDS: tuple[str, ...] = ("灵活用工", "人力", "外包服务")
@@ -900,7 +901,7 @@ async def get_high_risk_pending_overview(
                 "high_risk_pending_count": 0,
                 "medium_risk_pending_count": 0,
                 "low_risk_pending_count": 0,
-                "by_role": {"CaseSpecialist": 0, "ComplianceReviewer": 0},
+                "by_role": {ActorRole.OPERATOR.value: 0},
                 "items": [],
             },
             empty_reason="no_records_in_range",
@@ -973,7 +974,7 @@ async def get_high_risk_pending_overview(
                 "high_risk_pending_count": 0,
                 "medium_risk_pending_count": 0,
                 "low_risk_pending_count": 0,
-                "by_role": {"CaseSpecialist": 0, "ComplianceReviewer": 0},
+                "by_role": {ActorRole.OPERATOR.value: 0},
                 "items": [],
             },
             empty_reason="no_records_in_range",
@@ -985,7 +986,7 @@ async def get_high_risk_pending_overview(
     med_cnt = 0
     low_cnt = 0
     role_cnt = 0
-    by_role: dict[str, int] = {"CaseSpecialist": 0, "ComplianceReviewer": 0}
+    by_role: dict[str, int] = {ActorRole.OPERATOR.value: 0}
     evidence_index: list[EvidenceIndexItem] = []
 
     sorted_rows = sorted(
@@ -1007,8 +1008,7 @@ async def get_high_risk_pending_overview(
 
         by_role[appr.assigned_role] = by_role.get(appr.assigned_role, 0) + 1
         required_perm = (
-            appr.required_permission
-            or resolve_required_permission_for_role(appr.assigned_role).value
+            appr.required_permission or resolve_required_permission_for_risk(appr.risk_level).value
         )
         belongs_to_role = (
             (required_perm in staff_permissions)

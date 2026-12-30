@@ -1,9 +1,9 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
-const CASE_SPECIALIST_ACCOUNT = "lin.xiao@wings-hr.cn";
-const CASE_SPECIALIST_PASSWORD = "wings-staff-123";
-const COMPLIANCE_REVIEWER_ACCOUNT = "chen.mo@wings-hr.cn";
-const COMPLIANCE_REVIEWER_PASSWORD = "wings-risk-123";
+const OPERATOR_ACCOUNT = "lin.xiao@wings-hr.cn";
+const OPERATOR_PASSWORD = "wings-staff-123";
+const PEER_OPERATOR_ACCOUNT = "chen.mo@wings-hr.cn";
+const PEER_OPERATOR_PASSWORD = "wings-risk-123";
 
 const LEGACY_AND_DEMO_TESTIDS = [
   "role-switcher",
@@ -40,7 +40,7 @@ const FORBIDDEN_TECH_SNIPPETS = [
 
 interface SeededTicketIds {
   triageTicketId: string;
-  escalateTicketId: string;
+  pendingTicketId: string;
   complianceReviewId: string;
 }
 
@@ -89,11 +89,11 @@ async function seedWorkspaceTickets(request: APIRequestContext): Promise<SeededT
     status: string;
   };
   expect(triageBody.status).toBe("pending_approval");
-  expect(triageBody.assigned_role).toBe("CaseSpecialist");
+  expect(triageBody.assigned_role).toBe("Operator");
 
-  const escalateResp = await request.post("/api/v1/events/ticket-messages", {
+  const pendingResp = await request.post("/api/v1/events/ticket-messages", {
     data: {
-      event_id: `e2e-escalate-${suffix}`,
+      event_id: `e2e-pending-${suffix}`,
       worker_code: "WK-SH-004",
       site_code: "SH-PUDONG-02",
       content: "4月12日迟到扣款金额不对，请核查处理。",
@@ -101,14 +101,14 @@ async function seedWorkspaceTickets(request: APIRequestContext): Promise<SeededT
       execution: "sync",
     },
   });
-  expect(escalateResp.status()).toBe(200);
-  const escalateBody = (await escalateResp.json()) as {
+  expect(pendingResp.status()).toBe(200);
+  const pendingBody = (await pendingResp.json()) as {
     ticket_id: string;
     assigned_role: string;
     status: string;
   };
-  expect(escalateBody.status).toBe("pending_approval");
-  expect(escalateBody.assigned_role).toBe("CaseSpecialist");
+  expect(pendingBody.status).toBe("pending_approval");
+  expect(pendingBody.assigned_role).toBe("Operator");
 
   const crResp = await request.post("/api/v1/events/compliance-reviews", {
     data: {
@@ -126,7 +126,7 @@ async function seedWorkspaceTickets(request: APIRequestContext): Promise<SeededT
 
   return {
     triageTicketId: triageBody.ticket_id,
-    escalateTicketId: escalateBody.ticket_id,
+    pendingTicketId: pendingBody.ticket_id,
     complianceReviewId: crBody.review_id,
   };
 }
@@ -146,8 +146,8 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
     await assertZeroDemoChrome(page);
     await expect(loginPage.locator("select")).toHaveCount(0);
 
-    await page.getByTestId("staff-account-input").fill(CASE_SPECIALIST_ACCOUNT);
-    await page.getByTestId("staff-password-input").fill(CASE_SPECIALIST_PASSWORD);
+    await page.getByTestId("staff-account-input").fill(OPERATOR_ACCOUNT);
+    await page.getByTestId("staff-password-input").fill(OPERATOR_PASSWORD);
     await page.getByTestId("staff-login-submit").click();
 
     await expect(page.getByTestId("workspace-sidebar")).toBeVisible();
@@ -160,17 +160,17 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
     await expect(page.getByTestId("recent-section-heading")).toContainText("近期记录");
 
     await expect(page.getByTestId("staff-display-name")).toHaveText("林晓");
-    await expect(page.getByTestId("staff-role-title")).toHaveText("处置专员");
+    await expect(page.getByTestId("staff-role-title")).toHaveText("运营专员");
     await expect(page.getByTestId("logout-btn")).toBeVisible();
 
     await expect(page.getByTestId(`thread-row-tkt-${seeded.triageTicketId}`)).toBeVisible();
-    await expect(page.getByTestId(`thread-row-tkt-${seeded.escalateTicketId}`)).toBeVisible();
+    await expect(page.getByTestId(`thread-row-tkt-${seeded.pendingTicketId}`)).toBeVisible();
   });
 
   test("2. Pending Triage: Evidence Collapse, Inline Edit, Chat Rewrite, Single-CTA Confirm", async ({
     page,
   }) => {
-    await loginAsStaff(page, CASE_SPECIALIST_ACCOUNT, CASE_SPECIALIST_PASSWORD);
+    await loginAsStaff(page, OPERATOR_ACCOUNT, OPERATOR_PASSWORD);
 
     const pendingGroup = page.locator(".ws-side-group", {
       has: page.getByTestId("pending-section-heading"),
@@ -227,72 +227,34 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
     await expect(recentGroup.getByTestId(threadRowTestId)).toBeVisible();
   });
 
-  test("3. Escalate to ComplianceReviewer, Read-Only Lock, and Cross-Account Handoff", async ({
-    page,
-  }) => {
-    await loginAsStaff(page, CASE_SPECIALIST_ACCOUNT, CASE_SPECIALIST_PASSWORD);
-
+  test("3. 运营专员在同一待办收件箱优先审批高风险合规预审单", async ({ page }) => {
+    await loginAsStaff(page, OPERATOR_ACCOUNT, OPERATOR_PASSWORD);
     const pendingGroup = page.locator(".ws-side-group", {
       has: page.getByTestId("pending-section-heading"),
     });
-    const recentGroup = page.locator(".ws-side-group", {
-      has: page.getByTestId("recent-section-heading"),
-    });
+    const ticketRow = pendingGroup.getByTestId(`thread-row-tkt-${seeded.pendingTicketId}`);
+    const reviewRow = pendingGroup.getByTestId(`thread-row-cr-${seeded.complianceReviewId}`);
+    await expect(ticketRow).toBeVisible();
+    await expect(reviewRow).toBeVisible();
+    await expect(pendingGroup.locator('[data-testid^="thread-row-"]').first()).toHaveAttribute(
+      "data-testid",
+      `thread-row-cr-${seeded.complianceReviewId}`,
+    );
 
-    const escalateRowTestId = `thread-row-tkt-${seeded.escalateTicketId}`;
-    await pendingGroup.getByTestId(escalateRowTestId).click();
-    await expect(page.getByTestId("workspace-draft-card")).toBeVisible();
-
-    // 发送自然语言升级指令 -> 渲染 ActionConfirmCard 且暂不执行
-    await page
-      .getByTestId("workspace-composer-input")
-      .fill("这条涉及劳动仲裁风险，转交风控审核员处理");
-    await page.getByTestId("workspace-composer-send").click();
-
-    const confirmCard = page.getByTestId("action-confirm-card-escalate");
-    const confirmEscalateBtn = page.getByTestId("action-confirm-btn-escalate");
-    await expect(confirmCard).toBeVisible();
-    await expect(confirmEscalateBtn).toBeVisible();
-
-    // 点击确认 -> 处置专员视角变为只读并锁定草稿控件
-    await confirmEscalateBtn.click();
-    await expect(page.getByTestId("action-confirm-resolved")).toContainText("已执行");
-    await expect(page.getByTestId("thread-readonly-banner")).toContainText("升级转交风控审核员");
-    await expect(page.getByTestId("draft-textarea")).toHaveCount(0);
-    await expect(page.getByTestId("draft-confirm-btn")).toHaveCount(0);
-    await expect(page.getByTestId("workspace-composer-input")).toBeDisabled();
-
-    await expect(pendingGroup.getByTestId(escalateRowTestId)).toHaveCount(0);
-    await expect(recentGroup.getByTestId(escalateRowTestId)).toBeVisible();
-
-    // 登出并切换为风控审核员（陈默）登录
-    await page.getByTestId("logout-btn").click();
-    await expect(page.getByTestId("staff-login-page")).toBeVisible();
-
-    await page.getByTestId("staff-account-input").fill(COMPLIANCE_REVIEWER_ACCOUNT);
-    await page.getByTestId("staff-password-input").fill(COMPLIANCE_REVIEWER_PASSWORD);
-    await page.getByTestId("staff-login-submit").click();
-
-    await expect(page.getByTestId("staff-display-name")).toHaveText("陈默");
-    await expect(page.getByTestId("staff-role-title")).toHaveText("风控审核员");
-
-    const reviewerPendingGroup = page.locator(".ws-side-group", {
-      has: page.getByTestId("pending-section-heading"),
-    });
-    await expect(reviewerPendingGroup.getByTestId(escalateRowTestId)).toBeVisible();
-    await expect(
-      reviewerPendingGroup.getByTestId(`thread-row-cr-${seeded.complianceReviewId}`),
-    ).toBeVisible();
-
-    await reviewerPendingGroup.getByTestId(escalateRowTestId).click();
-    await expect(page.getByTestId("thread-readonly-banner")).toHaveCount(0);
+    await reviewRow.click();
+    await expect(page.getByTestId("workspace-canvas")).toContainText("高危复核");
     await expect(page.getByTestId("draft-confirm-btn")).toBeEnabled();
+    await expect(page.getByRole("button", { name: /升级|转交风控/ })).toHaveCount(0);
+    await page.getByTestId("draft-confirm-btn").click();
+    await expect(page.getByTestId("sent-summary-card")).toBeVisible();
+    await expect(reviewRow).toHaveCount(0);
+    await expect(ticketRow).toBeVisible();
   });
 
   test("4. Free Copilot (+ 新对话): Worker Fact Lookup and Ad-Hoc Compliance Pre-Review", async ({
     page,
   }) => {
-    await loginAsStaff(page, CASE_SPECIALIST_ACCOUNT, CASE_SPECIALIST_PASSWORD);
+    await loginAsStaff(page, OPERATOR_ACCOUNT, OPERATOR_PASSWORD);
 
     // 点击 + 新对话 -> 展示空状态与 3 条快捷引导提示词
     await page.getByTestId("new-chat-btn").click();
@@ -362,7 +324,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
       }
     });
 
-    await loginAsStaff(page, CASE_SPECIALIST_ACCOUNT, CASE_SPECIALIST_PASSWORD);
+    await loginAsStaff(page, OPERATOR_ACCOUNT, OPERATOR_PASSWORD);
 
     const wtRows = page.locator('[data-testid^="thread-row-WT-"]');
     await expect(page.getByTestId(`thread-row-tkt-${seeded.triageTicketId}`)).toBeVisible();
@@ -428,8 +390,8 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
     // 切换为其他员工账号访问私有 Copilot 深链 -> 无权提示并平滑回落到 /
     await page.getByTestId("logout-btn").click();
     await expect(page.getByTestId("staff-login-page")).toBeVisible();
-    await page.getByTestId("staff-account-input").fill(COMPLIANCE_REVIEWER_ACCOUNT);
-    await page.getByTestId("staff-password-input").fill(COMPLIANCE_REVIEWER_PASSWORD);
+    await page.getByTestId("staff-account-input").fill(PEER_OPERATOR_ACCOUNT);
+    await page.getByTestId("staff-password-input").fill(PEER_OPERATOR_PASSWORD);
     await page.getByTestId("staff-login-submit").click();
     await expect(page.getByTestId("workspace-sidebar")).toBeVisible();
 
@@ -442,9 +404,9 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
   test("6. Unified ThreadViewState: Rename, Pin, Archive Confirm, Soft Delete Undo, and Account Isolation", async ({
     page,
   }) => {
-    await loginAsStaff(page, COMPLIANCE_REVIEWER_ACCOUNT, COMPLIANCE_REVIEWER_PASSWORD);
+    await loginAsStaff(page, PEER_OPERATOR_ACCOUNT, PEER_OPERATOR_PASSWORD);
 
-    const targetThreadId = `tkt-${seeded.escalateTicketId}`;
+    const targetThreadId = `tkt-${seeded.pendingTicketId}`;
     const row = page.getByTestId(`thread-row-${targetThreadId}`);
     await expect(row).toBeVisible();
     await row.click();
@@ -508,8 +470,8 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
     // 5. 账号隔离校验：林晓仍看到原始标题，不受陈默重命名与置顶影响
     await page.getByTestId("logout-btn").click();
     await expect(page.getByTestId("staff-login-page")).toBeVisible();
-    await page.getByTestId("staff-account-input").fill(CASE_SPECIALIST_ACCOUNT);
-    await page.getByTestId("staff-password-input").fill(CASE_SPECIALIST_PASSWORD);
+    await page.getByTestId("staff-account-input").fill(OPERATOR_ACCOUNT);
+    await page.getByTestId("staff-password-input").fill(OPERATOR_PASSWORD);
     await page.getByTestId("staff-login-submit").click();
 
     await expect(page.getByTestId("pinned-section-heading")).toHaveCount(0);
@@ -522,7 +484,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
   test("7. Time Grouping, Empty Pending Auto-Hide, Desktop Collapse, and Ctrl+K Full-Text Search Modal", async ({
     page,
   }) => {
-    await loginAsStaff(page, CASE_SPECIALIST_ACCOUNT, CASE_SPECIALIST_PASSWORD);
+    await loginAsStaff(page, OPERATOR_ACCOUNT, OPERATOR_PASSWORD);
 
     // 1. 近期记录区块内部包含时间子分组（且保持外层 .ws-side-group 兼容既有选择器）
     const recentGroup = page.locator(".ws-side-group", {
@@ -616,7 +578,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
   test("8. First-Turn Auto Title Refinement Smoothly Updates Sidebar and Header Without Reload", async ({
     page,
   }) => {
-    await loginAsStaff(page, CASE_SPECIALIST_ACCOUNT, CASE_SPECIALIST_PASSWORD);
+    await loginAsStaff(page, OPERATOR_ACCOUNT, OPERATOR_PASSWORD);
 
     await page.getByTestId("new-chat-btn").click();
     await expect(page.getByTestId("copilot-empty-state")).toBeVisible();
@@ -641,7 +603,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
   test("9. Persisted Agent Process Trace Survives Reload Collapsed and Expands Without Tech Leaks", async ({
     page,
   }) => {
-    await loginAsStaff(page, CASE_SPECIALIST_ACCOUNT, CASE_SPECIALIST_PASSWORD);
+    await loginAsStaff(page, OPERATOR_ACCOUNT, OPERATOR_PASSWORD);
 
     await page.getByTestId("new-chat-btn").click();
     await expect(page.getByTestId("copilot-empty-state")).toBeVisible();
@@ -687,7 +649,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
   test("10. Background Run Indicator, Switch-Away Without Stop, Reconnect Replay, and Explicit Stop Persistence", async ({
     page,
   }) => {
-    await loginAsStaff(page, CASE_SPECIALIST_ACCOUNT, CASE_SPECIALIST_PASSWORD);
+    await loginAsStaff(page, OPERATOR_ACCOUNT, OPERATOR_PASSWORD);
 
     // 创建一个真实 Copilot 会话用于验证切走后台运行与重连续看
     const createAResp = await page.request.post("/api/v1/workspace/threads", {
@@ -815,7 +777,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
                         entity_type: null,
                         entity_id: null,
                         owner_staff_id: "STAFF-CS-001",
-                        assigned_role: "CaseSpecialist",
+                        assigned_role: "Operator",
                         title: "后台并行测试会话",
                         subtitle: "已完成核查",
                         status: "chatting",
@@ -914,7 +876,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
           body: JSON.stringify({
             ...threadA,
             owner_staff_id: "STAFF-CS-001",
-            assigned_role: "CaseSpecialist",
+            assigned_role: "Operator",
             is_running: true,
             messages: [
               {
@@ -949,7 +911,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
     const stoppedDetail = {
       ...threadA,
       owner_staff_id: "STAFF-CS-001",
-      assigned_role: "CaseSpecialist",
+      assigned_role: "Operator",
       is_running: false,
       messages: [
         {
@@ -1037,7 +999,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
   test("11. Last-Event-ID zero-duplication resume across switch/reload and stopping transition state", async ({
     page,
   }) => {
-    await loginAsStaff(page, CASE_SPECIALIST_ACCOUNT, CASE_SPECIALIST_PASSWORD);
+    await loginAsStaff(page, OPERATOR_ACCOUNT, OPERATOR_PASSWORD);
     await expect(page.getByTestId("workspace-sidebar")).toBeVisible();
 
     // 通过 API 创建一个真实 Copilot 会话
@@ -1066,7 +1028,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
           entity_type: null,
           entity_id: null,
           owner_staff_id: "STAFF-CS-001",
-          assigned_role: "CaseSpecialist",
+          assigned_role: "Operator",
           status: "chatting",
           risk_level: "neutral",
           risk_label: "自由对话",
@@ -1178,7 +1140,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
                           entity_type: null,
                           entity_id: null,
                           owner_staff_id: "STAFF-CS-001",
-                          assigned_role: "CaseSpecialist",
+                          assigned_role: "Operator",
                           title: "游标续传与停止过渡测试",
                           subtitle: "已停止生成",
                           status: "chatting",
@@ -1305,7 +1267,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
             entity_type: null,
             entity_id: null,
             owner_staff_id: "STAFF-CS-001",
-            assigned_role: "CaseSpecialist",
+            assigned_role: "Operator",
             status: "chatting",
             risk_level: "neutral",
             risk_label: "自由对话",
@@ -1385,7 +1347,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
   test("12. Interrupted traces (interrupted_by_restart & worker_crashed) show soft hints and one-click retry/continue", async ({
     page,
   }) => {
-    await loginAsStaff(page, CASE_SPECIALIST_ACCOUNT, CASE_SPECIALIST_PASSWORD);
+    await loginAsStaff(page, OPERATOR_ACCOUNT, OPERATOR_PASSWORD);
     await expect(page.getByTestId("workspace-sidebar")).toBeVisible();
 
     // 创建两条真实 Copilot 会话分别验证重启中断与崩溃中断
@@ -1420,7 +1382,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
       entity_type: null,
       entity_id: null,
       owner_staff_id: "STAFF-CS-001",
-      assigned_role: "CaseSpecialist",
+      assigned_role: "Operator",
       title: base.title,
       subtitle: reason === "interrupted_by_restart" ? "服务更新已暂停" : "处理意外中断",
       status: "chatting",
@@ -1533,7 +1495,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
           entity_type: null,
           entity_id: null,
           owner_staff_id: "STAFF-CS-001",
-          assigned_role: "CaseSpecialist",
+          assigned_role: "Operator",
           title: targetId === restartThread.id ? restartThread.title : crashThread.title,
           subtitle: "已完成重试恢复",
           status: "chatting",
@@ -1645,7 +1607,7 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
   test("13. 401 force logout clears previous staff workspace state before re-login", async ({
     page,
   }) => {
-    await loginAsStaff(page, CASE_SPECIALIST_ACCOUNT, CASE_SPECIALIST_PASSWORD);
+    await loginAsStaff(page, OPERATOR_ACCOUNT, OPERATOR_PASSWORD);
 
     const searchInput = page.getByTestId("thread-search-input");
     await searchInput.fill("上一账号搜索词");
@@ -1666,8 +1628,8 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
     await page.unroute(threadsRoute);
 
     // 同一标签页登录另一名员工，不得残留上一账号的搜索词或待确认会话
-    await page.getByTestId("staff-account-input").fill(COMPLIANCE_REVIEWER_ACCOUNT);
-    await page.getByTestId("staff-password-input").fill(COMPLIANCE_REVIEWER_PASSWORD);
+    await page.getByTestId("staff-account-input").fill(PEER_OPERATOR_ACCOUNT);
+    await page.getByTestId("staff-password-input").fill(PEER_OPERATOR_PASSWORD);
     await page.getByTestId("staff-login-submit").click();
     await expect(page.getByTestId("workspace-sidebar")).toBeVisible();
     await expect(page.getByTestId("thread-search-input")).toHaveValue("");

@@ -220,7 +220,7 @@ async def _create_medium_risk_pending_ticket(
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == TicketStatus.PENDING_APPROVAL.value
-    assert body["assigned_role"] == ActorRole.CASE_SPECIALIST.value
+    assert body["assigned_role"] == ActorRole.OPERATOR.value
     assert body["approval_request_id"] is not None
     return body
 
@@ -246,7 +246,7 @@ async def _create_high_risk_pending_ticket(
     body = resp.json()
     assert body["status"] == TicketStatus.PENDING_APPROVAL.value
     assert body["risk_level"] == RiskLevel.HIGH.value
-    assert body["assigned_role"] == ActorRole.COMPLIANCE_REVIEWER.value
+    assert body["assigned_role"] == ActorRole.OPERATOR.value
     assert body["approval_request_id"] is not None
     return body
 
@@ -310,7 +310,7 @@ def _high_risk_script() -> list[ScriptedResponse]:
     ]
 
 
-async def test_strict_role_gate_403_zero_db_mutation_and_approve_action(
+async def test_admin_lacks_approval_permission_and_operator_can_approve(
     eval_db: tuple[str, async_sessionmaker[AsyncSession]],
 ) -> None:
     db_url, session_factory = eval_db
@@ -332,35 +332,19 @@ async def test_strict_role_gate_403_zero_db_mutation_and_approve_action(
         high = await _create_high_risk_pending_ticket(client)
         invocations_before_hitl = len(fake.recorded_invocations)
 
-        # 1. 跨角色 403：处置专员无权操作风控审核员的高风险人工审批单
+        # 系统管理员没有业务审批权限。
+        await client.post("/api/v1/auth/logout")
+        await _login_staff(client, account="admin@wings-hr.cn", password="wings-admin-123")
         for action_payload in [
             {"action": "approve"},
             {"action": "edit_and_approve", "proposed_reply": "越权修改文本"},
             {"action": "reject_and_takeover", "decision_note": "越权接管"},
-            {"action": "escalate", "decision_note": "越权升级"},
         ]:
             resp = await client.post(
                 f"/api/v1/approvals/{high['approval_request_id']}/actions",
-                headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
                 json=action_payload,
             )
             assert resp.status_code == 403
-
-        # 3. 风控审核员不可升级自己名下的人工审批单 -> 403
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://test"
-        ) as cr_client:
-            await _login_staff(
-                cr_client,
-                account="chen.mo@wings-hr.cn",
-                password="wings-risk-123",
-            )
-            resp_esc_forbidden = await cr_client.post(
-                f"/api/v1/approvals/{high['approval_request_id']}/actions",
-                headers={"X-Wings-Actor-Role": ActorRole.COMPLIANCE_REVIEWER.value},
-                json={"action": "escalate", "decision_note": "风控无法再次升级"},
-            )
-            assert resp_esc_forbidden.status_code == 403
 
         # 验证所有 403 拒绝后数据库零变更
         async with session_factory() as session:
@@ -370,7 +354,7 @@ async def test_strict_role_gate_403_zero_db_mutation_and_approve_action(
                 )
             ).scalar_one()
             assert high_appr.status == ApprovalStatus.PENDING.value
-            assert high_appr.assigned_role == ActorRole.COMPLIANCE_REVIEWER.value
+            assert high_appr.assigned_role == ActorRole.OPERATOR.value
             assert high_appr.decided_by_role is None
             high_out_cnt = (
                 await session.execute(
@@ -381,11 +365,13 @@ async def test_strict_role_gate_403_zero_db_mutation_and_approve_action(
             ).scalar_one()
             assert high_out_cnt == 0
 
-        # 4. 处置专员授权批准（快速同步响应，零 LLM 调用）
+        # 运营专员可批准，审批不调用 LLM。
+        await client.post("/api/v1/auth/logout")
+        await _login_staff(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
         t0 = time.monotonic()
         approve_resp = await client.post(
             f"/api/v1/approvals/{med['approval_request_id']}/actions",
-            headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
+            headers={"X-Wings-Actor-Role": ActorRole.OPERATOR.value},
             json={"action": "approve", "decision_note": "核对无误原样放行"},
         )
         elapsed_ms = (time.monotonic() - t0) * 1000
@@ -397,13 +383,13 @@ async def test_strict_role_gate_403_zero_db_mutation_and_approve_action(
         assert body["outbound_origin"] == OutboundOrigin.AI_APPROVED.value
         assert body["outbound_ai_label"] == "【由 AI 智能助手生成】"
         assert body["outbound_content"].startswith("【由 AI 智能助手生成】")
-        assert body["decided_by_role"] == ActorRole.CASE_SPECIALIST.value
+        assert body["decided_by_role"] == ActorRole.OPERATOR.value
         assert len(fake.recorded_invocations) == invocations_before_hitl
 
         # 对已裁决的人工审批单重复批准 -> 409 Conflict
         dup_resp = await client.post(
             f"/api/v1/approvals/{med['approval_request_id']}/actions",
-            headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
+            headers={"X-Wings-Actor-Role": ActorRole.OPERATOR.value},
             json={"action": "approve"},
         )
         assert dup_resp.status_code == 409
@@ -433,7 +419,7 @@ async def test_edit_and_approve_persists_diff_label_redacts_pii_and_skips_llm(
         # 运营人员编辑 proposed_reply（误粘贴原始合成 PII）及对账动作
         edit_resp = await client.post(
             f"/api/v1/approvals/{med['approval_request_id']}/actions",
-            headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
+            headers={"X-Wings-Actor-Role": ActorRole.OPERATOR.value},
             json={
                 "action": "edit_and_approve",
                 "proposed_reply": (
@@ -497,13 +483,13 @@ async def test_edit_and_approve_persists_diff_label_redacts_pii_and_skips_llm(
         assert ticket.status == TicketStatus.RESOLVED.value
 
 
-async def test_reject_and_takeover_plus_human_reply_and_escalate_in_place(
+async def test_reject_and_takeover_plus_human_reply(
     eval_db: tuple[str, async_sessionmaker[AsyncSession]],
 ) -> None:
-    db_url, session_factory = eval_db
+    db_url, _ = eval_db
     fake = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
-        script=[*_high_risk_script(), *_medium_empty_shift_script()],
+        script=_high_risk_script(),
     )
     app = _make_test_app(db_url=db_url, fake_adapter=fake)
 
@@ -516,13 +502,12 @@ async def test_reject_and_takeover_plus_human_reply_and_escalate_in_place(
             password="wings-risk-123",
         )
         high = await _create_high_risk_pending_ticket(client)
-        med = await _create_medium_risk_pending_ticket(client)
         invocations_before = len(fake.recorded_invocations)
 
         # 1. 对高风险人工审批单执行驳回并人工接管
         rej_resp = await client.post(
             f"/api/v1/approvals/{high['approval_request_id']}/actions",
-            headers={"X-Wings-Actor-Role": ActorRole.COMPLIANCE_REVIEWER.value},
+            headers={"X-Wings-Actor-Role": ActorRole.OPERATOR.value},
             json={
                 "action": "reject_and_takeover",
                 "decision_note": "工伤案件需风控专员独立撰写正式函件",
@@ -535,14 +520,14 @@ async def test_reject_and_takeover_plus_human_reply_and_escalate_in_place(
         assert rej_body["outbound_message_id"] is None
         assert rej_body["high_signal_tag"] == HighSignalCategory.REJECT_AND_TAKEOVER.value
 
-        # 处置专员无权对高风险服务工单提交人工接管回复 -> 403
+        # 系统管理员没有人工接管回复权限。
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as cs_client:
             await _login_staff(
                 cs_client,
-                account="lin.xiao@wings-hr.cn",
-                password="wings-staff-123",
+                account="admin@wings-hr.cn",
+                password="wings-admin-123",
             )
             bad_takeover = await cs_client.post(
                 f"/api/v1/entities/Ticket/{high['ticket_id']}/takeover-reply",
@@ -550,10 +535,10 @@ async def test_reject_and_takeover_plus_human_reply_and_escalate_in_place(
             )
             assert bad_takeover.status_code == 403
 
-        # 风控审核员提交人工对外答复并触发 PII 脱敏校验
+        # 运营专员提交人工对外答复并触发 PII 脱敏校验
         reply_resp = await client.post(
             f"/api/v1/entities/Ticket/{high['ticket_id']}/takeover-reply",
-            headers={"X-Wings-Actor-Role": ActorRole.COMPLIANCE_REVIEWER.value},
+            headers={"X-Wings-Actor-Role": ActorRole.OPERATOR.value},
             json={
                 "content": (
                     "风控专员已接管您的工伤理赔与工资核查，请勿泄露13800001008，24小时内回电。"
@@ -569,67 +554,7 @@ async def test_reject_and_takeover_plus_human_reply_and_escalate_in_place(
         assert reply_body["outbound_content"].startswith("【由人工专员回复】")
         assert "13800001008" not in reply_body["outbound_content"]
 
-        # 2. 对中风险人工审批单执行原地升级（处置专员 -> 风控审核员）
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://test"
-        ) as cs_client:
-            await _login_staff(
-                cs_client,
-                account="lin.xiao@wings-hr.cn",
-                password="wings-staff-123",
-            )
-            esc_resp = await cs_client.post(
-                f"/api/v1/approvals/{med['approval_request_id']}/actions",
-                json={
-                    "action": "escalate",
-                    "decision_note": "发现疑似系统性克扣，升级风控复核",
-                },
-            )
-            assert esc_resp.status_code == 200
-            esc_body = esc_resp.json()
-            assert esc_body["approval_id"] == med["approval_request_id"]
-            assert esc_body["approval_status"] == ApprovalStatus.PENDING.value
-            assert esc_body["assigned_role"] == ActorRole.COMPLIANCE_REVIEWER.value
-            assert esc_body["entity_status"] == TicketStatus.PENDING_APPROVAL.value
-
-            # 升级后处置专员不再有权批准 -> 403
-            post_esc_cs = await cs_client.post(
-                f"/api/v1/approvals/{med['approval_request_id']}/actions",
-                json={"action": "approve"},
-            )
-            assert post_esc_cs.status_code == 403
-
-        # 风控审核员现在可在原人工审批单上直接批准
-        post_esc_cr = await client.post(
-            f"/api/v1/approvals/{med['approval_request_id']}/actions",
-            headers={"X-Wings-Actor-Role": ActorRole.COMPLIANCE_REVIEWER.value},
-            json={"action": "approve", "decision_note": "风控复核通过"},
-        )
-        assert post_esc_cr.status_code == 200
-        assert post_esc_cr.json()["approval_status"] == ApprovalStatus.APPROVED.value
         assert len(fake.recorded_invocations) == invocations_before
-
-    async with session_factory() as session:
-        # 确认升级后的服务工单严格仅有 1 条人工审批单记录（原地更新）
-        appr_cnt = (
-            await session.execute(
-                select(func.count())
-                .select_from(ApprovalRequest)
-                .where(ApprovalRequest.entity_id == med["ticket_id"])
-            )
-        ).scalar_one()
-        assert appr_cnt == 1
-        esc_audit = (
-            await session.execute(
-                select(AuditEventRecord).where(
-                    AuditEventRecord.entity_id == med["ticket_id"],
-                    AuditEventRecord.event_type == "approval_escalated",
-                )
-            )
-        ).scalar_one()
-        assert esc_audit.payload["from_role"] == ActorRole.CASE_SPECIALIST.value
-        assert esc_audit.payload["to_role"] == ActorRole.COMPLIANCE_REVIEWER.value
-        assert "疑似系统性克扣" in esc_audit.payload["reason"]
 
 
 def _low_risk_auto_close_script() -> list[ScriptedResponse]:
@@ -722,7 +647,7 @@ async def test_reopen_and_amend_is_strictly_append_only_with_role_gate_and_pii_r
         # 2. 处置专员对自动闭环的服务工单执行重开并更正
         amend_resp = await client.post(
             f"/api/v1/entities/Ticket/{low['ticket_id']}/reopen-amend",
-            headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
+            headers={"X-Wings-Actor-Role": ActorRole.OPERATOR.value},
             json={
                 "reason": "事后复核发现4月12日存在夜班津贴漏计，需更正答复并人工跟进",
                 "amended_reply": (
@@ -765,14 +690,6 @@ async def test_reopen_and_amend_is_strictly_append_only_with_role_gate_and_pii_r
                 json={"action": "approve"},
             )
             assert ok_appr.status_code == 200
-
-            # 4. 处置专员无权重开更正高风险已结案服务工单 -> 403
-            forbidden_reopen = await client.post(
-                f"/api/v1/entities/Ticket/{high['ticket_id']}/reopen-amend",
-                headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
-                json={"reason": "越权重开", "amended_reply": "越权更正"},
-            )
-            assert forbidden_reopen.status_code == 403
 
             # 风控审核员有权对高风险已结案服务工单重开更正 -> 200
             ok_reopen_high = await cr_client.post(
@@ -845,7 +762,7 @@ async def test_minor_edit_and_approve_not_high_signal_and_one_step_takeover_and_
         # edit_and_approve 提交空白 proposed_reply -> 422
         blank_edit = await client.post(
             f"/api/v1/approvals/{med1['approval_request_id']}/actions",
-            headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
+            headers={"X-Wings-Actor-Role": ActorRole.OPERATOR.value},
             json={"action": "edit_and_approve", "proposed_reply": "   "},
         )
         assert blank_edit.status_code == 422
@@ -853,7 +770,7 @@ async def test_minor_edit_and_approve_not_high_signal_and_one_step_takeover_and_
         # 仅轻微标点微调 -> 使用 AI_EDITED_APPROVED 标识，不标记高信号
         minor_resp = await client.post(
             f"/api/v1/approvals/{med1['approval_request_id']}/actions",
-            headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
+            headers={"X-Wings-Actor-Role": ActorRole.OPERATOR.value},
             json={
                 "action": "edit_and_approve",
                 "proposed_reply": "系统暂未查询到您1月2日的班次记录，已转人工专员进一步核对！",
@@ -868,7 +785,7 @@ async def test_minor_edit_and_approve_not_high_signal_and_one_step_takeover_and_
         # 携带 finalize_takeover=True 的一步式驳回接管立即结案
         one_step = await client.post(
             f"/api/v1/approvals/{med2['approval_request_id']}/actions",
-            headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
+            headers={"X-Wings-Actor-Role": ActorRole.OPERATOR.value},
             json={
                 "action": "reject_and_takeover",
                 "finalize_takeover": True,
@@ -890,7 +807,7 @@ async def test_minor_edit_and_approve_not_high_signal_and_one_step_takeover_and_
         # 携带 finalize_after_amend=True 的重开更正直达 resolved
         fin_amend = await client.post(
             f"/api/v1/entities/Ticket/{med2['ticket_id']}/reopen-amend",
-            headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
+            headers={"X-Wings-Actor-Role": ActorRole.OPERATOR.value},
             json={
                 "reason": "补充说明补录完成时效",
                 "amended_reply": "更正补充：补录将于明日18:00前完成。",
@@ -911,7 +828,7 @@ async def test_minor_edit_and_approve_not_high_signal_and_one_step_takeover_and_
         assert t1_row.is_high_signal is False
 
 
-async def test_edit_and_approve_rejects_downgrade_422_and_specialist_high_403(
+async def test_edit_and_approve_rejects_risk_downgrade(
     eval_db: tuple[str, async_sessionmaker[AsyncSession]],
 ) -> None:
     db_url, session_factory = eval_db
@@ -952,7 +869,7 @@ async def test_edit_and_approve_rejects_downgrade_422_and_specialist_high_403(
         for downgraded in ("medium", "low"):
             resp = await client.post(
                 f"/api/v1/approvals/{high['approval_request_id']}/actions",
-                headers={"X-Wings-Actor-Role": ActorRole.COMPLIANCE_REVIEWER.value},
+                headers={"X-Wings-Actor-Role": ActorRole.OPERATOR.value},
                 json={
                     "action": "edit_and_approve",
                     "proposed_reply": "尝试调低风险等级后放行。",
@@ -979,18 +896,6 @@ async def test_edit_and_approve_rejects_downgrade_422_and_specialist_high_403(
                 },
             )
             assert resp_med_down.status_code == 422
-
-            # 3. 处置专员尝试直接升至高风险并批准 => 403
-            resp_cs_high = await cs_client.post(
-                f"/api/v1/approvals/{med['approval_request_id']}/actions",
-                json={
-                    "action": "edit_and_approve",
-                    "proposed_reply": "处置专员尝试直接批准高风险处置。",
-                    "risk_level": "high",
-                },
-            )
-            assert resp_cs_high.status_code == 403
-            assert "escalate" in resp_cs_high.json()["detail"].lower()
 
     # 验证两条审批单与处置事项均无任何数据库变更
     async with session_factory() as session:
@@ -1120,7 +1025,7 @@ async def test_compliance_review_manual_actions_redact_client_worker_known_names
         # 1. 改后放行包含已知零工姓名“林清河”
         edit_resp = await client.post(
             f"/api/v1/approvals/{cr1['approval_request_id']}/actions",
-            headers={"X-Wings-Actor-Role": ActorRole.COMPLIANCE_REVIEWER.value},
+            headers={"X-Wings-Actor-Role": ActorRole.OPERATOR.value},
             json={
                 "action": "edit_and_approve",
                 "proposed_reply": (
@@ -1138,7 +1043,7 @@ async def test_compliance_review_manual_actions_redact_client_worker_known_names
         # 2. 在 cr1 上重开并更正包含已知零工姓名“林清河”
         amend_resp = await client.post(
             f"/api/v1/entities/ComplianceReview/{cr1['review_id']}/reopen-amend",
-            headers={"X-Wings-Actor-Role": ActorRole.COMPLIANCE_REVIEWER.value},
+            headers={"X-Wings-Actor-Role": ActorRole.OPERATOR.value},
             json={
                 "reason": "补充核对林清河所属站点整改说明",
                 "amended_reply": "更正说明：经复核林清河反馈事项，请同步下架门店纸质海报。",
@@ -1153,7 +1058,7 @@ async def test_compliance_review_manual_actions_redact_client_worker_known_names
         # 3. 在 cr2 上驳回接管（含即时人工回复）并包含“林清河”
         takeover_resp = await client.post(
             f"/api/v1/approvals/{cr2['approval_request_id']}/actions",
-            headers={"X-Wings-Actor-Role": ActorRole.COMPLIANCE_REVIEWER.value},
+            headers={"X-Wings-Actor-Role": ActorRole.OPERATOR.value},
             json={
                 "action": "reject_and_takeover",
                 "finalize_takeover": True,

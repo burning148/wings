@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 DEFAULT_ACTION_SUCCESS_MESSAGES: dict[str, str] = {
-    "escalate": "已升级转交风控审核员，当前工作会话切换为只读跟进",
     "takeover": "已确认转为人工接管",
     "amend": "已追加发出更正说明并完成存证留痕",
 }

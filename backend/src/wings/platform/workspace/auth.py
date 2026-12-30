@@ -27,6 +27,7 @@ from wings.shared import (
     BUILTIN_ROLE_DEFINITIONS,
     BUILTIN_ROLE_SYSTEM_ADMIN,
     STANDARD_PERMISSION_DEFINITIONS,
+    ActorRole,
     AuthenticationError,
     DataScope,
     DomainValidationError,
@@ -58,7 +59,7 @@ DEFAULT_STAFF_SEED: tuple[StaffSeedAccount, ...] = (
         email="lin.xiao@wings-hr.cn",
         phone="13900002001",
         display_name="林晓",
-        role="CaseSpecialist",
+        role=ActorRole.OPERATOR.value,
         password="wings-staff-123",
     ),
     StaffSeedAccount(
@@ -66,7 +67,7 @@ DEFAULT_STAFF_SEED: tuple[StaffSeedAccount, ...] = (
         email="chen.mo@wings-hr.cn",
         phone="13900002002",
         display_name="陈默",
-        role="ComplianceReviewer",
+        role=ActorRole.OPERATOR.value,
         password="wings-risk-123",
     ),
     StaffSeedAccount(
@@ -139,7 +140,7 @@ def _build_staff_account_row(item: StaffSeedAccount, now: datetime) -> StaffAcco
 
 
 async def ensure_rbac_foundation(session: AsyncSession) -> None:
-    """幂等初始化标准权限码字典、3 个内置角色及其默认权限包（不覆盖自定义改动）。"""
+    """幂等初始化标准权限码字典、2 个内置角色及其默认权限包（不覆盖自定义改动）。"""
     now = datetime.now(UTC)
     for perm in STANDARD_PERMISSION_DEFINITIONS:
         await session.execute(
@@ -187,7 +188,7 @@ async def ensure_rbac_foundation(session: AsyncSession) -> None:
 
 
 def _ensure_rbac_foundation_sync(session: Session) -> dict[str, str]:
-    """同步会话内幂等初始化标准权限码字典与 3 个内置角色，返回 `role_code -> role_id`。"""
+    """同步会话内幂等初始化标准权限码字典与 2 个内置角色，返回 `role_code -> role_id`。"""
     now = datetime.now(UTC)
     existing_perms = set(session.scalars(select(PermissionRecord.code)).all())
     for perm in STANDARD_PERMISSION_DEFINITIONS:

@@ -250,7 +250,7 @@ def test_post_guardrail_enforces_monotonic_risk_exact_citations_empty_fail_close
     )
     assert mono_res.effective_risk_level == RiskLevel.HIGH
     assert mono_res.auto_closable is False
-    assert mono_res.assigned_role == ActorRole.COMPLIANCE_REVIEWER
+    assert mono_res.assigned_role == ActorRole.OPERATOR
     assert mono_res.sla_minutes == 30
     assert "risk_floor_enforced" in mono_res.guardrail_reasons
 
@@ -272,7 +272,7 @@ def test_post_guardrail_enforces_monotonic_risk_exact_citations_empty_fail_close
     )
     assert mismatch_res.auto_closable is False
     assert mismatch_res.effective_risk_level == RiskLevel.MEDIUM
-    assert mismatch_res.assigned_role == ActorRole.CASE_SPECIALIST
+    assert mismatch_res.assigned_role == ActorRole.OPERATOR
     assert mismatch_res.sla_minutes == 240
     assert "citation_mismatch" in mismatch_res.guardrail_reasons
     assert (
@@ -448,7 +448,7 @@ async def test_prescreen_mixed_supported_and_unsupported_city_fails_closed(
         )
     )
     assert post_res.auto_closable is False
-    assert post_res.assigned_role == ActorRole.CASE_SPECIALIST
+    assert post_res.assigned_role == ActorRole.OPERATOR
     assert "unsupported_jurisdiction" in post_res.guardrail_reasons
 
     cr_ps = await prescreen_compliance_review(

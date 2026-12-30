@@ -438,7 +438,7 @@ async def test_concurrent_workflows_and_cross_instance_interrupt_resume(
             assert login_resp.status_code == 200
             resume_resp = await client_b.post(
                 f"/api/v1/approvals/{body1['approval_request_id']}/actions",
-                headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
+                headers={"X-Wings-Actor-Role": ActorRole.OPERATOR.value},
                 json={"action": "approve", "decision_note": "跨实例恢复审批"},
             )
 

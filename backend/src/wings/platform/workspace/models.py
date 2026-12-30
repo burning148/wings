@@ -187,12 +187,11 @@ class WorkThread(WingsOrmBase):
             name="ck_work_threads_category",
         ),
         CheckConstraint(
-            "assigned_role IS NULL OR assigned_role IN ('CaseSpecialist', 'ComplianceReviewer')",
+            "assigned_role IS NULL OR assigned_role = 'Operator'",
             name="ck_work_threads_assigned_role",
         ),
         CheckConstraint(
-            "status IN ('pending', 'resolved', 'auto_closed', 'escalated', "
-            "'human_takeover', 'chatting')",
+            "status IN ('pending', 'resolved', 'auto_closed', 'human_takeover', 'chatting')",
             name="ck_work_threads_status",
         ),
         CheckConstraint(

@@ -385,6 +385,7 @@ class WorkspaceService:
         )
         pending_items.sort(
             key=lambda item: (
+                0 if item.risk_level == "high" else 1,
                 0 if item.is_pinned else 1,
                 -to_utc(item.pinned_at).timestamp() if item.pinned_at is not None else 0.0,
                 RISK_SORT_ORDER.get(item.risk_level, 9),
@@ -890,6 +891,7 @@ class WorkspaceService:
         """显式中止指定会话后台运行；死宿主就地回收固化为 `stopped`，慢宿主返回 `stopping`。"""
         detail = await self.get_thread_detail(staff=staff, thread_id=thread_id)
         if self._run_runtime is not None:
+
             async def _build_orphan_done_event(_run_id: str) -> dict[str, Any]:
                 refreshed = await self.get_thread_detail(staff=staff, thread_id=detail.id)
                 settled = refreshed.model_copy(update={"is_running": False, "run_status": "idle"})

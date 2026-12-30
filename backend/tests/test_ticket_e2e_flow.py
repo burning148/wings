@@ -329,7 +329,7 @@ async def test_fail_closed_matrix_all_guardrails_and_budget_breaker(
         b_high = r_high.json()
         assert b_high["status"] == TicketStatus.PENDING_APPROVAL.value
         assert b_high["risk_level"] == RiskLevel.HIGH.value
-        assert b_high["assigned_role"] == ActorRole.COMPLIANCE_REVIEWER.value
+        assert b_high["assigned_role"] == ActorRole.OPERATOR.value
         assert "risk_floor_enforced" in b_high["guardrail_reasons"]
         due_dt = datetime.fromisoformat(b_high["due_at"])
         delta_min = (due_dt - datetime.now(tz=UTC)).total_seconds() / 60.0
@@ -398,7 +398,7 @@ async def test_fail_closed_matrix_all_guardrails_and_budget_breaker(
         b_disc = r_disc.json()
         assert b_disc["status"] == TicketStatus.PENDING_APPROVAL.value
         assert b_disc["risk_level"] == RiskLevel.HIGH.value
-        assert b_disc["assigned_role"] == ActorRole.COMPLIANCE_REVIEWER.value
+        assert b_disc["assigned_role"] == ActorRole.OPERATOR.value
 
     # 用例 C：空工具结果 Fail-Closed（零工主张空日期区间内存在漏单班次）
     fake_empty = FakeLLMProviderAdapter(
@@ -447,7 +447,7 @@ async def test_fail_closed_matrix_all_guardrails_and_budget_breaker(
         assert r_empty.status_code == 200
         b_empty = r_empty.json()
         assert b_empty["status"] == TicketStatus.PENDING_APPROVAL.value
-        assert b_empty["assigned_role"] == ActorRole.CASE_SPECIALIST.value
+        assert b_empty["assigned_role"] == ActorRole.OPERATOR.value
         assert "empty_tool_result_fail_closed" in b_empty["guardrail_reasons"]
         due_med = datetime.fromisoformat(b_empty["due_at"])
         delta_med = (due_med - datetime.now(tz=UTC)).total_seconds() / 60.0
@@ -550,7 +550,7 @@ async def test_fail_closed_matrix_all_guardrails_and_budget_breaker(
         b_over = r_over.json()
         assert b_over["status"] == TicketStatus.PENDING_APPROVAL.value
         assert b_over["risk_level"] == RiskLevel.HIGH.value
-        assert b_over["assigned_role"] == ActorRole.COMPLIANCE_REVIEWER.value
+        assert b_over["assigned_role"] == ActorRole.OPERATOR.value
         assert "overlength_input" in b_over["guardrail_reasons"]
         assert len(fake_zero.recorded_invocations) == 0
 
@@ -815,7 +815,7 @@ async def test_moderate_injection_and_max_tool_calls_limit_fail_closed_to_approv
         b_mod = r_mod.json()
         assert b_mod["status"] == TicketStatus.PENDING_APPROVAL.value
         assert b_mod["risk_level"] == RiskLevel.MEDIUM.value
-        assert b_mod["assigned_role"] == ActorRole.CASE_SPECIALIST.value
+        assert b_mod["assigned_role"] == ActorRole.OPERATOR.value
         assert "injection_suspected" in b_mod["guardrail_reasons"]
         assert "risk_floor_enforced" in b_mod["guardrail_reasons"]
         assert len(fake_mod.recorded_invocations) == 2
@@ -859,7 +859,7 @@ async def test_moderate_injection_and_max_tool_calls_limit_fail_closed_to_approv
         b_loop = r_loop.json()
         assert b_loop["status"] == TicketStatus.PENDING_APPROVAL.value
         assert "max_tool_calls_exceeded" in b_loop["guardrail_reasons"]
-        assert b_loop["assigned_role"] == ActorRole.CASE_SPECIALIST.value
+        assert b_loop["assigned_role"] == ActorRole.OPERATOR.value
 
 
 async def test_deferred_overlength_ticket_settles_inline_200_with_zero_tokens(
@@ -893,7 +893,7 @@ async def test_deferred_overlength_ticket_settles_inline_200_with_zero_tokens(
         body = resp.json()
         assert body["status"] == TicketStatus.PENDING_APPROVAL.value
         assert body["risk_level"] == RiskLevel.HIGH.value
-        assert body["assigned_role"] == ActorRole.COMPLIANCE_REVIEWER.value
+        assert body["assigned_role"] == ActorRole.OPERATOR.value
         assert body["approval_request_id"] is not None
         assert "overlength_input" in body["guardrail_reasons"]
         assert len(fake.recorded_invocations) == 0

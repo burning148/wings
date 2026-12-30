@@ -6,7 +6,7 @@
 - 直接采纳率、改写率（轻度改写 vs 实质性改写）、驳回率
 - “改写并批准”的平均差异比（`edit_diff.edit_ratio`）
 - 跨终局审批裁决的处理时长（AHT）均值、P50、P95、最小值与最大值
-- 按操作员岗位角色划分明细（`CaseSpecialist` vs `ComplianceReviewer`）
+- 按操作员角色汇总审批明细
 """
 
 from __future__ import annotations

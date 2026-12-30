@@ -221,7 +221,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Execute synchronous HITL approval action (approve/edit_and_approve/reject_and_takeover/escalate) */
+        /** Execute synchronous HITL approval action (approve/edit_and_approve/reject_and_takeover) */
         post: operations["executeApprovalAction"];
         delete?: never;
         options?: never;
@@ -528,7 +528,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Execute a pending inline action confirmation card (escalate / takeover / amend) */
+        /** 执行待确认的人工接管或更正确认卡 */
         post: operations["confirmWorkspaceThreadAction"];
         delete?: never;
         options?: never;
@@ -681,7 +681,7 @@ export interface components {
          * @description 限定人工审批权限边界的内部工作台操作员岗位角色。
          * @enum {string}
          */
-        ActorRole: "CaseSpecialist" | "ComplianceReviewer";
+        ActorRole: "Operator" | "SystemAdmin";
         /**
          * AgUiRunRequest
          * @description 通过 AG-UI SSE 驱动延迟执行的服务工单或合规预审单轮次的请求载荷。
@@ -705,7 +705,7 @@ export interface components {
          * @description 操作员针对待审人工审批单（ApprovalRequest）执行的审批动作。
          * @enum {string}
          */
-        ApprovalAction: "approve" | "edit_and_approve" | "reject_and_takeover" | "escalate";
+        ApprovalAction: "approve" | "edit_and_approve" | "reject_and_takeover";
         /**
          * ApprovalActionRequest
          * @description 覆盖全部 4 种同步 HITL 审批动作的统一请求载荷。
@@ -714,7 +714,7 @@ export interface components {
             action: components["schemas"]["ApprovalAction"];
             /**
              * Decision Note
-             * @description Optional operator rationale, rejection reason, or escalation reason.
+             * @description 审批说明或驳回原因。
              */
             decision_note?: string | null;
             /**
@@ -740,7 +740,7 @@ export interface components {
              * @description Optional edited rewrite suggestions (ComplianceReview edit_and_approve).
              */
             rewrite_suggestions?: string[] | null;
-            /** @description Optional edited risk_level (edit_and_approve) or upward escalation target. */
+            /** @description 审批改参时提交的风险等级。 */
             risk_level?: components["schemas"]["RiskLevel"] | null;
             /** @description Optional edited ComplianceVerdict (ComplianceReview edit_and_approve). */
             verdict?: components["schemas"]["ComplianceVerdict"] | null;
@@ -2054,7 +2054,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "pending" | "resolved" | "auto_closed" | "escalated" | "human_takeover" | "chatting";
+            status: "pending" | "resolved" | "auto_closed" | "human_takeover" | "chatting";
             /** Subtitle */
             subtitle: string;
             /** Title */
@@ -2182,7 +2182,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "pending" | "resolved" | "auto_closed" | "escalated" | "human_takeover" | "chatting";
+            status: "pending" | "resolved" | "auto_closed" | "human_takeover" | "chatting";
             /** Subtitle */
             subtitle: string;
             /** Title */

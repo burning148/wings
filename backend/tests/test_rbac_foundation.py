@@ -7,10 +7,10 @@ import pytest
 from wings.shared import (
     BUILTIN_ROLE_DEFINITIONS,
     STANDARD_PERMISSION_DEFINITIONS,
-    ActorRole,
     DataScope,
     PermissionCode,
-    resolve_required_permission_for_role,
+    RiskLevel,
+    resolve_required_permission_for_risk,
 )
 
 
@@ -34,54 +34,25 @@ def test_standard_permission_dictionary_and_builtin_roles_separation_of_duties()
     assert perm_codes == {code.value for code in PermissionCode}
 
     roles_by_code = {role.code: role for role in BUILTIN_ROLE_DEFINITIONS}
-    assert set(roles_by_code.keys()) == {
-        "CaseSpecialist",
-        "ComplianceReviewer",
-        "SystemAdmin",
-    }
-    for role in BUILTIN_ROLE_DEFINITIONS:
-        assert role.is_builtin is True
-
-    # 三权分立：SystemAdmin 默认仅持治理权限，不含一线业务审批权
+    assert set(roles_by_code) == {"Operator", "SystemAdmin"}
+    assert all(role.is_builtin for role in roles_by_code.values())
     admin_perms = set(roles_by_code["SystemAdmin"].permission_codes)
     assert admin_perms == {
-        PermissionCode.ADMIN_STAFF_MANAGE.value,
-        PermissionCode.ADMIN_ROLE_MANAGE.value,
-        PermissionCode.ADMIN_DATA_SCOPE_MANAGE.value,
-        PermissionCode.ADMIN_AUDIT_READ.value,
+        "admin:staff:manage",
+        "admin:role:manage",
+        "admin:data_scope:manage",
+        "admin:audit:read",
     }
-    assert PermissionCode.APPROVAL_TICKET_STANDARD.value not in admin_perms
-    assert PermissionCode.APPROVAL_RISK_HIGH.value not in admin_perms
-
-    # 处置专员覆盖工作空间与常规工单审批
-    cs_perms = set(roles_by_code["CaseSpecialist"].permission_codes)
-    assert PermissionCode.WORKSPACE_USE.value in cs_perms
-    assert PermissionCode.LEDGER_READ.value in cs_perms
-    assert PermissionCode.APPROVAL_TICKET_STANDARD.value in cs_perms
-    assert PermissionCode.APPROVAL_RISK_HIGH.value not in cs_perms
-    assert PermissionCode.ADMIN_STAFF_MANAGE.value not in cs_perms
-
-    # 风控审核员覆盖高危审批、重开更正及预置高敏权限码
-    cr_perms = set(roles_by_code["ComplianceReviewer"].permission_codes)
-    assert PermissionCode.APPROVAL_RISK_HIGH.value in cr_perms
-    assert PermissionCode.WORK_ITEM_REOPEN_AMEND.value in cr_perms
-    assert PermissionCode.APPROVAL_LEDGER_WRITE.value in cr_perms
-    assert PermissionCode.COMPLIANCE_RULE_PUBLISH.value in cr_perms
-    assert PermissionCode.ATTACHMENT_VIEW_ORIGINAL.value in cr_perms
-    assert PermissionCode.ADMIN_STAFF_MANAGE.value not in cr_perms
-
+    assert set(roles_by_code["Operator"].permission_codes) == expected_codes - admin_perms
     assert (
-        resolve_required_permission_for_role(ActorRole.CASE_SPECIALIST)
+        resolve_required_permission_for_risk(RiskLevel.LOW)
         is PermissionCode.APPROVAL_TICKET_STANDARD
     )
     assert (
-        resolve_required_permission_for_role(ActorRole.COMPLIANCE_REVIEWER)
-        is PermissionCode.APPROVAL_RISK_HIGH
+        resolve_required_permission_for_risk(RiskLevel.MEDIUM)
+        is PermissionCode.APPROVAL_TICKET_STANDARD
     )
-    assert (
-        resolve_required_permission_for_role("ComplianceReviewer")
-        is PermissionCode.APPROVAL_RISK_HIGH
-    )
+    assert resolve_required_permission_for_risk(RiskLevel.HIGH) is PermissionCode.APPROVAL_RISK_HIGH
 
 
 def test_data_scope_immutable_coverage_rules() -> None:
@@ -123,9 +94,7 @@ def test_data_scope_immutable_coverage_rules() -> None:
         "site_ids": ["SITE-BJ-009"],
     }
 
-    normalized_all = DataScope.from_grants(
-        [("all", None, None), ("client", "CL-SH-001", None)]
-    )
+    normalized_all = DataScope.from_grants([("all", None, None), ("client", "CL-SH-001", None)])
     assert normalized_all.is_all is True
     assert normalized_all.client_ids == frozenset()
 
@@ -191,12 +160,12 @@ async def test_security_audit_service_persists_four_categories_redacts_pii_and_l
                     target_type="StaffAccount",
                     target_id=target_staff,
                     before={
-                        "roles": ["CaseSpecialist"],
+                        "roles": ["Operator"],
                         "phone": "13800009999",
                         "password_hash": "pbkdf2_sha256$secret-old",
                     },
                     after={
-                        "roles": ["CaseSpecialist", "ComplianceReviewer"],
+                        "roles": ["Operator", "SiteReviewer"],
                         "phone": "13900008888",
                         "password_hash": "pbkdf2_sha256$secret-new",
                     },
@@ -205,7 +174,7 @@ async def test_security_audit_service_persists_four_categories_redacts_pii_and_l
                 ev2 = await service.record_bulk_data_query(
                     session,
                     actor_staff_id="STAFF-CS-001",
-                    actor_role="CaseSpecialist",
+                    actor_role="Operator",
                     tool_name="list_settlement_batch_items",
                     query_criteria={"batch_code": f"BATCH-{suffix}", "note": "含手机13800001111"},
                     data_scope_summary=DataScope.restricted(
@@ -216,7 +185,7 @@ async def test_security_audit_service_persists_four_categories_redacts_pii_and_l
                 ev3 = await service.record_attachment_original_view(
                     session,
                     actor_staff_id="STAFF-CR-001",
-                    actor_role="ComplianceReviewer",
+                    actor_role="Operator",
                     attachment_id=f"ATT-{suffix}",
                     entity_type="Ticket",
                     entity_id=f"TKT-{suffix}",
@@ -225,7 +194,7 @@ async def test_security_audit_service_persists_four_categories_redacts_pii_and_l
                 ev4 = await service.record_access_denied(
                     session,
                     actor_staff_id="STAFF-CS-001",
-                    actor_role="CaseSpecialist",
+                    actor_role="Operator",
                     resource_type="WorkThread",
                     resource_id=f"WT-{suffix}",
                     reason="越权访问未授权用工企业数据",
@@ -243,8 +212,7 @@ async def test_security_audit_service_persists_four_categories_redacts_pii_and_l
         async with session_factory() as session:
             rows = (
                 await session.scalars(
-                    select(AuditEventRecord)
-                    .where(AuditEventRecord.id.in_(created_ids))
+                    select(AuditEventRecord).where(AuditEventRecord.id.in_(created_ids))
                 )
             ).all()
             by_type = {row.event_type: row for row in rows}
@@ -259,8 +227,8 @@ async def test_security_audit_service_persists_four_categories_redacts_pii_and_l
             assert perm_ev.high_signal_tag == SecurityAuditCategory.PERMISSION_CHANGE.value
             assert perm_ev.payload["actor_staff_id"] == "STAFF-ADMIN-001"
             assert perm_ev.payload["field_diff"]["roles"] == {
-                "before": ["CaseSpecialist"],
-                "after": ["CaseSpecialist", "ComplianceReviewer"],
+                "before": ["Operator"],
+                "after": ["Operator", "SiteReviewer"],
             }
             serialized_perm = json.dumps(perm_ev.payload, ensure_ascii=False)
             assert "13800009999" not in serialized_perm
@@ -274,16 +242,13 @@ async def test_security_audit_service_persists_four_categories_redacts_pii_and_l
             assert "13800001111" not in json.dumps(bulk_ev.payload, ensure_ascii=False)
 
             att_ev = by_type[EVENT_SECURITY_ATTACHMENT_ORIGINAL_VIEWED]
-            assert (
-                att_ev.high_signal_tag == SecurityAuditCategory.ATTACHMENT_ORIGINAL_VIEW.value
-            )
+            assert att_ev.high_signal_tag == SecurityAuditCategory.ATTACHMENT_ORIGINAL_VIEW.value
             assert att_ev.payload["attachment_id"] == f"ATT-{suffix}"
 
             denied_ev = by_type[EVENT_SECURITY_ACCESS_DENIED]
             assert denied_ev.high_signal_tag == SecurityAuditCategory.ACCESS_DENIED.value
             assert (
-                denied_ev.payload["required_permission"]
-                == PermissionCode.APPROVAL_RISK_HIGH.value
+                denied_ev.payload["required_permission"] == PermissionCode.APPROVAL_RISK_HIGH.value
             )
 
         # 验证 4 条结构化 JSON 安全告警日志均已输出且不含原始 PII / 密码
@@ -435,21 +400,18 @@ def test_migration_0015_creates_rbac_tables_constraints_and_backfills_legacy_row
             "staff_data_scopes",
         }
 
-        # 12 项标准权限码 & 3 个内置角色
+        # 12 项标准权限码 & 2 个内置角色
         perm_count = conn.execute("SELECT count(*) FROM public.permissions").fetchone()
         assert perm_count is not None and perm_count[0] >= 12
 
-        builtin_roles = dict(
-            conn.execute("SELECT code, is_builtin FROM public.roles").fetchall()
-        )
-        assert builtin_roles["CaseSpecialist"] is True
-        assert builtin_roles["ComplianceReviewer"] is True
+        builtin_roles = dict(conn.execute("SELECT code, is_builtin FROM public.roles").fetchall())
+        assert builtin_roles["Operator"] is True
         assert builtin_roles["SystemAdmin"] is True
 
         # 存量账号平滑回填 auth_version / must_change_password / staff_roles / all scope
         for staff_id, expected_role in (
-            (legacy_cs_id, "CaseSpecialist"),
-            (legacy_cr_id, "ComplianceReviewer"),
+            (legacy_cs_id, "Operator"),
+            (legacy_cr_id, "Operator"),
         ):
             acc = conn.execute(
                 "SELECT auth_version, must_change_password "
@@ -617,7 +579,7 @@ async def test_multi_role_permission_aggregation_and_realtime_auth_version_revoc
                     email=email,
                     phone=None,
                     display_name="双角专员",
-                    role="CaseSpecialist",
+                    role="Operator",
                     password_hash=hash_password("InitPass#123"),
                     is_active=True,
                     auth_version=1,
@@ -637,7 +599,7 @@ async def test_multi_role_permission_aggregation_and_realtime_auth_version_revoc
             session.add(
                 StaffRoleRecord(
                     staff_id=staff_id,
-                    role_id="ROLE-CASE-SPECIALIST",
+                    role_id="ROLE-OPERATOR",
                     created_at=now,
                 )
             )
@@ -679,8 +641,8 @@ async def test_multi_role_permission_aggregation_and_realtime_auth_version_revoc
             assert login_resp.status_code == 200
             profile = login_resp.json()
             assert profile["id"] == staff_id
-            assert profile["role"] == "CaseSpecialist"
-            assert profile["roles"] == sorted(["CaseSpecialist", custom_role_code])
+            assert profile["role"] == "Operator"
+            assert profile["roles"] == sorted(["Operator", custom_role_code])
             assert PermissionCode.WORKSPACE_USE.value in profile["permissions"]
             assert PermissionCode.APPROVAL_TICKET_STANDARD.value in profile["permissions"]
             assert PermissionCode.APPROVAL_LEDGER_WRITE.value in profile["permissions"]
@@ -719,9 +681,7 @@ async def test_multi_role_permission_aggregation_and_realtime_auth_version_revoc
             # 2. 递增 auth_version -> 旧 Cookie 和 Bearer Token 立即返回 401
             async with session_factory() as session, session.begin():
                 await session.execute(
-                    update(StaffAccount)
-                    .where(StaffAccount.id == staff_id)
-                    .values(auth_version=2)
+                    update(StaffAccount).where(StaffAccount.id == staff_id).values(auth_version=2)
                 )
 
             assert (await client.get("/api/v1/auth/me")).status_code == 401
@@ -741,7 +701,7 @@ async def test_multi_role_permission_aggregation_and_realtime_auth_version_revoc
 
             legacy_payload = {
                 "sub": staff_id,
-                "role": "CaseSpecialist",
+                "role": "Operator",
                 "exp": int((datetime.now(tz=UTC) + timedelta(hours=1)).timestamp()),
             }
             legacy_b64 = (
@@ -780,7 +740,7 @@ async def test_multi_role_permission_aggregation_and_realtime_auth_version_revoc
                     phone=None,
                     display_name="双角专员",
                     auth_version=2,
-                    primary_role="CaseSpecialist",
+                    primary_role="Operator",
                 ),
                 secret=settings.effective_session_secret,
                 ttl_hours=1,
@@ -794,9 +754,7 @@ async def test_multi_role_permission_aggregation_and_realtime_auth_version_revoc
 
             async with session_factory() as session, session.begin():
                 await session.execute(
-                    update(StaffAccount)
-                    .where(StaffAccount.id == staff_id)
-                    .values(is_active=False)
+                    update(StaffAccount).where(StaffAccount.id == staff_id).values(is_active=False)
                 )
             assert (
                 await client.get(
@@ -867,7 +825,7 @@ async def test_must_change_password_gate_and_change_password_endpoint() -> None:
                     email=email,
                     phone=None,
                     display_name="新入职专员",
-                    role="CaseSpecialist",
+                    role="Operator",
                     password_hash=hash_password("TempPass#123"),
                     is_active=True,
                     auth_version=1,
@@ -880,7 +838,7 @@ async def test_must_change_password_gate_and_change_password_endpoint() -> None:
             session.add(
                 StaffRoleRecord(
                     staff_id=staff_id,
-                    role_id="ROLE-CASE-SPECIALIST",
+                    role_id="ROLE-OPERATOR",
                     created_at=now,
                 )
             )
@@ -1039,6 +997,3 @@ async def test_system_admin_default_seed_login_and_separation_of_duties() -> Non
             json={"action": "approve"},
         )
         assert apr_resp.status_code == 403
-
-
-

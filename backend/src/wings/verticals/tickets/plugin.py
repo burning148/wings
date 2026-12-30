@@ -10,7 +10,7 @@ from typing import Literal, cast
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from wings.delivery_and_audit import AuditEventRecord, OutboundMessageRecord
+from wings.delivery_and_audit import OutboundMessageRecord
 from wings.domain_ledger import Client, Site, Ticket, TicketMessage, Worker, build_data_scope_clause
 from wings.platform.agent_runtime import AgUiEventCallback, WorkflowDependencies
 from wings.platform.hitl import (
@@ -55,7 +55,7 @@ from wings.shared import (
     IdempotencyConflictError,
     RiskLevel,
     TicketStatus,
-    resolve_required_permission_for_role,
+    resolve_required_permission_for_risk,
 )
 from wings.verticals.tickets.workflow import TicketTurnInput, run_ticket_turn
 
@@ -304,7 +304,7 @@ class TicketWorkItemPlugin:
             stmt = stmt.where(scope_clause)
         ticket_rows = (await session.execute(stmt)).all()
         ticket_ids = [t.id for t, _, _ in ticket_rows]
-        t_apprs, t_plans, t_audits = await load_entity_aux(
+        t_apprs, t_plans = await load_entity_aux(
             session, entity_type="Ticket", entity_ids=ticket_ids
         )
         t_first_msgs: dict[str, str] = {}
@@ -331,9 +331,8 @@ class TicketWorkItemPlugin:
             site = cast(Site | None, site_raw)
             explicit = explicit_by_id.get(ticket.id)
             latest_appr = t_apprs.get(ticket.id)
-            audits = t_audits.get(ticket.id, [])
             is_uncovered = False
-            has_scoped_staff_for_perm = False
+
             if (
                 ticket.status == "pending_approval"
                 and latest_appr is not None
@@ -342,9 +341,9 @@ class TicketWorkItemPlugin:
             ):
                 req_perm = (
                     latest_appr.required_permission
-                    or resolve_required_permission_for_role(latest_appr.assigned_role).value
+                    or resolve_required_permission_for_risk(latest_appr.risk_level).value
                 )
-                has_scoped_staff_for_perm = uncovered_index.has_scoped_staff(req_perm)
+
                 is_uncovered = uncovered_index.is_uncovered(
                     client_id=ticket.client_id,
                     site_id=ticket.site_id,
@@ -354,15 +353,11 @@ class TicketWorkItemPlugin:
                 raw_status=ticket.status,
                 raw_risk=ticket.risk_level,
                 latest_appr=latest_appr,
-                audits=audits,
                 staff_role=staff_role,
-                explicit_thread=explicit,
                 staff_permissions=staff_permissions,
                 staff_data_scope=data_scope,
                 client_id=ticket.client_id,
                 site_id=ticket.site_id,
-                is_uncovered=is_uncovered,
-                has_scoped_staff_for_permission=has_scoped_staff_for_perm,
             )
             if not include:
                 continue
@@ -487,20 +482,6 @@ class TicketWorkItemPlugin:
         )
         latest_appr = apprs[0] if apprs else None
 
-        audits = (
-            (
-                await session.execute(
-                    select(AuditEventRecord)
-                    .where(
-                        AuditEventRecord.entity_type == "Ticket",
-                        AuditEventRecord.entity_id == ticket.id,
-                    )
-                    .order_by(AuditEventRecord.created_at.asc())
-                )
-            )
-            .scalars()
-            .all()
-        )
         outbounds = (
             (
                 await session.execute(
@@ -521,7 +502,7 @@ class TicketWorkItemPlugin:
         )
 
         is_uncovered = False
-        has_scoped_staff_for_perm = False
+
         if (
             ticket.status == "pending_approval"
             and latest_appr is not None
@@ -530,9 +511,9 @@ class TicketWorkItemPlugin:
         ):
             req_perm = (
                 latest_appr.required_permission
-                or resolve_required_permission_for_role(latest_appr.assigned_role).value
+                or resolve_required_permission_for_risk(latest_appr.risk_level).value
             )
-            has_scoped_staff_for_perm = uncovered_index.has_scoped_staff(req_perm)
+
             is_uncovered = uncovered_index.is_uncovered(
                 client_id=ticket.client_id,
                 site_id=ticket.site_id,
@@ -543,15 +524,11 @@ class TicketWorkItemPlugin:
             raw_status=ticket.status,
             raw_risk=ticket.risk_level,
             latest_appr=latest_appr,
-            audits=audits,
             staff_role=staff_role,
-            explicit_thread=explicit_thread,
             staff_permissions=staff_permissions,
             staff_data_scope=data_scope,
             client_id=ticket.client_id,
             site_id=ticket.site_id,
-            is_uncovered=is_uncovered,
-            has_scoped_staff_for_permission=has_scoped_staff_for_perm,
         )
         show_uncovered = (
             is_uncovered
@@ -664,7 +641,7 @@ class TicketWorkItemPlugin:
                 (
                     (
                         latest_appr.required_permission
-                        or resolve_required_permission_for_role(latest_appr.assigned_role).value
+                        or resolve_required_permission_for_risk(latest_appr.risk_level).value
                     )
                     in staff_permissions
                 )

@@ -205,19 +205,27 @@ async def test_roles_and_permissions_crud_and_lockout_invariants() -> None:
             perm_codes = {item["code"] for item in perm_resp.json()["items"]}
             assert {code.value for code in PermissionCode}.issubset(perm_codes)
 
-            # 2. 角色列表包含 3 个内置角色
+            # 2. 角色列表包含 2 个内置角色
             roles_resp = await client.get("/api/v1/admin/roles")
             assert roles_resp.status_code == 200
             roles_by_code = {r["code"]: r for r in roles_resp.json()["items"]}
-            assert {"CaseSpecialist", "ComplianceReviewer", "SystemAdmin"}.issubset(
+            assert {"Operator", "SystemAdmin"}.issubset(
                 roles_by_code.keys()
             )
             assert roles_by_code["SystemAdmin"]["is_builtin"] is True
-            assert roles_by_code["CaseSpecialist"]["is_builtin"] is True
-            assert roles_by_code["ComplianceReviewer"]["is_builtin"] is True
+            assert roles_by_code["Operator"]["is_builtin"] is True
+            assert roles_by_code["Operator"]["name"] == "运营专员"
+            assert roles_by_code["SystemAdmin"]["name"] == "系统管理员"
+            assert {r["code"] for r in roles_by_code.values() if r["is_builtin"]} == {
+                "Operator", "SystemAdmin",
+            }
+            operator_permissions = set(roles_by_code["Operator"]["permission_codes"])
+            admin_permissions = set(roles_by_code["SystemAdmin"]["permission_codes"])
+            assert operator_permissions == {p for p in perm_codes if not p.startswith("admin:")}
+            assert admin_permissions == {p for p in perm_codes if p.startswith("admin:")}
 
             # 3. 内置角色禁止删除
-            for builtin_code in ("CaseSpecialist", "ComplianceReviewer", "SystemAdmin"):
+            for builtin_code in ("Operator", "SystemAdmin"):
                 del_resp = await client.delete(
                     f"/api/v1/admin/roles/{roles_by_code[builtin_code]['id']}"
                 )
@@ -225,10 +233,16 @@ async def test_roles_and_permissions_crud_and_lockout_invariants() -> None:
 
             # 4. 内置角色禁止修改编码
             rename_code_resp = await client.patch(
-                f"/api/v1/admin/roles/{roles_by_code['CaseSpecialist']['id']}",
+                f"/api/v1/admin/roles/{roles_by_code['Operator']['id']}",
                 json={"code": "RenamedSpecialist"},
             )
             assert rename_code_resp.status_code == 422
+
+            restrict_operator = await client.patch(
+                f"/api/v1/admin/roles/{roles_by_code['Operator']['id']}",
+                json={"permission_codes": [PermissionCode.WORKSPACE_USE.value]},
+            )
+            assert restrict_operator.status_code == 422
 
             # 5. SystemAdmin 角色禁止移除任一核心治理权限
             strip_admin_resp = await client.patch(
@@ -415,7 +429,7 @@ async def test_staff_lifecycle_password_reset_revocation_and_role_in_use() -> No
                 json={
                     "code": custom_code,
                     "name": "临时复核员",
-                    "permission_codes": [PermissionCode.APPROVAL_LEDGER_WRITE.value],
+                    "permission_codes": [PermissionCode.ADMIN_AUDIT_READ.value],
                 },
             )
             assert role_resp.status_code == 201
@@ -429,7 +443,7 @@ async def test_staff_lifecycle_password_reset_revocation_and_role_in_use() -> No
                     "phone": phone,
                     "display_name": "新入职专员",
                     "initial_password": "InitSecret#123",
-                    "role_codes": ["CaseSpecialist", custom_code],
+                    "role_codes": ["Operator", custom_code],
                     "data_scope": {
                         "is_all": False,
                         "client_ids": [client_id],
@@ -446,7 +460,7 @@ async def test_staff_lifecycle_password_reset_revocation_and_role_in_use() -> No
             assert staff["is_active"] is True
             assert staff["must_change_password"] is True
             assert staff["auth_version"] == 1
-            assert staff["roles"] == sorted(["CaseSpecialist", custom_code])
+            assert staff["roles"] == sorted(["Operator", custom_code])
             assert staff["data_scope"] == {
                 "is_all": False,
                 "client_ids": [client_id],
@@ -487,19 +501,19 @@ async def test_staff_lifecycle_password_reset_revocation_and_role_in_use() -> No
                     f"/api/v1/admin/staff/{staff_id}",
                     json={
                         "display_name": "已转正专员",
-                        "role_codes": ["CaseSpecialist"],
+                        "role_codes": ["Operator"],
                         "reason": "试用期角色调整",
                     },
                 )
                 assert edit_resp.status_code == 200
                 assert edit_resp.json()["display_name"] == "已转正专员"
-                assert edit_resp.json()["roles"] == ["CaseSpecialist"]
+                assert edit_resp.json()["roles"] == ["Operator"]
 
                 me_after_role = await staff_client.get("/api/v1/auth/me")
                 assert me_after_role.status_code == 200
-                assert me_after_role.json()["roles"] == ["CaseSpecialist"]
+                assert me_after_role.json()["roles"] == ["Operator"]
                 assert (
-                    PermissionCode.APPROVAL_LEDGER_WRITE.value
+                    PermissionCode.ADMIN_AUDIT_READ.value
                     not in me_after_role.json()["permissions"]
                 )
 
@@ -628,7 +642,7 @@ async def test_last_active_system_admin_cannot_be_deactivated_or_demoted() -> No
             # 2. 最后 1 名活跃 SystemAdmin 自我解绑/降级 -> 422 拒绝
             self_demote = await client.patch(
                 "/api/v1/admin/staff/STAFF-ADMIN-001",
-                json={"role_codes": ["CaseSpecialist"], "reason": "误操作自我降权"},
+                json={"role_codes": ["Operator"], "reason": "误操作自我降权"},
             )
             assert self_demote.status_code == 422
 
@@ -782,14 +796,14 @@ async def test_data_scope_tree_grant_effective_access_and_audit_console() -> Non
         ) as admin_client:
             await _login(admin_client, "admin@wings-hr.cn", "wings-admin-123")
 
-            # 创建测试员工（多角色：CaseSpecialist + ComplianceReviewer）
+            # 创建测试运营专员
             created_resp = await admin_client.post(
                 "/api/v1/admin/staff",
                 json={
                     "email": staff_email,
                     "display_name": "区域专员",
                     "initial_password": "ScopeInit#123",
-                    "role_codes": ["CaseSpecialist", "ComplianceReviewer"],
+                    "role_codes": ["Operator"],
                     "data_scope": {"is_all": True, "client_ids": [], "site_ids": []},
                 },
             )
@@ -849,8 +863,7 @@ async def test_data_scope_tree_grant_effective_access_and_audit_console() -> Non
             eff = eff_resp.json()
             assert eff["staff_id"] == staff_id
             assert sorted(r["code"] for r in eff["roles"]) == [
-                "CaseSpecialist",
-                "ComplianceReviewer",
+                "Operator",
             ]
             assert PermissionCode.APPROVAL_TICKET_STANDARD.value in eff["effective_permissions"]
             assert PermissionCode.APPROVAL_RISK_HIGH.value in eff["effective_permissions"]
@@ -903,7 +916,7 @@ async def test_data_scope_tree_grant_effective_access_and_audit_console() -> Non
                 await sec_audit.record_bulk_data_query(
                     session,
                     actor_staff_id="STAFF-CS-001",
-                    actor_role="CaseSpecialist",
+                    actor_role="Operator",
                     tool_name="get_settlement_batch_summary",
                     query_criteria={"batch_code": f"BATCH-{suffix}", "phone": "13800001234"},
                     data_scope_summary=DataScope.restricted(
@@ -917,7 +930,7 @@ async def test_data_scope_tree_grant_effective_access_and_audit_console() -> Non
                 await sec_audit.record_attachment_original_view(
                     session,
                     actor_staff_id="STAFF-CR-001",
-                    actor_role="ComplianceReviewer",
+                    actor_role="Operator",
                     attachment_id=f"ATT-{suffix}",
                     entity_type="Ticket",
                     entity_id=f"TKT-{suffix}",
@@ -927,7 +940,7 @@ async def test_data_scope_tree_grant_effective_access_and_audit_console() -> Non
                 await sec_audit.record_access_denied(
                     session,
                     actor_staff_id=staff_id,
-                    actor_role="CaseSpecialist",
+                    actor_role="Operator",
                     resource_type="WorkThread",
                     resource_id=f"WT-{suffix}",
                     reason="跨企业越权访问",

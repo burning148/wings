@@ -862,7 +862,7 @@ async def _execute_golden_case_once(
                         }
                         if turn.proposed_reply is not None:
                             act_payload["proposed_reply"] = turn.proposed_reply
-                        actor_role = turn.actor_role or "CaseSpecialist"
+                        actor_role = turn.actor_role or "Operator"
                         await login_eval_staff(client, actor_role=actor_role)
                         resp = await client.post(
                             f"/api/v1/approvals/{latest_approval_id}/actions",

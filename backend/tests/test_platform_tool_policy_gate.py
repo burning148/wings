@@ -124,7 +124,7 @@ def _build_registry_with_tools() -> tuple[
             risk_tier=ToolRiskTier.MEDIUM,
             subject_bound_fields=("worker_id",),
             editable_fields=frozenset({"amount_cny", "reason"}),
-            required_approval_role=ActorRole.COMPLIANCE_REVIEWER,
+            required_approval_role=ActorRole.OPERATOR,
             action_title="审批补发薪资调整",
             tags=frozenset({"ticket"}),
             policy_evaluator=payout_threshold_policy,
@@ -241,7 +241,7 @@ async def test_policy_gate_enforces_subject_binding_and_tiered_write_decisions()
     assert req_result is None
     assert len(executed) == executed_before
     assert req_verdict.proposal is not None
-    assert req_verdict.proposal.required_role == ActorRole.COMPLIANCE_REVIEWER
+    assert req_verdict.proposal.required_role == ActorRole.OPERATOR
     assert req_verdict.proposal.arguments == {
         "worker_id": "WK-REAL-001",
         "amount_cny": 300,
@@ -282,7 +282,7 @@ async def test_policy_gate_enforces_subject_binding_and_tiered_write_decisions()
     # 6. INTERNAL_STAFF 低风险写工具自动放行，且为 thread_id 生成冒号安全的幂等键
     staff_ctx = ToolExecutionContext(
         trust_scope=CallerTrustScope.INTERNAL_STAFF,
-        actor_role=ActorRole.CASE_SPECIALIST,
+        actor_role=ActorRole.OPERATOR,
         staff_account_id="STAFF-001",
         thread_id="ticket:TK-1001",
         turn_no=2,
@@ -316,7 +316,7 @@ async def test_policy_gate_execute_approved_validates_editable_fields_and_shares
     session = cast(AsyncSession, _DummySession())
     staff_ctx = ToolExecutionContext(
         trust_scope=CallerTrustScope.INTERNAL_STAFF,
-        actor_role=ActorRole.COMPLIANCE_REVIEWER,
+        actor_role=ActorRole.OPERATOR,
         work_item_type="Ticket",
         work_item_id="TK-1001",
     )

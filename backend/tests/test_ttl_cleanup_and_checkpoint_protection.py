@@ -146,7 +146,7 @@ def _insert_pending_approval(
         )
         VALUES (
             %s, %s, %s, %s, %s,
-            'pending', 'medium', 'CaseSpecialist', %s, '[]'::jsonb,
+            'pending', 'medium', 'Operator', %s, '[]'::jsonb,
             false, %s, %s, %s
         )
         """,
