@@ -51,6 +51,9 @@ class DispositionPlan(WingsOrmBase):
     evidence_citations: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB_VARIANT, nullable=False, default=list
     )
+    action_proposals: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB_VARIANT, nullable=False, default=list, server_default=text("'[]'")
+    )
     reconcile_action: Mapped[dict[str, Any] | None] = mapped_column(JSONB_VARIANT, nullable=True)
     guardrail_reasons: Mapped[list[str]] = mapped_column(
         JSONB_VARIANT, nullable=False, default=list
@@ -116,6 +119,9 @@ class ApprovalRequest(WingsOrmBase):
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     guardrail_reasons: Mapped[list[str]] = mapped_column(
         JSONB_VARIANT, nullable=False, default=list
+    )
+    high_impact_flags: Mapped[list[str]] = mapped_column(
+        JSONB_VARIANT, nullable=False, default=list, server_default=text("'[]'")
     )
     has_new_pending_message: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     edited_disposition: Mapped[dict[str, Any] | None] = mapped_column(JSONB_VARIANT, nullable=True)

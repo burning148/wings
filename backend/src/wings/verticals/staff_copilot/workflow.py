@@ -74,7 +74,7 @@ MAX_COPILOT_TOOL_CALLS: int = 5
 
 _FALLBACK_SYSTEM_PROMPT = (
     "你是 Wings 灵活用工智能工作空间的内部员工对话副驾驶。"
-    "你仅能使用提供的只读查证工具回答员工问题或预审即席文案，严禁泄露真实 PII 或工程调试字段，"
+    "可使用提供的工具查证台账及预审文案，严禁泄露真实 PII 或工程调试字段，"
     "输出单个合法 JSON 对象。"
 )
 
@@ -785,7 +785,7 @@ async def run_internal_copilot_turn(
     on_delta: DeltaCallback | None = None,
     on_step: StepEventCallback | None = None,
 ) -> CopilotTurnResult:
-    """通过统一 AgentLoopRunner 执行一轮纯只读内部 Copilot 对话（注入 DataScope 与审计）。"""
+    """执行内部 Copilot 对话，注入数据域、台账预检和审计。"""
     turn_started_mono = time.monotonic()
     turn_started_ns = time.time_ns()
     otel_trace_id = uuid.uuid4().hex
@@ -871,6 +871,7 @@ async def run_internal_copilot_turn(
         system_prompt = prompt_tpl.system_prompt
         prompt_version = prompt_tpl.prompt_version
 
+    system_prompt += "员工明确要求更正台账时，先核对台账记录，再用受控工具生成拟议动作供人工审批。"
     context_lines = [
         f"staff_role: {effective_role_label}",
         f"mode_hint: {mode_hint}",
@@ -957,8 +958,7 @@ async def run_internal_copilot_turn(
         config=AgentLoopConfig(
             max_steps=MAX_COPILOT_STEPS,
             max_tool_calls=MAX_COPILOT_TOOL_CALLS,
-            tool_tags=COPILOT_FREE_TOOL_TAGS,
-            include_write_tools=False,
+            tool_tags=COPILOT_FREE_TOOL_TAGS | {"ledger_write"},
             response_schema=CopilotAssistantDraft,
             stream_reply_field="reply_text",
             skip_structured_on_sentinel=True,
@@ -998,6 +998,12 @@ async def run_internal_copilot_turn(
         else None
     )
 
+    if loop_outcome.pending_proposal is not None:
+        draft = CopilotAssistantDraft(
+            mode="factual_lookup",
+            subtitle="台账拟议动作待审批",
+            reply_text="已生成拟议动作，核对参数后可以批准执行。",
+        )
     if draft is None:
         async with deps.session_factory() as read_session, read_session.begin():
             draft, fallback_ev = await _deterministic_copilot_fallback(
@@ -1171,4 +1177,5 @@ async def run_internal_copilot_turn(
         copilot_draft=copilot_draft,
         redacted_user_message=redacted_user,
         suggested_title=suggested_title,
+        pending_proposal=loop_outcome.pending_proposal,
     )

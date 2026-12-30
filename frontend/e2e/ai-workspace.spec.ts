@@ -1637,3 +1637,56 @@ test.describe.serial("Wings AI-Native Workspace E2E Acceptance", () => {
     await expect(page.getByTestId("staff-display-name")).toHaveText("陈默");
   });
 });
+
+test("工单草稿在填写高影响审批说明后执行考勤更正并发送答复", async ({ page, request }) => {
+  expect((await request.post("/api/v1/sandbox/reset")).ok()).toBeTruthy();
+  const event = await request.post("/api/v1/events/ticket-messages", {
+    data: {
+      event_id: `e2e-shift-ticket-${Date.now()}`,
+      worker_code: "WK-SZ-001",
+      site_code: "SZ-BAOAN-01",
+      content: "4月12日夜班下班缺卡，班次 SH-20260412-101 的核定工时更正为5小时。",
+      occurred_at: "2026-04-15T10:05:00Z",
+      execution: "sync",
+    },
+  });
+  expect(event.ok()).toBeTruthy();
+  const item = await event.json();
+  expect(item.status).toBe("pending_approval");
+  await loginAsStaff(page, OPERATOR_ACCOUNT, OPERATOR_PASSWORD);
+  await page.getByTestId(`thread-row-tkt-${item.ticket_id}`).click();
+  const draft = page.getByTestId("workspace-draft-card");
+  await expect(draft).toContainText("考勤更正");
+  await expect(draft).toContainText("高影响");
+  await expect(draft).toContainText("建议结算差额 ¥130.00");
+  const approve = draft.getByTestId("draft-confirm-btn");
+  await expect(approve).toBeDisabled();
+  await draft.getByLabel("核定工时").fill("6.00");
+  await expect(draft).toContainText("建议结算差额 ¥156.00");
+  await draft.getByLabel(/审批说明/).fill("复核站点门岗签到记录");
+  await expect(approve).toBeEnabled();
+  await approve.click();
+  await expect(page.getByTestId("sent-summary-card")).toContainText("由 AI 智能助手生成");
+});
+
+test("工作会话展示考勤拟议动作并允许改参批准", async ({ page, request }) => {
+  expect((await request.post("/api/v1/sandbox/reset")).ok()).toBeTruthy();
+  await loginAsStaff(page, OPERATOR_ACCOUNT, OPERATOR_PASSWORD);
+  await page.getByTestId("new-chat-btn").click();
+  await page.getByTestId("workspace-composer-input").fill(
+    "请为 WK-SZ-001 的班次 SH-20260412-101 更正考勤，核定工时更正为5小时。",
+  );
+  await page.getByTestId("workspace-composer-send").click();
+  const card = page.getByTestId("action-confirm-card-ledger_write");
+  await expect(card).toContainText("高影响");
+  await expect(card).toContainText("建议结算差额 ¥130.00");
+  const approve = card.getByTestId("action-confirm-btn-ledger_write");
+  await expect(approve).toBeDisabled();
+  await card.getByLabel("核定工时").fill("7.00");
+  await expect(card).toContainText("建议结算差额 ¥182.00");
+  await card.getByLabel(/审批说明/).fill("复核当班负责人签到记录");
+  await expect(approve).toBeEnabled();
+  await approve.click();
+  await expect(card.getByTestId("action-confirm-resolved")).toHaveText("已执行");
+  await expect(card).toContainText("建议结算差额 ¥182.00");
+});

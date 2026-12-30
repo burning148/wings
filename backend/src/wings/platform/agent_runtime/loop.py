@@ -116,6 +116,7 @@ class AgentLoopConfig:
     max_tool_calls: int = 4
     tool_tags: frozenset[str] | None = None
     include_write_tools: bool = True
+    draft_after_ledger_proposal: bool = False
     response_schema: type[BaseModel] | None = None
     stream_reply_field: str | None = None
     skip_structured_on_sentinel: bool = False
@@ -545,6 +546,28 @@ def _build_compiled_graph(runtime: _LoopRuntime, checkpointer: Any | None) -> An
                         summary=verdict.reason,
                     )
                     await runtime.stream_sink.emit_policy_interrupt(verdict.proposal)
+                    status = "awaiting_approval"
+                    if (
+                        runtime.config.draft_after_ledger_proposal
+                        and verdict.proposal.precondition_snapshot
+                    ):
+                        # 工单继续生成待审答复，拟议动作留给外层审批事务执行。
+                        for pending_call in last_msg.tool_calls:
+                            if any(m.tool_call_id == pending_call.id for m in messages):
+                                continue
+                            messages.append(
+                                GatewayMessage(
+                                    role="tool",
+                                    name=pending_call.name,
+                                    tool_call_id=pending_call.id,
+                                    content=(
+                                        "拟议动作已生成，等待人工批准。"
+                                        if pending_call.id == call.id
+                                        else "该工具尚未执行。"
+                                    ),
+                                )
+                            )
+                        status = "drafting_after_proposal"
                     return {
                         "messages": [m.model_dump(mode="json") for m in messages],
                         "tool_calls_used": tool_calls_used,
@@ -552,7 +575,7 @@ def _build_compiled_graph(runtime: _LoopRuntime, checkpointer: Any | None) -> An
                         "tool_empty_reasons": empty_reasons,
                         "pending_proposal": verdict.proposal.model_dump(mode="json"),
                         "pending_tool_call_id": call.id,
-                        "status": "awaiting_approval",
+                        "status": status,
                         "metrics": _metrics_to_dict(metrics),
                     }
 
@@ -668,6 +691,8 @@ def _build_compiled_graph(runtime: _LoopRuntime, checkpointer: Any | None) -> An
         status = state["status"]
         if status == "awaiting_approval":
             return "await_approval"
+        if status == "drafting_after_proposal":
+            return "structured_extract"
         if status == "failed":
             return END
         return "llm_reason"
@@ -1024,6 +1049,7 @@ def _build_compiled_graph(runtime: _LoopRuntime, checkpointer: Any | None) -> An
         _route_after_tools,
         {
             "await_approval": "await_approval",
+            "structured_extract": "structured_extract",
             "llm_reason": "llm_reason",
             END: END,
         },

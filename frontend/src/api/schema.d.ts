@@ -528,7 +528,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 执行待确认的人工接管或更正确认卡 */
+        /** 处理工作会话拟议动作确认卡 */
         post: operations["confirmWorkspaceThreadAction"];
         delete?: never;
         options?: never;
@@ -677,6 +677,51 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * ActionProposalPayload
+         * @description 等待人工审批的待执行受控写操作载荷（拟议动作 / `ActionProposal`）。
+         */
+        ActionProposalPayload: {
+            /** Action Type */
+            action_type: string;
+            /** Arguments */
+            arguments?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Continue Reasoning After Approval
+             * @default false
+             */
+            continue_reasoning_after_approval: boolean;
+            /** Description */
+            description: string;
+            /**
+             * Editable Fields
+             * @default []
+             */
+            editable_fields: string[];
+            /**
+             * High Impact Flags
+             * @default []
+             */
+            high_impact_flags: string[];
+            /** Idempotency Key */
+            idempotency_key: string;
+            precondition_snapshot?: components["schemas"]["PreconditionSnapshot"] | null;
+            /** Preview */
+            preview?: {
+                [key: string]: unknown;
+            };
+            /** Proposal Id */
+            proposal_id: string;
+            /** Required Permission */
+            required_permission?: string | null;
+            required_role: components["schemas"]["ActorRole"];
+            /** Title */
+            title: string;
+            /** Tool Name */
+            tool_name: string;
+        };
+        /**
          * ActorRole
          * @description 限定人工审批权限边界的内部工作台操作员岗位角色。
          * @enum {string}
@@ -718,6 +763,12 @@ export interface components {
          */
         ApprovalActionRequest: {
             action: components["schemas"]["ApprovalAction"];
+            /** Action Edits */
+            action_edits?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
             /**
              * Decision Note
              * @description 审批说明或驳回原因。
@@ -942,6 +993,12 @@ export interface components {
          * @description 待确认工作会话（WorkThread）上单一主操作按钮的确认载荷。
          */
         ConfirmWorkThreadRequest: {
+            /** Action Edits */
+            action_edits?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
             /** Decision Note */
             decision_note?: string | null;
             /** Edited Content */
@@ -1190,6 +1247,16 @@ export interface components {
             version: string;
         };
         /**
+         * LedgerTargetScope
+         * @description 锁定目标所在的数据域范围。
+         */
+        LedgerTargetScope: {
+            /** Client Id */
+            client_id: string;
+            /** Site Id */
+            site_id?: string | null;
+        };
+        /**
          * OrgClientItem
          * @description 组织目录树中的用工企业（`Client`）响应项。
          */
@@ -1270,6 +1337,26 @@ export interface components {
         PermissionListResponse: {
             /** Items */
             items: components["schemas"]["PermissionItem"][];
+        };
+        /**
+         * PreconditionSnapshot
+         * @description 预检读到的目标版本、实际数据域范围和可展示事实。
+         */
+        PreconditionSnapshot: {
+            /** Entity Id */
+            entity_id: string;
+            /** Entity Type */
+            entity_type: string;
+            /** Expected Version */
+            expected_version: number;
+            /** Facts */
+            facts?: {
+                [key: string]: unknown;
+            };
+            /** Target Scopes */
+            target_scopes: components["schemas"]["LedgerTargetScope"][];
+            /** Worker Id */
+            worker_id?: string | null;
         };
         /**
          * PreviousViolationCheck
@@ -1383,6 +1470,24 @@ export interface components {
             new_password: string;
             /** Reason */
             reason?: string | null;
+        };
+        /**
+         * ResolveThreadActionRequest
+         * @description 提交内联拟议动作的批准、拒绝或取消。
+         */
+        ResolveThreadActionRequest: {
+            /**
+             * Action
+             * @default approve
+             * @enum {string}
+             */
+            action: "approve" | "reject" | "cancel";
+            /** Decision Note */
+            decision_note?: string | null;
+            /** Edited Fields */
+            edited_fields?: {
+                [key: string]: unknown;
+            };
         };
         /**
          * RiskLevel
@@ -2268,15 +2373,22 @@ export interface components {
             confirm_label: string;
             /** Description */
             description: string;
+            /** Execution Result */
+            execution_result?: {
+                [key: string]: unknown;
+            } | null;
             /** Id */
             id: string;
             /** Kind */
             kind: string;
+            proposal?: components["schemas"]["ActionProposalPayload"] | null;
             /**
              * Resolved
              * @default false
              */
             resolved: boolean;
+            /** Status */
+            status?: ("pending" | "approved" | "rejected" | "cancelled") | null;
             /** Success Message */
             success_message?: string | null;
             /** Title */
@@ -2299,6 +2411,8 @@ export interface components {
          * @description 等待人工显式确认的可编辑草稿卡片。
          */
         WorkspaceDraftView: {
+            /** Action Proposals */
+            action_proposals?: components["schemas"]["ActionProposalPayload"][];
             /** Approval Id */
             approval_id: string;
             /** Batch Metrics */
@@ -2314,6 +2428,8 @@ export interface components {
             edited_by_human: boolean;
             /** Guardrail Note */
             guardrail_note: string;
+            /** High Impact Flags */
+            high_impact_flags?: string[];
             /**
              * Kind
              * @enum {string}
@@ -3515,7 +3631,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResolveThreadActionRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

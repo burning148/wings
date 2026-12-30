@@ -726,6 +726,10 @@ async def run_thread_command(
         system_prompt = prompt_tpl.system_prompt
         prompt_version = prompt_tpl.prompt_version
 
+    if not effective_is_read_only:
+        system_prompt += (
+            "员工明确要求更正台账时，先核对台账记录，再用受控工具生成拟议动作供人工审批。"
+        )
     context_lines = [
         f"staff_role: {effective_role_label}",
         f"entity_type: {resolved_entity_type}",
@@ -801,8 +805,11 @@ async def run_thread_command(
         config=AgentLoopConfig(
             max_steps=MAX_COMMAND_STEPS,
             max_tool_calls=MAX_COMMAND_TOOL_CALLS,
-            tool_tags=COPILOT_TOOL_TAGS,
-            include_write_tools=False,
+            tool_tags=(
+                COPILOT_TOOL_TAGS
+                if effective_is_read_only
+                else COPILOT_TOOL_TAGS | {"ledger_write"}
+            ),
             response_schema=ThreadCommandAssistantDraft,
             stream_reply_field="reply_text",
             skip_structured_on_sentinel=True,
@@ -942,7 +949,14 @@ async def run_thread_command(
     )
 
     result: ThreadCommandResult
-    if effective_intent == "rewrite_draft":
+    if loop_outcome.pending_proposal is not None:
+        result = ThreadCommandResult(
+            intent="read_only_followup",
+            reply_text="已生成拟议动作，核对参数后可以批准执行。",
+            redacted_user_message=redacted_user,
+            pending_proposal=loop_outcome.pending_proposal,
+        )
+    elif effective_intent == "rewrite_draft":
         assert current_draft is not None
         rewritten_text, pii_redacted = _verify_and_scrub_rewritten_draft(
             candidate=parsed_draft.rewritten_draft if parsed_draft is not None else None,

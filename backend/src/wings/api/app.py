@@ -98,7 +98,7 @@ from wings.platform.workspace import (
     WorkspaceActionService,
     WorkspaceService,
 )
-from wings.shared import ConfigurationError
+from wings.shared import ActorType, ConfigurationError
 from wings.verticals.compliance_reviews import ComplianceReviewIntakeService
 from wings.verticals.staff_copilot import run_internal_copilot_turn, run_thread_command
 from wings.verticals.tickets import TicketIntakeService
@@ -314,6 +314,17 @@ def create_app(
             await security_audit.record_access_denied(
                 audit_session,
                 actor_staff_id=ctx.staff_account_id,
+                actor_type=ActorType(ctx.trust_scope.value),
+                actor_id=ctx.staff_account_id
+                or (
+                    ctx.worker_id
+                    if ctx.trust_scope.value == "external_worker"
+                    else ctx.client_id
+                    if ctx.trust_scope.value == "external_client"
+                    else ctx.work_item_id
+                    if ctx.trust_scope.value == "system_pipeline"
+                    else None
+                ),
                 actor_role=(ctx.resolve_actor_role_label() or "")[:64] or None,
                 resource_type="Tool",
                 resource_id=spec.name,
@@ -409,6 +420,7 @@ def create_app(
     def get_hitl_service() -> HitlApprovalService:
         return HitlApprovalService(
             session_factory=get_session_factory(),
+            policy_gate=tool_policy_gate,
             work_item_registry=work_item_registry,
         )
 
@@ -422,6 +434,7 @@ def create_app(
     def get_action_service() -> WorkspaceActionService:
         return WorkspaceActionService(
             session_factory=get_session_factory(),
+            policy_gate=tool_policy_gate,
             work_item_registry=work_item_registry,
             get_workflow_deps=get_workflow_deps,
             thread_command_runner=run_thread_command,

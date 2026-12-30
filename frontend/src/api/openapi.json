@@ -1,6 +1,108 @@
 {
   "components": {
     "schemas": {
+      "ActionProposalPayload": {
+        "additionalProperties": false,
+        "description": "等待人工审批的待执行受控写操作载荷（拟议动作 / `ActionProposal`）。",
+        "properties": {
+          "action_type": {
+            "minLength": 1,
+            "title": "Action Type",
+            "type": "string"
+          },
+          "arguments": {
+            "additionalProperties": true,
+            "title": "Arguments",
+            "type": "object"
+          },
+          "continue_reasoning_after_approval": {
+            "default": false,
+            "title": "Continue Reasoning After Approval",
+            "type": "boolean"
+          },
+          "description": {
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "editable_fields": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Editable Fields",
+            "type": "array"
+          },
+          "high_impact_flags": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "High Impact Flags",
+            "type": "array"
+          },
+          "idempotency_key": {
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "precondition_snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PreconditionSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preview": {
+            "additionalProperties": true,
+            "title": "Preview",
+            "type": "object"
+          },
+          "proposal_id": {
+            "minLength": 1,
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "required_permission": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Required Permission"
+          },
+          "required_role": {
+            "$ref": "#/components/schemas/ActorRole"
+          },
+          "title": {
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "tool_name": {
+            "minLength": 1,
+            "title": "Tool Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "tool_name",
+          "action_type",
+          "title",
+          "description",
+          "required_role",
+          "idempotency_key"
+        ],
+        "title": "ActionProposalPayload",
+        "type": "object"
+      },
       "ActorRole": {
         "description": "限定人工审批权限边界的内部工作台操作员岗位角色。",
         "enum": [
@@ -81,6 +183,14 @@
         "properties": {
           "action": {
             "$ref": "#/components/schemas/ApprovalAction"
+          },
+          "action_edits": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Action Edits",
+            "type": "object"
           },
           "decision_note": {
             "anyOf": [
@@ -786,6 +896,14 @@
         "additionalProperties": false,
         "description": "待确认工作会话（WorkThread）上单一主操作按钮的确认载荷。",
         "properties": {
+          "action_edits": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Action Edits",
+            "type": "object"
+          },
           "decision_note": {
             "anyOf": [
               {
@@ -1399,6 +1517,32 @@
         "title": "HealthzResponse",
         "type": "object"
       },
+      "LedgerTargetScope": {
+        "additionalProperties": false,
+        "description": "锁定目标所在的数据域范围。",
+        "properties": {
+          "client_id": {
+            "title": "Client Id",
+            "type": "string"
+          },
+          "site_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Id"
+          }
+        },
+        "required": [
+          "client_id"
+        ],
+        "title": "LedgerTargetScope",
+        "type": "object"
+      },
       "OrgClientItem": {
         "additionalProperties": false,
         "description": "组织目录树中的用工企业（`Client`）响应项。",
@@ -1583,6 +1727,55 @@
           "items"
         ],
         "title": "PermissionListResponse",
+        "type": "object"
+      },
+      "PreconditionSnapshot": {
+        "additionalProperties": false,
+        "description": "预检读到的目标版本、实际数据域范围和可展示事实。",
+        "properties": {
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "entity_type": {
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "expected_version": {
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "facts": {
+            "additionalProperties": true,
+            "title": "Facts",
+            "type": "object"
+          },
+          "target_scopes": {
+            "items": {
+              "$ref": "#/components/schemas/LedgerTargetScope"
+            },
+            "title": "Target Scopes",
+            "type": "array"
+          },
+          "worker_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worker Id"
+          }
+        },
+        "required": [
+          "entity_type",
+          "entity_id",
+          "expected_version",
+          "target_scopes"
+        ],
+        "title": "PreconditionSnapshot",
         "type": "object"
       },
       "PreviousViolationCheck": {
@@ -1858,6 +2051,41 @@
           "new_password"
         ],
         "title": "ResetStaffPasswordRequest",
+        "type": "object"
+      },
+      "ResolveThreadActionRequest": {
+        "additionalProperties": false,
+        "description": "提交内联拟议动作的批准、拒绝或取消。",
+        "properties": {
+          "action": {
+            "default": "approve",
+            "enum": [
+              "approve",
+              "reject",
+              "cancel"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "decision_note": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Note"
+          },
+          "edited_fields": {
+            "additionalProperties": true,
+            "title": "Edited Fields",
+            "type": "object"
+          }
+        },
+        "title": "ResolveThreadActionRequest",
         "type": "object"
       },
       "RiskLevel": {
@@ -4145,6 +4373,18 @@
             "title": "Description",
             "type": "string"
           },
+          "execution_result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Result"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -4153,10 +4393,37 @@
             "title": "Kind",
             "type": "string"
           },
+          "proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActionProposalPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "resolved": {
             "default": false,
             "title": "Resolved",
             "type": "boolean"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pending",
+                  "approved",
+                  "rejected",
+                  "cancelled"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
           },
           "success_message": {
             "anyOf": [
@@ -4213,6 +4480,13 @@
         "additionalProperties": false,
         "description": "等待人工显式确认的可编辑草稿卡片。",
         "properties": {
+          "action_proposals": {
+            "items": {
+              "$ref": "#/components/schemas/ActionProposalPayload"
+            },
+            "title": "Action Proposals",
+            "type": "array"
+          },
           "approval_id": {
             "title": "Approval Id",
             "type": "string"
@@ -4257,6 +4531,13 @@
           "guardrail_note": {
             "title": "Guardrail Note",
             "type": "string"
+          },
+          "high_impact_flags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "High Impact Flags",
+            "type": "array"
           },
           "kind": {
             "enum": [
@@ -6209,6 +6490,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ResolveThreadActionRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -6231,7 +6529,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "执行待确认的人工接管或更正确认卡",
+        "summary": "处理工作会话拟议动作确认卡",
         "tags": [
           "workspace"
         ]

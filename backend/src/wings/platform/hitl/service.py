@@ -22,6 +22,12 @@ from wings.delivery_and_audit import (
     SecurityAuditService,
     compute_edit_diff,
 )
+from wings.platform.agent_runtime import (
+    ActionProposalPayload,
+    CallerTrustScope,
+    ToolExecutionContext,
+    ToolPolicyGate,
+)
 from wings.platform.hitl.models import ApprovalRequest, DispositionPlan
 from wings.platform.hitl.work_item import WorkItemRegistry, WorkItemType
 from wings.shared import (
@@ -104,6 +110,7 @@ class ApprovalActionRequest(BaseModel):
         max_length=1000,
         description="审批说明或驳回原因。",
     )
+    action_edits: dict[str, dict[str, Any]] = Field(default_factory=dict)
     finalize_takeover: bool = Field(
         default=False,
         description="When True on reject_and_takeover with proposed_reply, immediately finalize.",
@@ -291,9 +298,11 @@ class HitlApprovalService:
         audit_repo: DeliveryAuditRepository | None = None,
         security_audit: SecurityAuditService | None = None,
         redactor: PiiRedactor | None = None,
+        policy_gate: ToolPolicyGate | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._work_items = work_item_registry
+        self._policy_gate = policy_gate
         self._audit_repo = audit_repo or DeliveryAuditRepository()
         self._redactor = redactor or PiiRedactor()
         self._security_audit = security_audit or SecurityAuditService(
@@ -324,6 +333,66 @@ class HitlApprovalService:
                 required_permission=required_permission,
                 data_scope_summary=data_scope.to_summary_dict() if data_scope is not None else None,
             )
+
+    async def _execute_proposed_actions(
+        self,
+        session: AsyncSession,
+        *,
+        approval: ApprovalRequest,
+        plan: DispositionPlan,
+        staff: StaffAuthContext,
+        payload: ApprovalActionRequest,
+        known_names: list[str],
+        now: datetime,
+    ) -> dict[str, Any]:
+        """按拟议动作的固定顺序在单据审批事务中执行台账写入。"""
+        proposals = [ActionProposalPayload.model_validate(item) for item in plan.action_proposals]
+        tool_names = [proposal.tool_name for proposal in proposals]
+        if len(tool_names) > 1 and tool_names != ["correct_shift_record", "adjust_payout_item"]:
+            raise DomainValidationError("拟议动作顺序无效")
+        if set(payload.action_edits) - {proposal.proposal_id for proposal in proposals}:
+            raise DomainValidationError("改参指向未知拟议动作")
+        if self._policy_gate is None:
+            raise DomainValidationError("台账审批执行服务不可用")
+        ctx = ToolExecutionContext(
+            trust_scope=CallerTrustScope.INTERNAL_STAFF,
+            staff_account_id=staff.id,
+            actor_role=staff.role,
+            actor_role_label=staff.display_role_code,
+            staff_permissions=staff.permissions,
+            data_scope=staff.data_scope,
+            work_item_type=approval.entity_type,
+            work_item_id=approval.entity_id,
+            turn_no=approval.turn_no,
+            known_names=tuple(known_names),
+            approval_request_id=approval.id,
+            initiated_by_actor_type=approval.initiated_by_actor_type,
+            initiated_by_actor_id=approval.initiated_by_actor_id,
+            as_of=now,
+        )
+        results: dict[str, Any] = {}
+        flags: set[str] = set()
+        for proposal in proposals:
+            result, final_arguments = await self._policy_gate.execute_approved(
+                tool_name=proposal.tool_name,
+                ctx=ctx,
+                session=session,
+                proposal_id=proposal.proposal_id,
+                precondition_snapshot=proposal.precondition_snapshot,
+                original_arguments=proposal.arguments,
+                edited_fields=payload.action_edits.get(proposal.proposal_id),
+                decision_note=payload.decision_note,
+            )
+            flags.update(result.applied_high_impact_flags)
+            results[proposal.proposal_id] = {
+                "result": result.data,
+                "edited_fields": {
+                    field: final_arguments[field]
+                    for field in payload.action_edits.get(proposal.proposal_id, {})
+                },
+            }
+        approval.high_impact_flags = sorted(flags)
+        return cast(dict[str, Any], self._redactor.redact_payload(results, known_names=known_names))
 
     async def execute_approval_action(
         self,
@@ -418,8 +487,27 @@ class HitlApprovalService:
             else:
                 assert plan is not None
 
+                if (
+                    payload.action not in (ApprovalAction.APPROVE, ApprovalAction.EDIT_AND_APPROVE)
+                    and payload.action_edits
+                ):
+                    raise DomainValidationError("仅批准动作可提交拟议动作改参")
+
                 # 动作 1：直接批准（APPROVE）
                 if payload.action == ApprovalAction.APPROVE:
+                    action_results: dict[str, Any] = {}
+                    if plan.action_proposals or payload.action_edits:
+                        if staff is None:
+                            raise AuthorizationError("台账审批需要员工账号")
+                        action_results = await self._execute_proposed_actions(
+                            session,
+                            approval=approval,
+                            plan=plan,
+                            staff=staff,
+                            payload=payload,
+                            known_names=known_names,
+                            now=now,
+                        )
                     proposed_verdict: ComplianceVerdict | None = None
                     if entity_type == "ComplianceReview" and isinstance(
                         plan.reconcile_action, dict
@@ -465,6 +553,8 @@ class HitlApprovalService:
                     approval.decided_at = now
                     approval.decision_note = redacted_note
                     approval.has_new_pending_message = False
+                    if action_results:
+                        approval.edited_disposition = {"action_results": action_results}
                     approval.updated_at = now
 
                     entity.mark_resolved(now=now, verdict=proposed_verdict)
@@ -478,9 +568,11 @@ class HitlApprovalService:
                         "risk_level": approval.risk_level,
                         "decision_note": redacted_note,
                         "aht_seconds": aht_seconds,
-                        "adopted_without_edit": True,
+                        "adopted_without_edit": not bool(payload.action_edits),
                         "pii_redacted_in_outbound": pii_redacted,
                     }
+                    if action_results:
+                        audit_payload["action_proposal_ids"] = list(action_results)
                     if staff is not None:
                         audit_payload["actor_staff_id"] = staff.id
 
@@ -534,9 +626,12 @@ class HitlApprovalService:
 
                 # 动作 2：编辑并批准（EDIT_AND_APPROVE）
                 if payload.action == ApprovalAction.EDIT_AND_APPROVE:
-                    if payload.proposed_reply is None or not payload.proposed_reply.strip():
+                    edited_reply = payload.proposed_reply
+                    if edited_reply is None and plan.action_proposals and payload.action_edits:
+                        edited_reply = plan.proposed_reply
+                    if edited_reply is None or not edited_reply.strip():
                         raise DomainValidationError(
-                            "edit_and_approve requires a non-empty proposed_reply"
+                            "edit_and_approve requires a non-empty proposed_reply or action edits"
                         )
 
                     current_approval_risk = RiskLevel(approval.risk_level)
@@ -563,6 +658,19 @@ class HitlApprovalService:
                             PermissionCode.APPROVAL_RISK_HIGH.value,
                         )
                     else:
+                        action_results = {}
+                        if plan.action_proposals or payload.action_edits:
+                            if staff is None:
+                                raise AuthorizationError("台账审批需要员工账号")
+                            action_results = await self._execute_proposed_actions(
+                                session,
+                                approval=approval,
+                                plan=plan,
+                                staff=staff,
+                                payload=payload,
+                                known_names=known_names,
+                                now=now,
+                            )
                         redacted_reconcile = (
                             cast(
                                 dict[str, Any],
@@ -602,7 +710,7 @@ class HitlApprovalService:
                             )
                         )
                         raw_edited_reply = _finalize_compliance_reply(
-                            payload.proposed_reply.strip(),
+                            edited_reply.strip(),
                             effective_verdict if entity_type == "ComplianceReview" else None,
                         )
                         redacted_final_reply = self._redactor.redact_text(
@@ -674,6 +782,8 @@ class HitlApprovalService:
 
                         approval.status = ApprovalStatus.EDITED_APPROVED.value
                         approval.risk_level = effective_risk.value
+                        if action_results:
+                            edited_disposition["action_results"] = action_results
                         approval.edited_disposition = edited_disposition
                         approval.decided_by_role = decided_by_role_str
                         approval.decided_by_staff_id = staff.id if staff is not None else None

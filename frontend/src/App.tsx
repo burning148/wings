@@ -1,3 +1,4 @@
+import type { ActionEdits } from "./components/ledgerProposal";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AlertCircle, CheckCircle2, Info } from "lucide-react";
 import {
@@ -21,6 +22,7 @@ import {
   type WorkThreadDetail,
   type WorkThreadMessageView,
   type WorkThreadSummary,
+  type ResolveThreadActionRequest,
   type WorkspaceActionConfirm,
 } from "./api/workspace";
 import { AdminCenter } from "./components/admin/AdminCenter";
@@ -816,7 +818,7 @@ export function App() {
   );
 
   const handleConfirmPrimary = useCallback(
-    async (threadId: string) => {
+    async (threadId: string, actionEdits: ActionEdits, note: string) => {
       if (confirmingThreadId === threadId) {
         return;
       }
@@ -825,7 +827,7 @@ export function App() {
 
       setConfirmingThreadId(threadId);
       try {
-        const res = await confirmWorkspaceThread(threadId, editedContent);
+        const res = await confirmWorkspaceThread(threadId, editedContent, note, actionEdits);
         if (res.status === 401) {
           forceLogoutWithNotice();
           return;
@@ -856,13 +858,17 @@ export function App() {
   );
 
   const handleResolveConfirmCard = useCallback(
-    async (threadId: string, confirm: WorkspaceActionConfirm) => {
+    async (
+      threadId: string,
+      confirm: WorkspaceActionConfirm,
+      payload?: ResolveThreadActionRequest,
+    ) => {
       if (resolvingConfirmId !== null) {
         return;
       }
       setResolvingConfirmId(confirm.id);
       try {
-        const res = await confirmThreadAction(threadId, confirm.id);
+        const res = await confirmThreadAction(threadId, confirm.id, payload);
         if (res.status === 401) {
           forceLogoutWithNotice();
           return;
@@ -894,6 +900,8 @@ export function App() {
         };
         const successText =
           confirm.success_message ??
+          (payload?.action === "reject" ? "已拒绝拟议动作" : undefined) ??
+          (payload?.action === "cancel" ? "已取消拟议动作" : undefined) ??
           defaultConfirmToasts[confirm.kind] ??
           "已完成确认操作并完成存证留痕";
         showToast(successText, "ok");
@@ -1226,9 +1234,9 @@ export function App() {
           onUpdateDraftText={handleUpdateDraftText}
           onUpdateCopilotDraftText={handleUpdateCopilotDraftText}
           onCopyCopilotDraft={(text) => void handleCopyCopilotDraft(text)}
-          onConfirmPrimary={(threadId) => void handleConfirmPrimary(threadId)}
-          onResolveConfirmCard={(threadId, confirm) =>
-            void handleResolveConfirmCard(threadId, confirm)
+          onConfirmPrimary={(threadId, edits, note) => void handleConfirmPrimary(threadId, edits, note)}
+          onResolveConfirmCard={(threadId, confirm, payload) =>
+            void handleResolveConfirmCard(threadId, confirm, payload)
           }
           onSendMessage={(threadId, text) => void handleSendMessage(threadId, text)}
         />

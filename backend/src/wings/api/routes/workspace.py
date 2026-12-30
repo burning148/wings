@@ -13,6 +13,7 @@ from wings.platform.workspace import (
     ConfirmWorkThreadRequest,
     CopilotSessionService,
     CreateWorkThreadRequest,
+    ResolveThreadActionRequest,
     SendThreadMessageRequest,
     StaffPrincipal,
     ThreadListView,
@@ -330,17 +331,19 @@ def build_workspace_router(
         "/threads/{thread_id}/confirm-action/{confirm_id}",
         response_model=WorkspaceThreadMutationResponse,
         operation_id="confirmWorkspaceThreadAction",
-        summary="执行待确认的人工接管或更正确认卡",
+        summary="处理工作会话拟议动作确认卡",
     )
     async def confirm_workspace_thread_action(
         thread_id: str,
         confirm_id: str,
+        payload: ResolveThreadActionRequest | None = Body(default=None),
         staff: StaffPrincipal = Depends(require_staff),
     ) -> WorkspaceThreadMutationResponse:
         return await get_action_service().confirm_thread_action(
             staff=staff,
             thread_id=thread_id,
             confirm_id=confirm_id,
+            payload=payload,
         )
 
     return router
