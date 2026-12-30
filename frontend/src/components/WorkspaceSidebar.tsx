@@ -440,12 +440,9 @@ export function WorkspaceSidebar({
         <>
           <div className="ws-side-top">
             <div className="ws-brand-row">
-              <div className="ws-brand-left">
-                <span className="ws-brand-mark" aria-hidden="true">
-                  <Sparkles size={14} />
-                </span>
-                <span className="ws-brand-name">Wings</span>
-              </div>
+              <span className="ws-brand-mark" aria-hidden="true">
+                <Sparkles size={14} />
+              </span>
               <button
                 type="button"
                 className="ws-icon-btn ws-sidebar-collapse-btn"

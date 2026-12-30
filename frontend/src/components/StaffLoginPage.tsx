@@ -63,7 +63,6 @@ export function StaffLoginPage({ notice = null, onAuthenticated }: StaffLoginPag
           <svg width="50" height="36" viewBox="0 0 50 36" fill="currentColor" aria-hidden="true">
             <path d="M1 12C15 17 30 7 49 1C43 18 11 33 1 12ZM12 25C23 29 36 19 43 15C38 31 21 39 12 25Z"/>
           </svg>
-          Wings
         </div>
         <h1>欢迎回来</h1>
         {notice && !errorText ? (

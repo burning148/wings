@@ -56,9 +56,7 @@
 .owl-brand {
   display: flex;
   align-items: center;
-  gap: 9px;
-  font: 800 clamp(29px, 2.85vw, 46px) Arial, sans-serif;
-  letter-spacing: -.05em;
+  font-size: clamp(29px, 2.85vw, 46px);
 }
 .owl-brand svg { color: light-dark(#ff6700, #ffa14f); width: 1.6em; height: 1.2em; }
 .owl-panel h1 {

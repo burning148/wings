@@ -578,7 +578,7 @@ export function StaffManagementPanel({
                     type="email"
                     value={createEmail}
                     onChange={(e) => setCreateEmail(e.target.value)}
-                    placeholder="name@wings-hr.cn"
+                    placeholder="name@example.com"
                     required
                   />
                 </div>

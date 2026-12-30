@@ -184,7 +184,7 @@ export function WorkspaceCanvas({
         >
           工作会话列表 ({pendingCount})
         </button>
-        <span className="ws-mobile-title">{activeThread?.title ?? "Wings"}</span>
+        {activeThread && <span className="ws-mobile-title">{activeThread.title}</span>}
       </div>
 
       {loadingThread && !activeThread ? (
@@ -238,7 +238,7 @@ export function WorkspaceCanvas({
                   {streamingReplyText && (
                     <div className="ws-msg is-ai" data-testid="streaming-ai-message">
                       <div className="ws-msg-author">
-                        <span>Wings 助手</span>
+                        <span>助手</span>
                         <small>正在回复</small>
                       </div>
                       <div className="ws-msg-body">
@@ -336,7 +336,11 @@ export function WorkspaceCanvas({
                           ) : (
                             <>
                               <div className="ws-msg-author">
-                                <span>{msg.sender_name}</span>
+                                <span>
+                                  {msg.sender === "ai" && msg.sender_name === "Wings 助手"
+                                    ? "助手"
+                                    : msg.sender_name}
+                                </span>
                                 <small>{msg.timestamp}</small>
                               </div>
 
@@ -456,7 +460,7 @@ export function WorkspaceCanvas({
                     {streamingReplyText && (
                       <div className="ws-msg is-ai" data-testid="streaming-ai-message">
                         <div className="ws-msg-author">
-                          <span>Wings 助手</span>
+                          <span>助手</span>
                           <small>正在回复</small>
                         </div>
                         <div className="ws-msg-body">

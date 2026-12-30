@@ -95,7 +95,6 @@ export function AdminCenter({
           </span>
           <div className="adm-brand-copy">
             <strong>权限与组织管理</strong>
-            <small>Wings 治理中心</small>
           </div>
         </div>
 

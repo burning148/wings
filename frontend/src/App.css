@@ -89,13 +89,6 @@
   padding: 2px 4px;
 }
 
-.ws-brand-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
 .ws-side-rail {
   height: 100%;
   display: flex;
@@ -392,12 +385,6 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-}
-
-.ws-brand-name {
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
 }
 
 .ws-btn-new-chat {
