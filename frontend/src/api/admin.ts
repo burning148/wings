@@ -20,6 +20,7 @@ export type DataScopePayload = components["schemas"]["DataScopePayload"];
 export type UpdateStaffDataScopeRequest = components["schemas"]["UpdateStaffDataScopeRequest"];
 export type StaffDataScopeResponse = components["schemas"]["StaffDataScopeResponse"];
 export type StaffEffectiveAccessResponse = components["schemas"]["StaffEffectiveAccessResponse"];
+export type AuditActorType = components["schemas"]["ActorType"];
 export type SecurityAuditEventItem = components["schemas"]["SecurityAuditEventItem"];
 export type SecurityAuditEventListResponse =
   components["schemas"]["SecurityAuditEventListResponse"];
@@ -285,6 +286,8 @@ export interface AdminAuditQueryParams {
   category?: string;
   event_type?: string;
   actor_staff_id?: string;
+  actor_type?: AuditActorType;
+  actor_id?: string;
   target_type?: string;
   target_id?: string;
   since?: string;
@@ -300,6 +303,8 @@ export async function fetchAdminAuditEvents(
     category?: string | null;
     event_type?: string | null;
     actor_staff_id?: string | null;
+    actor_type?: AuditActorType;
+    actor_id?: string;
     target_type?: string | null;
     target_id?: string | null;
     since?: string | null;
@@ -310,6 +315,8 @@ export async function fetchAdminAuditEvents(
   if (params.category?.trim()) query.category = params.category.trim();
   if (params.event_type?.trim()) query.event_type = params.event_type.trim();
   if (params.actor_staff_id?.trim()) query.actor_staff_id = params.actor_staff_id.trim();
+  if (params.actor_type) query.actor_type = params.actor_type;
+  if (params.actor_id?.trim()) query.actor_id = params.actor_id.trim();
   if (params.target_type?.trim()) query.target_type = params.target_type.trim();
   if (params.target_id?.trim()) query.target_id = params.target_id.trim();
   if (params.since?.trim()) query.since = params.since.trim();

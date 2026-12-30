@@ -232,7 +232,7 @@ async def test_agent_loop_stateless_read_structured_and_live_delta_redaction() -
     runner = AgentLoopRunner(model_gateway=gateway, registry=registry)
     session = cast(AsyncSession, _DummySession())
     ctx = ToolExecutionContext(
-        trust_scope=CallerTrustScope.SUBJECT_SCOPED,
+        trust_scope=CallerTrustScope.SYSTEM_PIPELINE,
         worker_id="WK-REAL-001",
         work_item_type="Ticket",
         work_item_id="TK-1001",
@@ -307,7 +307,7 @@ async def test_agent_loop_interrupt_edit_and_resume_deterministic_finish() -> No
     )
     session_1 = cast(AsyncSession, _DummySession())
     ctx = ToolExecutionContext(
-        trust_scope=CallerTrustScope.SUBJECT_SCOPED,
+        trust_scope=CallerTrustScope.SYSTEM_PIPELINE,
         worker_id="WK-1001",
         work_item_type="Ticket",
         work_item_id="TK-5001",
@@ -397,7 +397,7 @@ async def test_agent_loop_resume_continues_reasoning_when_configured_and_handles
     )
     runner = AgentLoopRunner(model_gateway=gateway, registry=registry, checkpointer=MemorySaver())
     ctx = ToolExecutionContext(
-        trust_scope=CallerTrustScope.SUBJECT_SCOPED,
+        trust_scope=CallerTrustScope.SYSTEM_PIPELINE,
         worker_id="WK-2001",
         work_item_type="Ticket",
         work_item_id="TK-6001",
@@ -441,7 +441,7 @@ async def test_agent_loop_resume_continues_reasoning_when_configured_and_handles
     )
     runner_rej = AgentLoopRunner(model_gateway=gw_rej, registry=reg_rej, checkpointer=MemorySaver())
     ctx_rej = ToolExecutionContext(
-        trust_scope=CallerTrustScope.SUBJECT_SCOPED,
+        trust_scope=CallerTrustScope.SYSTEM_PIPELINE,
         worker_id="WK-3001",
         work_item_type="Ticket",
         work_item_id="TK-7001",
@@ -486,7 +486,7 @@ async def test_agent_loop_handles_policy_deny_and_budget_and_tool_call_caps() ->
     runner_deny = AgentLoopRunner(model_gateway=gw_deny, registry=registry)
     session = cast(AsyncSession, _DummySession())
     scoped_ctx = ToolExecutionContext(
-        trust_scope=CallerTrustScope.SUBJECT_SCOPED,
+        trust_scope=CallerTrustScope.SYSTEM_PIPELINE,
         worker_id="WK-1",
     )
     deny_outcome = await runner_deny.run(

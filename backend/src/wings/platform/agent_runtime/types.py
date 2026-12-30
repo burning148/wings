@@ -30,8 +30,14 @@ _BUILTIN_ROLE_PERM_MAP: dict[str, frozenset[str]] = {
 class CallerTrustScope(StrEnum):
     """调用工具时的信任边界作用域。"""
 
-    SUBJECT_SCOPED = "subject_scoped"
+    SYSTEM_PIPELINE = "system_pipeline"
     INTERNAL_STAFF = "internal_staff"
+    EXTERNAL_WORKER = "external_worker"
+    EXTERNAL_CLIENT = "external_client"
+
+    @property
+    def is_external(self) -> bool:
+        return self in (self.EXTERNAL_WORKER, self.EXTERNAL_CLIENT)
 
 
 class ToolSideEffect(StrEnum):

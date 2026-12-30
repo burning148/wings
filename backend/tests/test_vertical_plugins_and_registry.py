@@ -51,7 +51,7 @@ async def test_default_tool_registry_and_policy_gate_cover_13_tools() -> None:
 
     # 1. 主体受限调用方禁止使用内部受控写工具
     scoped_ctx = ToolExecutionContext(
-        trust_scope=CallerTrustScope.SUBJECT_SCOPED,
+        trust_scope=CallerTrustScope.SYSTEM_PIPELINE,
         worker_id="WK-1001",
         work_item_type="Ticket",
         work_item_id="TK-1001",

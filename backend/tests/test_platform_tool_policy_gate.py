@@ -146,10 +146,10 @@ def _build_registry_with_tools() -> tuple[
     return registry, executed
 
 
-def test_tool_registry_schema_projection_strips_subject_fields_for_subject_scoped() -> None:
+def test_tool_registry_schema_projection_strips_subject_fields_for_system_pipeline() -> None:
     registry, _ = _build_registry_with_tools()
 
-    scoped_defs = registry.export_tool_definitions(scope=CallerTrustScope.SUBJECT_SCOPED)
+    scoped_defs = registry.export_tool_definitions(scope=CallerTrustScope.SYSTEM_PIPELINE)
     scoped_by_name = {d.name: d for d in scoped_defs}
     assert set(scoped_by_name.keys()) == {"get_worker_shifts", "create_payout_adjustment"}
     shift_schema = scoped_by_name["get_worker_shifts"].parameters_schema
@@ -197,9 +197,9 @@ async def test_policy_gate_enforces_subject_binding_and_tiered_write_decisions()
     gate = ToolPolicyGate(registry)
     session = cast(AsyncSession, _DummySession())
 
-    # 1. SUBJECT_SCOPED 只读工具覆盖伪造的 worker_id 并注入 ctx.worker_id
+    # 1. SYSTEM_PIPELINE 只读工具覆盖伪造的 worker_id 并注入 ctx.worker_id
     scoped_ctx = ToolExecutionContext(
-        trust_scope=CallerTrustScope.SUBJECT_SCOPED,
+        trust_scope=CallerTrustScope.SYSTEM_PIPELINE,
         worker_id="WK-REAL-001",
         work_item_type="Ticket",
         work_item_id="TK-1001",
@@ -218,7 +218,7 @@ async def test_policy_gate_enforces_subject_binding_and_tiered_write_decisions()
     assert result.data == {"worker_id": "WK-REAL-001", "days": 5}
     assert executed[-1][0] is session
 
-    # 2. SUBJECT_SCOPED 不可调用仅限 INTERNAL_STAFF 的写工具 -> 直接拒绝且不执行
+    # 2. SYSTEM_PIPELINE 不可调用仅限 INTERNAL_STAFF 的写工具 -> 直接拒绝且不执行
     executed_before = len(executed)
     deny_verdict, deny_result = await gate.invoke(
         tool_name="append_internal_note",
@@ -250,19 +250,19 @@ async def test_policy_gate_enforces_subject_binding_and_tiered_write_decisions()
     assert req_verdict.proposal.editable_fields == ("amount_cny", "reason")
     assert req_verdict.proposal.idempotency_key.startswith("Ticket:TK-1001:1:tool_")
 
-    # 4. 高风险预筛结果会阻止 SUBJECT_SCOPED 下的自定义 AUTO_ALLOW 绕过审批
-    high_risk_ctx = ToolExecutionContext(
-        trust_scope=CallerTrustScope.SUBJECT_SCOPED,
+    # 4. 系统流水线中的低风险写操作也需要人工审批
+    pipeline_ctx = ToolExecutionContext(
+        trust_scope=CallerTrustScope.SYSTEM_PIPELINE,
         worker_id="WK-REAL-001",
         work_item_type="Ticket",
         work_item_id="TK-1002",
         turn_no=1,
-        prescreen_risk_level=RiskLevel.HIGH,
+        prescreen_risk_level=RiskLevel.LOW,
         guardrails_passed=True,
     )
     guarded_verdict, guarded_result = await gate.invoke(
         tool_name="create_payout_adjustment",
-        ctx=high_risk_ctx,
+        ctx=pipeline_ctx,
         session=session,
         raw_arguments={"amount_cny": 50, "reason": "小额补贴"},
     )
@@ -360,6 +360,6 @@ async def test_policy_gate_execute_approved_validates_editable_fields_and_shares
     with pytest.raises(AuthorizationError):
         registry.bind_and_validate_arguments(
             spec,
-            ToolExecutionContext(trust_scope=CallerTrustScope.SUBJECT_SCOPED),
+            ToolExecutionContext(trust_scope=CallerTrustScope.SYSTEM_PIPELINE),
             {"target_id": "TK-1", "note": "x"},
         )

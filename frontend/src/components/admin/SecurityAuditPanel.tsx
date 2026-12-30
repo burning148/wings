@@ -3,6 +3,7 @@ import { AlertCircle, ChevronDown, ChevronLeft, ChevronRight, RefreshCw } from "
 import {
   fetchAdminAuditEvents,
   fetchAdminStaffList,
+  type AuditActorType,
   type SecurityAuditEventItem,
   type StaffAccountSummary,
 } from "../../api/admin";
@@ -22,11 +23,19 @@ interface SecurityAuditPanelProps {
 
 const PAGE_SIZE = 20;
 
+const ACTOR_TYPE_LABELS: Record<AuditActorType, string> = {
+  internal_staff: "内部员工",
+  system_pipeline: "系统流水线",
+  external_worker: "外部零工",
+  external_client: "外部用工企业",
+};
+
 export function SecurityAuditPanel({ currentStaff }: SecurityAuditPanelProps) {
   const canListStaff = hasPermission(currentStaff, "admin:staff:manage");
 
   const [category, setCategory] = useState("");
-  const [actorStaffId, setActorStaffId] = useState("");
+  const [actorType, setActorType] = useState<AuditActorType | "">("");
+  const [actorId, setActorId] = useState("");
   const [sinceInput, setSinceInput] = useState("");
   const [untilInput, setUntilInput] = useState("");
   const [offset, setOffset] = useState(0);
@@ -53,12 +62,14 @@ export function SecurityAuditPanel({ currentStaff }: SecurityAuditPanelProps) {
       nextOffset?: number;
       nextCategory?: string;
       nextActor?: string;
+      nextActorType?: AuditActorType | "";
       nextSince?: string;
       nextUntil?: string;
     }) => {
       const targetOffset = opts?.nextOffset ?? offset;
       const targetCategory = opts?.nextCategory ?? category;
-      const targetActor = opts?.nextActor ?? actorStaffId;
+      const targetActor = opts?.nextActor ?? actorId;
+      const targetActorType = opts?.nextActorType ?? actorType;
       const targetSince = opts?.nextSince ?? sinceInput;
       const targetUntil = opts?.nextUntil ?? untilInput;
       const seq = ++eventsReqSeqRef.current;
@@ -68,7 +79,8 @@ export function SecurityAuditPanel({ currentStaff }: SecurityAuditPanelProps) {
       try {
         const res = await fetchAdminAuditEvents({
           category: targetCategory || undefined,
-          actor_staff_id: targetActor.trim() || undefined,
+          actor_type: targetActorType || undefined,
+          actor_id: targetActor.trim() || undefined,
           since: localInputToIso(targetSince),
           until: localInputToIso(targetUntil),
           limit: PAGE_SIZE,
@@ -90,7 +102,7 @@ export function SecurityAuditPanel({ currentStaff }: SecurityAuditPanelProps) {
         }
       }
     },
-    [actorStaffId, category, offset, sinceInput, untilInput],
+    [actorId, actorType, category, offset, sinceInput, untilInput],
   );
 
   useEffect(() => {
@@ -111,13 +123,15 @@ export function SecurityAuditPanel({ currentStaff }: SecurityAuditPanelProps) {
 
   const handleReset = () => {
     setCategory("");
-    setActorStaffId("");
+    setActorId("");
+    setActorType("");
     setSinceInput("");
     setUntilInput("");
     void loadEvents({
       nextOffset: 0,
       nextCategory: "",
       nextActor: "",
+      nextActorType: "",
       nextSince: "",
       nextUntil: "",
     });
@@ -165,14 +179,32 @@ export function SecurityAuditPanel({ currentStaff }: SecurityAuditPanelProps) {
           ))}
         </select>
 
-        {canListStaff && staffOptions.length > 0 ? (
+        <select
+          className="adm-select"
+          data-testid="admin-audit-actor-type-filter"
+          value={actorType}
+          onChange={(e) => {
+            const next = e.target.value as AuditActorType | "";
+            setActorType(next);
+            setActorId("");
+            void loadEvents({ nextOffset: 0, nextActorType: next, nextActor: "" });
+          }}
+          aria-label="按主体类型筛选"
+        >
+          <option value="">全部主体类型</option>
+          {Object.entries(ACTOR_TYPE_LABELS).map(([value, label]) => (
+            <option key={value} value={value}>{label}</option>
+          ))}
+        </select>
+
+        {actorType === "internal_staff" && canListStaff && staffOptions.length > 0 ? (
           <select
             className="adm-select"
             data-testid="admin-audit-actor-filter"
-            value={actorStaffId}
+            value={actorId}
             onChange={(e) => {
               const next = e.target.value;
-              setActorStaffId(next);
+              setActorId(next);
               void loadEvents({ nextOffset: 0, nextActor: next });
             }}
             aria-label="按操作者筛选"
@@ -189,10 +221,10 @@ export function SecurityAuditPanel({ currentStaff }: SecurityAuditPanelProps) {
             type="text"
             className="adm-input"
             data-testid="admin-audit-actor-filter"
-            value={actorStaffId}
-            onChange={(e) => setActorStaffId(e.target.value)}
-            placeholder="操作者员工 ID"
-            aria-label="按操作者筛选"
+            value={actorId}
+            onChange={(e) => setActorId(e.target.value)}
+            placeholder="主体 ID"
+            aria-label="按主体 ID 筛选"
           />
         )}
 
@@ -261,9 +293,9 @@ export function SecurityAuditPanel({ currentStaff }: SecurityAuditPanelProps) {
                 const isExpanded = expandedId === item.id;
                 const meta = getAuditCategoryMeta(item.security_category);
                 const diffEntries = item.field_diff ? Object.entries(item.field_diff) : [];
-                const actorLabel = item.actor_staff_id
-                  ? (staffNameById.get(item.actor_staff_id) ?? item.actor_staff_id)
-                  : "系统";
+                const actorName = item.actor_type === "internal_staff" && item.actor_id
+                  ? staffNameById.get(item.actor_id)
+                  : undefined;
 
                 return (
                   <Fragment key={item.id}>
@@ -292,7 +324,14 @@ export function SecurityAuditPanel({ currentStaff }: SecurityAuditPanelProps) {
                         <span className={`adm-badge tone-${meta.tone}`}>{meta.label}</span>
                       </td>
                       <td>{formatAuditEventType(item.event_type)}</td>
-                      <td className="adm-cell-sub-strong">{actorLabel}</td>
+                      <td className="adm-cell-sub-strong">
+                        <div>{ACTOR_TYPE_LABELS[item.actor_type]}</div>
+                        {item.actor_id && (
+                          <div className="adm-cell-muted">
+                            {actorName && `${actorName} · `}{item.actor_id}
+                          </div>
+                        )}
+                      </td>
                       <td>
                         <code className="adm-code-pill">
                           {item.entity_type}:{item.entity_id}

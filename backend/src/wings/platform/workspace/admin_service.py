@@ -30,6 +30,7 @@ from wings.shared import (
     BUILTIN_ROLE_CASE_SPECIALIST,
     BUILTIN_ROLE_COMPLIANCE_REVIEWER,
     BUILTIN_ROLE_SYSTEM_ADMIN,
+    ActorType,
     DataScope,
     DomainValidationError,
     EntityNotFoundError,
@@ -320,6 +321,8 @@ class SecurityAuditEventItem(BaseModel):
     id: str
     event_type: str
     security_category: str
+    actor_type: ActorType
+    actor_id: str | None
     actor_staff_id: str | None
     actor_role: str | None
     entity_type: str
@@ -1582,6 +1585,8 @@ class AdminGovernanceService:
         category: str | None = None,
         event_type: str | None = None,
         actor_staff_id: str | None = None,
+        actor_type: ActorType | None = None,
+        actor_id: str | None = None,
         target_type: str | None = None,
         target_id: str | None = None,
         since: datetime | None = None,
@@ -1610,6 +1615,8 @@ class AdminGovernanceService:
                 actor_staff_id=(
                     actor_staff_id.strip() if actor_staff_id and actor_staff_id.strip() else None
                 ),
+                actor_type=actor_type,
+                actor_id=actor_id.strip() if actor_id and actor_id.strip() else None,
                 target_type=target_type.strip() if target_type and target_type.strip() else None,
                 target_id=target_id.strip() if target_id and target_id.strip() else None,
                 since=since,
@@ -1627,14 +1634,17 @@ class AdminGovernanceService:
                 if isinstance(raw_diff, dict)
                 else None
             )
-            raw_actor = payload.get("actor_staff_id")
             items.append(
                 SecurityAuditEventItem(
                     id=record.id,
                     event_type=record.event_type,
                     security_category=record.high_signal_tag
                     or str(payload.get("security_category") or ""),
-                    actor_staff_id=str(raw_actor) if isinstance(raw_actor, str) else None,
+                    actor_type=ActorType(record.actor_type),
+                    actor_id=record.actor_id,
+                    actor_staff_id=(
+                        record.actor_id if record.actor_type == ActorType.INTERNAL_STAFF else None
+                    ),
                     actor_role=record.actor_role,
                     entity_type=record.entity_type,
                     entity_id=record.entity_id,

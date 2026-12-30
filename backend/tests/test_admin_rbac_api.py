@@ -689,7 +689,7 @@ async def test_data_scope_tree_grant_effective_access_and_audit_console() -> Non
         EVENT_SECURITY_PERMISSION_CHANGED,
         SecurityAuditService,
     )
-    from wings.shared import DataScope
+    from wings.shared import ActorType, DataScope
 
     app, db_url = _make_app()
     engine = create_async_engine(db_url, poolclass=NullPool)
@@ -935,6 +935,35 @@ async def test_data_scope_tree_grant_effective_access_and_audit_console() -> Non
                     created_at=now,
                 )
 
+            # 不同主体类型允许使用相同 ID，检索时以完整主体归因区分。
+            shared_actor_id = f"ACTOR-{suffix}"
+            audit_target_id = f"ACTOR-AUDIT-{suffix}"
+            async with session_factory() as session, session.begin():
+                for actor_type in ActorType:
+                    await sec_audit.record_access_denied(
+                        session,
+                        actor_type=actor_type,
+                        actor_id=shared_actor_id,
+                        actor_role=None,
+                        resource_type="WorkThread",
+                        resource_id=audit_target_id,
+                        reason="未持有目标会话权限",
+                    )
+
+            for actor_type in ActorType:
+                result = await admin_client.get(
+                    "/api/v1/admin/audit-events",
+                    params={
+                        "target_id": audit_target_id,
+                        "actor_type": actor_type.value,
+                        "actor_id": shared_actor_id,
+                    },
+                )
+                assert result.status_code == 200
+                assert result.json()["total"] == 1
+                item = result.json()["items"][0]
+                assert (item["actor_type"], item["actor_id"]) == (actor_type.value, shared_actor_id)
+
             # 按 permission_change + target_id 筛选并检查字段级 Diff
             perm_audit = await admin_client.get(
                 "/api/v1/admin/audit-events",
@@ -948,6 +977,22 @@ async def test_data_scope_tree_grant_effective_access_and_audit_console() -> Non
             assert perm_audit.status_code == 200
             perm_items = perm_audit.json()["items"]
             assert len(perm_items) >= 3
+            attributed = await admin_client.get(
+                "/api/v1/admin/audit-events",
+                params={
+                    "actor_type": "internal_staff",
+                    "actor_id": "STAFF-ADMIN-001",
+                    "target_id": staff_id,
+                    "category": "permission_change",
+                },
+            )
+            assert attributed.status_code == 200
+            attributed_items = attributed.json()["items"]
+            assert [item["id"] for item in attributed_items] == [item["id"] for item in perm_items]
+            assert all(
+                item["actor_type"] == "internal_staff" and item["actor_id"] == "STAFF-ADMIN-001"
+                for item in attributed_items
+            )
             assert all(
                 item["event_type"] == EVENT_SECURITY_PERMISSION_CHANGED for item in perm_items
             )

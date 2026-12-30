@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 
 import psycopg
@@ -20,6 +21,7 @@ from wings.platform.agent_runtime import (
     ToolExecutionContext,
     ToolPolicyGate,
     ToolRegistry,
+    ToolSideEffect,
     register_compliance_knowledge_tools,
 )
 
@@ -90,7 +92,7 @@ def test_unified_registry_projects_distinct_schemas_per_trust_scope() -> None:
     }
 
     ticket_defs = registry.export_tool_definitions(
-        scope=CallerTrustScope.SUBJECT_SCOPED,
+        scope=CallerTrustScope.SYSTEM_PIPELINE,
         tags=frozenset({"ticket"}),
     )
     ticket_by_name = {d.name: d for d in ticket_defs}
@@ -110,7 +112,7 @@ def test_unified_registry_projects_distinct_schemas_per_trust_scope() -> None:
         assert "worker_id" not in schema.get("required", [])
 
     cr_defs = registry.export_tool_definitions(
-        scope=CallerTrustScope.SUBJECT_SCOPED,
+        scope=CallerTrustScope.SYSTEM_PIPELINE,
         tags=frozenset({"compliance_review"}),
     )
     cr_by_name = {d.name: d for d in cr_defs}
@@ -146,7 +148,7 @@ async def test_unified_compliance_tool_executes_against_real_postgres(
     registry = _build_full_registry()
     gate = ToolPolicyGate(registry)
     ctx = ToolExecutionContext(
-        trust_scope=CallerTrustScope.SUBJECT_SCOPED,
+        trust_scope=CallerTrustScope.SYSTEM_PIPELINE,
         worker_id="WK-ANY",
     )
 
@@ -161,3 +163,60 @@ async def test_unified_compliance_tool_executes_against_real_postgres(
     assert result.ok is True
     assert result.evidence_items
     assert all(item.record_id for item in result.evidence_items)
+
+
+@pytest.mark.parametrize(
+    ("scope", "tool_name", "subject_field", "subject_id", "arguments"),
+    [
+        (
+            CallerTrustScope.EXTERNAL_WORKER,
+            "get_worker_shift_attendance",
+            "worker_id",
+            "WK-TRUSTED",
+            {"date_from": "2026-03-01", "date_to": "2026-03-07"},
+        ),
+        (
+            CallerTrustScope.EXTERNAL_CLIENT,
+            "get_client_compliance_profile",
+            "client_id",
+            "CL-TRUSTED",
+            {},
+        ),
+    ],
+)
+async def test_external_tool_declarations_bind_subjects_and_allow_reads_only(
+    db_session: AsyncSession,
+    scope: CallerTrustScope,
+    tool_name: str,
+    subject_field: str,
+    subject_id: str,
+    arguments: dict[str, str],
+) -> None:
+    builtins = _build_full_registry()
+    assert builtins.export_tool_definitions(scope=scope) == ()
+
+    registry = ToolRegistry()
+    spec = replace(builtins.get(tool_name), allowed_scopes=frozenset({scope}))
+    write_spec = replace(
+        spec, name="test_controlled_write", side_effect=ToolSideEffect.CONTROLLED_WRITE
+    )
+    registry.register(spec)
+    registry.register(write_spec)
+    (definition,) = registry.export_tool_definitions(scope=scope)
+    assert definition.name == tool_name
+    assert subject_field not in definition.parameters_schema["properties"]
+    assert subject_field not in definition.parameters_schema.get("required", [])
+
+    ctx = ToolExecutionContext(
+        trust_scope=scope,
+        worker_id=subject_id if subject_field == "worker_id" else None,
+        client_id=subject_id if subject_field == "client_id" else None,
+    )
+    args = registry.bind_and_validate_arguments(spec, ctx, {**arguments, subject_field: None})
+    assert args.model_dump()[subject_field] == subject_id
+
+    verdict, result = await ToolPolicyGate(registry).invoke(
+        tool_name=write_spec.name, ctx=ctx, session=db_session, raw_arguments={}
+    )
+    assert verdict.decision == PolicyDecision.DENY
+    assert result is None

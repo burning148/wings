@@ -683,6 +683,12 @@ export interface components {
          */
         ActorRole: "CaseSpecialist" | "ComplianceReviewer";
         /**
+         * ActorType
+         * @description 人工审批单与审计事件记录的主体类型。
+         * @enum {string}
+         */
+        ActorType: "internal_staff" | "system_pipeline" | "external_worker" | "external_client";
+        /**
          * AgUiRunRequest
          * @description 通过 AG-UI SSE 驱动延迟执行的服务工单或合规预审单轮次的请求载荷。
          */
@@ -762,6 +768,8 @@ export interface components {
             /** Decided At */
             decided_at?: string | null;
             decided_by_role?: components["schemas"]["ActorRole"] | null;
+            /** Decided By Staff Id */
+            decided_by_staff_id: string | null;
             /** Decision Note */
             decision_note?: string | null;
             edit_diff?: components["schemas"]["EditDiffResult"] | null;
@@ -773,6 +781,9 @@ export interface components {
             entity_type: string;
             /** High Signal Tag */
             high_signal_tag?: string | null;
+            /** Initiated By Actor Id */
+            initiated_by_actor_id: string | null;
+            initiated_by_actor_type: components["schemas"]["ActorType"];
             /** Outbound Ai Label */
             outbound_ai_label?: string | null;
             /** Outbound Content */
@@ -1504,10 +1515,13 @@ export interface components {
          * @description 安全与权限审计台单条高敏不可变审计事件（含脱敏字段级 Diff）。
          */
         SecurityAuditEventItem: {
+            /** Actor Id */
+            actor_id: string | null;
             /** Actor Role */
             actor_role: string | null;
             /** Actor Staff Id */
             actor_staff_id: string | null;
+            actor_type: components["schemas"]["ActorType"];
             /**
              * Created At
              * Format: date-time
@@ -2371,6 +2385,8 @@ export interface operations {
                 category?: string | null;
                 event_type?: string | null;
                 actor_staff_id?: string | null;
+                actor_type?: components["schemas"]["ActorType"] | null;
+                actor_id?: string | null;
                 target_type?: string | null;
                 target_id?: string | null;
                 since?: string | null;

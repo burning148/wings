@@ -24,7 +24,7 @@ from wings.delivery_and_audit.ops_metrics import (
     HumanOpsTelemetrySummary,
     compute_human_ops_telemetry,
 )
-from wings.shared import IdempotencyKey, OutboundOrigin, PiiRedactor
+from wings.shared import ActorType, IdempotencyKey, OutboundOrigin, PiiRedactor
 
 TraceStatus = Literal["completed", "interrupted", "human_takeover", "failed"]
 
@@ -129,6 +129,8 @@ class DeliveryAuditRepository:
         actor_role: str | None,
         payload: Mapping[str, Any],
         idempotency_key: IdempotencyKey,
+        actor_type: ActorType | None = None,
+        actor_id: str | None = None,
         high_signal_tag: str | None = None,
         known_names: Sequence[str] = (),
         created_at: datetime | None = None,
@@ -142,6 +144,11 @@ class DeliveryAuditRepository:
         ).scalar_one_or_none()
         if existing is not None:
             return existing
+
+        legacy_actor_id = payload.get("actor_staff_id")
+        if actor_type is None and isinstance(legacy_actor_id, str) and legacy_actor_id.strip():
+            actor_type = ActorType.INTERNAL_STAFF
+            actor_id = actor_id or legacy_actor_id.strip()
 
         redacted_payload = cast(
             dict[str, Any],
@@ -158,6 +165,8 @@ class DeliveryAuditRepository:
                 entity_id=entity_id,
                 turn_no=turn_no,
                 event_type=event_type,
+                actor_type=actor_type or ActorType.SYSTEM_PIPELINE,
+                actor_id=actor_id,
                 actor_role=actor_role,
                 high_signal_tag=high_signal_tag,
                 payload=redacted_payload,
@@ -370,20 +379,24 @@ class DeliveryAuditRepository:
         self,
         session: AsyncSession,
         *,
-        entity_type: str,
-        entity_id: str,
+        entity_type: str | None = None,
+        entity_id: str | None = None,
+        actor_type: ActorType | None = None,
+        actor_id: str | None = None,
     ) -> list[AuditEventRecord]:
-        """按时间正序列出指定实体的不可变审计事件（AuditEvent）。"""
-        rows = (
-            await session.execute(
-                select(AuditEventRecord)
-                .where(
-                    AuditEventRecord.entity_type == entity_type,
-                    AuditEventRecord.entity_id == entity_id,
-                )
-                .order_by(AuditEventRecord.created_at.asc(), AuditEventRecord.id.asc())
-            )
-        ).scalars()
+        """按时间正序列出指定实体或主体的不可变审计事件。"""
+        stmt = select(AuditEventRecord)
+        if entity_type is not None:
+            stmt = stmt.where(AuditEventRecord.entity_type == entity_type)
+        if entity_id is not None:
+            stmt = stmt.where(AuditEventRecord.entity_id == entity_id)
+        if actor_type is not None:
+            stmt = stmt.where(AuditEventRecord.actor_type == actor_type)
+        if actor_id is not None:
+            stmt = stmt.where(AuditEventRecord.actor_id == actor_id)
+        rows = await session.scalars(
+            stmt.order_by(AuditEventRecord.created_at.asc(), AuditEventRecord.id.asc())
+        )
         return list(rows)
 
     async def query_security_audit_events(
@@ -394,6 +407,8 @@ class DeliveryAuditRepository:
         category: str | None = None,
         event_type: str | None = None,
         actor_staff_id: str | None = None,
+        actor_type: ActorType | None = None,
+        actor_id: str | None = None,
         target_type: str | None = None,
         target_id: str | None = None,
         since: datetime | None = None,
@@ -412,9 +427,12 @@ class DeliveryAuditRepository:
         if event_type:
             filters.append(AuditEventRecord.event_type == event_type)
         if actor_staff_id:
-            filters.append(
-                AuditEventRecord.payload["actor_staff_id"].as_string() == actor_staff_id
-            )
+            filters.append(AuditEventRecord.actor_type == ActorType.INTERNAL_STAFF)
+            filters.append(AuditEventRecord.actor_id == actor_staff_id)
+        if actor_type is not None:
+            filters.append(AuditEventRecord.actor_type == actor_type)
+        if actor_id is not None:
+            filters.append(AuditEventRecord.actor_id == actor_id)
         if target_type:
             filters.append(AuditEventRecord.entity_type == target_type)
         if target_id:

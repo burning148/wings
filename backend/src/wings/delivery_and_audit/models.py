@@ -19,6 +19,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -62,13 +63,25 @@ class AuditEventRecord(DeliveryAuditBase):
     """面向合规与劳资争议存证的只追加写不可变审计事件（AuditEvent）。"""
 
     __tablename__ = "audit_events"
-    __table_args__ = (Index("ix_audit_events_entity_turn", "entity_type", "entity_id", "turn_no"),)
+    __table_args__ = (
+        CheckConstraint(
+            "actor_type IN ('internal_staff', 'system_pipeline', 'external_worker', "
+            "'external_client')",
+            name="ck_audit_events_actor_type",
+        ),
+        Index("ix_audit_events_entity_turn", "entity_type", "entity_id", "turn_no"),
+        Index("ix_audit_events_actor_created_at", "actor_type", "actor_id", "created_at"),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     entity_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     entity_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     turn_no: Mapped[int] = mapped_column(Integer, nullable=False)
     event_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    actor_type: Mapped[str] = mapped_column(
+        String(32), nullable=False, server_default=text("'system_pipeline'")
+    )
+    actor_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     actor_role: Mapped[str | None] = mapped_column(String(64), nullable=True)
     high_signal_tag: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     payload: Mapped[dict[str, Any]] = mapped_column(_JSONB_VARIANT, nullable=False, default=dict)

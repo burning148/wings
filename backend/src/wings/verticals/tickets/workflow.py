@@ -97,7 +97,7 @@ def get_ticket_tool_definitions(
     """导出服务工单垂直领域受主体范围约束的只读 ToolDefinition。"""
     registry = tool_registry or _build_default_ticket_registry()
     return registry.export_tool_definitions(
-        scope=CallerTrustScope.SUBJECT_SCOPED,
+        scope=CallerTrustScope.SYSTEM_PIPELINE,
         tags=TICKET_TOOL_TAGS,
         include_write=False,
     )
@@ -505,7 +505,7 @@ async def run_ticket_turn(
             messages=initial_messages,
             session_provider=deps.session_factory,
             tool_ctx=ToolExecutionContext(
-                trust_scope=CallerTrustScope.SUBJECT_SCOPED,
+                trust_scope=CallerTrustScope.SYSTEM_PIPELINE,
                 worker_id=worker_id,
                 work_item_type="Ticket",
                 work_item_id=state["ticket_id"],

@@ -71,7 +71,7 @@ def register_compliance_knowledge_tools(registry: ToolRegistry) -> None:
             handler=_handle_search_compliance_rules,
             side_effect=ToolSideEffect.READ_ONLY,
             allowed_scopes=frozenset(
-                {CallerTrustScope.SUBJECT_SCOPED, CallerTrustScope.INTERNAL_STAFF}
+                {CallerTrustScope.SYSTEM_PIPELINE, CallerTrustScope.INTERNAL_STAFF}
             ),
             tags=frozenset(
                 {"ticket", "compliance_review", "compliance_text_review", "copilot", "copilot_free"}
