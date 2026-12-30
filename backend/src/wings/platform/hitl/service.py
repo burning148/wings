@@ -50,6 +50,25 @@ from wings.shared import (
 )
 
 
+def _resolve_batch_verdict(
+    action_results: dict[str, Any],
+    current_verdict: ComplianceVerdict | None,
+) -> ComplianceVerdict | None:
+    for raw_entry in action_results.values():
+        if not isinstance(raw_entry, dict):
+            continue
+        entry = cast(dict[str, Any], raw_entry)
+        if entry.get("tool_name") != "decide_settlement_batch":
+            continue
+        raw_res = entry.get("result")
+        dec = cast(dict[str, Any], raw_res).get("decision") if isinstance(raw_res, dict) else None
+        if dec == "approved" and current_verdict != ComplianceVerdict.PASS_WITH_EDITS:
+            return ComplianceVerdict.PASS
+        if dec == "blocked":
+            return ComplianceVerdict.BLOCK
+    return current_verdict
+
+
 def _finalize_compliance_reply(reply: str, verdict: ComplianceVerdict | None) -> str:
     """将已批准的旧版拦截草稿转换为正式通知。"""
     if verdict == ComplianceVerdict.BLOCK and reply.startswith("【合规预审拦截建议】"):
@@ -385,6 +404,7 @@ class HitlApprovalService:
             )
             flags.update(result.applied_high_impact_flags)
             results[proposal.proposal_id] = {
+                "tool_name": proposal.tool_name,
                 "result": result.data,
                 "edited_fields": {
                     field: final_arguments[field]
@@ -517,6 +537,8 @@ class HitlApprovalService:
                             v.value for v in ComplianceVerdict
                         }:
                             proposed_verdict = ComplianceVerdict(raw_pv)
+                    if entity_type == "ComplianceReview":
+                        proposed_verdict = _resolve_batch_verdict(action_results, proposed_verdict)
 
                     raw_reply = _finalize_compliance_reply(
                         plan.proposed_reply.strip(), proposed_verdict
@@ -709,6 +731,10 @@ class HitlApprovalService:
                                 original_verdict if entity_type == "ComplianceReview" else None
                             )
                         )
+                        if entity_type == "ComplianceReview" and payload.verdict is None:
+                            effective_verdict = _resolve_batch_verdict(
+                                action_results, effective_verdict
+                            )
                         raw_edited_reply = _finalize_compliance_reply(
                             edited_reply.strip(),
                             effective_verdict if entity_type == "ComplianceReview" else None,

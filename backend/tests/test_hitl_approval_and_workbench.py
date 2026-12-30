@@ -1314,3 +1314,130 @@ async def test_copilot_confirms_rejects_and_cancels_persisted_shift_actions(
         ).one()
         assert audit.payload["source_thread_id"] == thread_id
         assert audit.payload["delta_amount_cny"] == "182.00"
+
+
+async def test_compliance_review_batch_decision_atomic_commit_and_rollback(
+    eval_db: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    """验证合规预审单批次放行/拦截的原子落盘与拦截改放行失败整体回滚。"""
+    from wings.domain_ledger.models import ComplianceReview, SettlementBatch
+
+    db_url, session_factory = eval_db
+    fake = FakeLLMProviderAdapter(
+        provider_name=ProviderName.DOUBAO_ARK,
+        script=[
+            ScriptedResponse(
+                content="",
+                tool_calls=[
+                    ToolCall(
+                        id="call_batch_audit",
+                        name="get_settlement_batch_audit",
+                        arguments={"batch_id": "BATCH-SZ-202604-02"},
+                    )
+                ],
+                usage=TokenUsage(input_tokens=40, output_tokens=20),
+            ),
+            ScriptedResponse(
+                content="",
+                tool_calls=[
+                    ToolCall(
+                        id="call_decide_block",
+                        name="decide_settlement_batch",
+                        arguments={
+                            "batch_id": "SB-SZ-202604-02",
+                            "decision": "blocked",
+                            "reason": "检出四流缺口与在册员工重叠",
+                        },
+                    )
+                ],
+                usage=TokenUsage(input_tokens=40, output_tokens=20),
+            ),
+            ScriptedResponse(
+                content=json.dumps(
+                    {
+                        "verdict": "block",
+                        "risk_level": "high",
+                        "summary": "高危批次建议拦截",
+                        "proposed_reply": "该批次存在四流缺口及在册员工重叠，拟予以拦截。",
+                        "violations": [],
+                        "citations": [],
+                        "previous_violation_checks": [],
+                    },
+                    ensure_ascii=False,
+                ),
+                usage=TokenUsage(input_tokens=80, output_tokens=40),
+            ),
+        ],
+    )
+    app = _make_test_app(db_url=db_url, fake_adapter=fake)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        await _login_staff(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
+        submitted = await client.post(
+            "/api/v1/events/compliance-reviews",
+            json={
+                "event_id": f"evt-cr-batch-{uuid.uuid4().hex[:8]}",
+                "client_code": "Client-SZ",
+                "site_code": "SZ-BAOAN-01",
+                "review_type": "settlement_batch",
+                "settlement_batch_code": "BATCH-SZ-202604-02",
+                "occurred_at": "2026-04-15T10:15:00Z",
+                "execution": "sync",
+            },
+        )
+        assert submitted.status_code == 200, submitted.text
+        data = submitted.json()
+        assert data["status"] == "pending_approval"
+        detail = await client.get(f"/api/v1/workspace/threads/cr-{data['review_id']}")
+        assert detail.status_code == 200, detail.text
+        (proposal,) = detail.json()["draft"]["action_proposals"]
+        assert proposal["tool_name"] == "decide_settlement_batch"
+        proposal_id = proposal["proposal_id"]
+        url = f"/api/v1/approvals/{data['approval_request_id']}/actions"
+
+        # 将拦截改参为放行 -> 复跑红线失败 -> 整笔事务回滚
+        failed = await client.post(
+            url,
+            json={
+                "action": "approve",
+                "decision_note": "尝试改为放行",
+                "action_edits": {proposal_id: {"decision": "approved"}},
+            },
+        )
+        assert failed.status_code == 422, failed.text
+        async with session_factory() as session:
+            batch = await session.get(SettlementBatch, "SB-SZ-202604-02")
+            review = await session.get(ComplianceReview, data["review_id"])
+            approval = await session.get(ApprovalRequest, data["approval_request_id"])
+            assert batch is not None and batch.batch_status == "pending_review"
+            assert batch.version == 1
+            assert review is not None and review.status == "pending_approval"
+            assert approval is not None and approval.status == "pending"
+            assert not (await session.scalars(select(OutboundMessageRecord))).all()
+
+        # 维持拦截并填写审批说明 -> 原子落盘批次、单据终态、对外答复与双维审计
+        ok = await client.post(
+            url,
+            json={
+                "action": "approve",
+                "decision_note": "确认存在在册员工重叠，执行拦截",
+            },
+        )
+        assert ok.status_code == 200, ok.text
+        assert ok.json()["entity_status"] == "completed"
+
+    async with session_factory() as session:
+        batch = await session.get(SettlementBatch, "SB-SZ-202604-02")
+        review = await session.get(ComplianceReview, data["review_id"])
+        assert batch is not None and batch.batch_status == "blocked" and batch.version == 2
+        assert review is not None and review.status == "completed" and review.verdict == "block"
+        assert (
+            await session.scalars(
+                select(AuditEventRecord).where(
+                    AuditEventRecord.event_type == "ledger_write_executed",
+                    AuditEventRecord.entity_id == "SB-SZ-202604-02",
+                )
+            )
+        ).one()

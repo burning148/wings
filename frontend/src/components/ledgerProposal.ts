@@ -13,6 +13,17 @@ export const fieldLabels: Record<string, string> = {
   adjustment_type: "调账类型",
   delta_amount_cny: "调账差额（元）",
   deduction_category: "扣款分类",
+  batch_id: "结算批次",
+  client_id: "用工企业",
+  decision: "批次决策",
+};
+
+export const payoutStatusLabels: Record<string, string> = {
+  paid: "已发放",
+  failed: "打款失败",
+  pending_retry: "待重发",
+  pending_settlement: "待结算",
+  processing: "处理中",
 };
 
 export const adjustmentTypeLabels: Record<string, string> = {
@@ -29,6 +40,11 @@ export const attendanceLabels: Record<string, string> = {
   absent: "缺勤", pending_verification: "待核验",
 };
 
+export const batchDecisionLabels: Record<string, string> = {
+  approved: "放行",
+  blocked: "拦截",
+};
+
 export const flagLabels: Record<string, string> = {
   hours_increase_over_4: "工时增幅超过 4 小时",
   total_hours_over_16: "更正后总工时超过 16 小时",
@@ -36,6 +52,7 @@ export const flagLabels: Record<string, string> = {
   amount_over_500: "单笔调账绝对金额超过 ¥500",
   paid_or_settled_adjustment: "已发薪或已结清记录追加调账",
   negative_deduction_adjustment: "负向调账/新增扣款",
+  settlement_batch_decision: "结算批次放行或拦截决策",
 };
 
 export type ProposalEdits = Record<string, unknown>;

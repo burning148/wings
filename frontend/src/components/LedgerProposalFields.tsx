@@ -2,6 +2,7 @@ import type { ActionProposalPayload } from "../api/workspace";
 import {
   adjustmentTypeLabels,
   attendanceLabels,
+  batchDecisionLabels,
   displayValue,
   fieldLabels,
   flagLabels,
@@ -57,6 +58,12 @@ export function LedgerProposalFields({ proposal, edits, disabled, onEdit }: Prop
                     <option key={key} value={key}>{text}</option>
                   ))}
                 </select>
+              ) : field === "decision" ? (
+                <select value={value} onChange={(event) => onEdit(field, event.target.value)}>
+                  {Object.entries(batchDecisionLabels).map(([key, text]) => (
+                    <option key={key} value={key}>{text}</option>
+                  ))}
+                </select>
               ) : (
                 <input
                   value={value}
@@ -73,7 +80,10 @@ export function LedgerProposalFields({ proposal, edits, disabled, onEdit }: Prop
               )
             ) : (
               <strong>
-                {adjustmentTypeLabels[value] ?? attendanceLabels[value] ?? (value || "空")}
+                {adjustmentTypeLabels[value] ??
+                  batchDecisionLabels[value] ??
+                  attendanceLabels[value] ??
+                  (value || "空")}
               </strong>
             )}
           </label>

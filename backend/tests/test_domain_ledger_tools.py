@@ -957,3 +957,152 @@ async def test_requeue_failed_payout_preflight_execution_and_idempotency(
                 proposal_id="PROP-REQUEUE-STALE",
                 precondition_snapshot=prop.precondition_snapshot,
             )
+
+
+async def test_decide_settlement_batch_preflight_guardrails_and_edit_recheck(
+    seeded_session: AsyncSession,
+) -> None:
+    """验证批次放行四流合一/在册重叠/已结清硬拒绝及拦截改放行时复跑校验。"""
+    from wings.domain_ledger.models import SettlementBatch
+    from wings.shared import AuthorizationError, PermissionCode
+
+    gate = build_default_policy_gate()
+    staff_high = ToolExecutionContext(
+        trust_scope=CallerTrustScope.INTERNAL_STAFF,
+        staff_account_id="STAFF-HIGH",
+        actor_role=ActorRole.OPERATOR,
+        staff_permissions=frozenset(
+            {
+                PermissionCode.LEDGER_READ.value,
+                PermissionCode.APPROVAL_RISK_HIGH.value,
+            }
+        ),
+        data_scope=DataScope.all_access(),
+        as_of=FIXED_AS_OF,
+    )
+    staff_no_high = ToolExecutionContext(
+        trust_scope=CallerTrustScope.INTERNAL_STAFF,
+        staff_account_id="STAFF-STD",
+        actor_role=ActorRole.OPERATOR,
+        staff_permissions=frozenset(
+            {
+                PermissionCode.LEDGER_READ.value,
+                PermissionCode.APPROVAL_TICKET_STANDARD.value,
+            }
+        ),
+        data_scope=DataScope.all_access(),
+        as_of=FIXED_AS_OF,
+    )
+
+    # 1. 已结清批次硬拒绝
+    settled_v, _ = await gate.invoke(
+        tool_name="decide_settlement_batch",
+        ctx=staff_high,
+        session=seeded_session,
+        raw_arguments={
+            "batch_id": "SB-SH-202604-01",
+            "client_id": "CL-SH-001",
+            "decision": "blocked",
+            "reason": "尝试拦截已结清批次",
+        },
+    )
+    assert settled_v.decision is PolicyDecision.DENY
+    assert "已结清" in settled_v.reason
+
+    # 2. 高危批次（四流缺口 + 在册员工重叠）直接放行 -> 硬拒绝
+    risk_approve, _ = await gate.invoke(
+        tool_name="decide_settlement_batch",
+        ctx=staff_high,
+        session=seeded_session,
+        raw_arguments={
+            "batch_id": "SB-SZ-202604-02",
+            "client_id": "CL-SZ-001",
+            "decision": "approved",
+            "reason": "强行放行高危批次",
+        },
+    )
+    assert risk_approve.decision is PolicyDecision.DENY
+    assert "未满足放行条件" in risk_approve.reason
+
+    # 3. 拦截提案允许进入审批，但人工改参为放行时强制复跑红线并硬拒绝
+    risk_block, _ = await gate.invoke(
+        tool_name="decide_settlement_batch",
+        ctx=staff_high,
+        session=seeded_session,
+        raw_arguments={
+            "batch_id": "SB-SZ-202604-02",
+            "client_id": "CL-SZ-001",
+            "decision": "blocked",
+            "reason": "检出四流缺口与在册员工重叠",
+        },
+    )
+    block_prop = risk_block.proposal
+    assert block_prop is not None
+    assert block_prop.editable_fields == ("decision", "reason")
+    assert block_prop.high_impact_flags == ("settlement_batch_decision",)
+    assert block_prop.required_permission == PermissionCode.APPROVAL_RISK_HIGH.value
+
+    with pytest.raises(DomainValidationError):
+        async with seeded_session.begin_nested():
+            await gate.execute_approved(
+                tool_name="decide_settlement_batch",
+                ctx=staff_high,
+                session=seeded_session,
+                original_arguments=block_prop.arguments,
+                edited_fields={"decision": "approved"},
+                proposal_id=block_prop.proposal_id,
+                precondition_snapshot=block_prop.precondition_snapshot,
+                decision_note="尝试绕过四流校验",
+            )
+
+    # 缺少高风险权限 -> 拒执
+    with pytest.raises(AuthorizationError):
+        async with seeded_session.begin_nested():
+            await gate.execute_approved(
+                tool_name="decide_settlement_batch",
+                ctx=staff_no_high,
+                session=seeded_session,
+                original_arguments=block_prop.arguments,
+                proposal_id=block_prop.proposal_id,
+                precondition_snapshot=block_prop.precondition_snapshot,
+                decision_note="尝试越权审批",
+            )
+
+    # 正常拦截执行并递增版本
+    async with seeded_session.begin_nested():
+        exec_res, _ = await gate.execute_approved(
+            tool_name="decide_settlement_batch",
+            ctx=staff_high,
+            session=seeded_session,
+            original_arguments=block_prop.arguments,
+            proposal_id=block_prop.proposal_id,
+            precondition_snapshot=block_prop.precondition_snapshot,
+            decision_note="确认拦截高危批次",
+        )
+    assert exec_res.data["batch_status"] == "blocked"
+    assert exec_res.data["version"] == 2
+    batch = await seeded_session.get(SettlementBatch, "SB-SZ-202604-02")
+    assert batch is not None and batch.batch_status == "blocked" and batch.version == 2
+
+    # 4. 局部站点 DataScope 不得掩盖同批次其他站点的在册员工重叠（全量重叠校验）
+    # SB-SZ-202604-01 本身四流合规，但若存在同企业其他站点在册员工重叠亦会阻断
+    clean_v, _ = await gate.invoke(
+        tool_name="decide_settlement_batch",
+        ctx=ToolExecutionContext(
+            trust_scope=CallerTrustScope.SYSTEM_PIPELINE,
+            client_id="CL-SZ-001",
+            work_item_type="ComplianceReview",
+            work_item_id="CR-CLEAN",
+            as_of=FIXED_AS_OF,
+        ),
+        session=seeded_session,
+        raw_arguments={
+            "batch_id": "SB-SZ-202604-01",
+            "client_id": "CL-OTHER",
+            "decision": "approved",
+            "reason": "四流一致且零重叠",
+        },
+    )
+    assert clean_v.decision is PolicyDecision.REQUIRE_APPROVAL
+    assert clean_v.proposal is not None
+    assert clean_v.proposal.arguments["client_id"] == "CL-SZ-001"

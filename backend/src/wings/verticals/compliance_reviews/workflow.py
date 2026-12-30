@@ -622,8 +622,13 @@ async def run_compliance_review_turn(
             config=AgentLoopConfig(
                 max_steps=MAX_REASONING_STEPS,
                 max_tool_calls=MAX_TOOL_CALLS,
-                tool_tags=compliance_tool_tags(ComplianceReviewType(state["review_type"]))
-                | {"compliance_ledger_write"},
+                tool_tags=(
+                    compliance_tool_tags(ComplianceReviewType(state["review_type"]))
+                    | {"compliance_ledger_write"}
+                    if ComplianceReviewType(state["review_type"])
+                    == ComplianceReviewType.SETTLEMENT_BATCH
+                    else compliance_tool_tags(ComplianceReviewType(state["review_type"]))
+                ),
                 draft_after_ledger_proposal=True,
                 response_schema=ComplianceDispositionDraft,
                 metadata_base={

@@ -8,6 +8,7 @@ from typing import Any, cast
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from wings.domain_ledger.batch_decision import DECIDE_SETTLEMENT_BATCH_TOOL
 from wings.domain_ledger.internal_read_tools import (
     InternalHighRiskPendingOverviewInput,
     InternalSearchWorkersInput,
@@ -19,6 +20,7 @@ from wings.domain_ledger.internal_read_tools import (
     search_workers_read_only,
 )
 from wings.domain_ledger.payout_adjustment import ADJUST_PAYOUT_ITEM_TOOL
+from wings.domain_ledger.payout_requeue import REQUEUE_FAILED_PAYOUT_TOOL
 from wings.domain_ledger.shift_correction import CORRECT_SHIFT_RECORD_TOOL
 from wings.domain_ledger.tools import (
     ClientBoundContext,
@@ -424,3 +426,5 @@ def register_domain_ledger_tools(registry: ToolRegistry) -> None:
         registry.register(spec)
     registry.register(CORRECT_SHIFT_RECORD_TOOL)
     registry.register(ADJUST_PAYOUT_ITEM_TOOL)
+    registry.register(REQUEUE_FAILED_PAYOUT_TOOL)
+    registry.register(DECIDE_SETTLEMENT_BATCH_TOOL)
