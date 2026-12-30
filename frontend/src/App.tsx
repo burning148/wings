@@ -935,7 +935,10 @@ export function App() {
         entity_type: null,
         entity_id: null,
         assigned_role:
-          currentStaffRef.current?.roles.includes("Operator") ? "Operator" : null,
+          currentStaffRef.current?.roles?.includes("Operator") ||
+          currentStaffRef.current?.role === "Operator"
+            ? "Operator"
+            : null,
         title,
         subtitle: "正在生成回复…",
         status: "chatting",

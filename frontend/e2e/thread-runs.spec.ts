@@ -58,6 +58,7 @@ async function workspace(page: Page, options: { lazy?: boolean } = {}) {
       id: "STAFF-RUN-TEST",
       display_name: "运营专员",
       role: "Operator",
+      roles: ["Operator"],
       permissions: ["workspace:use"],
       must_change_password: false,
     },
