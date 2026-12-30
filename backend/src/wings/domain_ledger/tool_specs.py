@@ -20,6 +20,7 @@ from wings.domain_ledger.internal_read_tools import (
     get_worker_recent_shifts_and_payouts,
     search_workers_read_only,
 )
+from wings.domain_ledger.ledger_reversal import REVERSE_LEDGER_ADJUSTMENT_TOOL
 from wings.domain_ledger.payout_adjustment import ADJUST_PAYOUT_ITEM_TOOL
 from wings.domain_ledger.payout_requeue import REQUEUE_FAILED_PAYOUT_TOOL
 from wings.domain_ledger.shift_correction import CORRECT_SHIFT_RECORD_TOOL
@@ -430,3 +431,4 @@ def register_domain_ledger_tools(registry: ToolRegistry) -> None:
     registry.register(REQUEUE_FAILED_PAYOUT_TOOL)
     registry.register(DECIDE_SETTLEMENT_BATCH_TOOL)
     registry.register(UPDATE_CLIENT_COMPLIANCE_PROFILE_TOOL)
+    registry.register(REVERSE_LEDGER_ADJUSTMENT_TOOL)

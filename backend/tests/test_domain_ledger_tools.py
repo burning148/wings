@@ -1282,3 +1282,328 @@ async def test_update_client_compliance_profile_append_only_scopes_and_recheck(
     assert res_risk.data["risk_tier"] == "high"
     assert res_risk.data["contract_status"] == "suspended"
     assert res_risk.data["version"] == 3
+
+
+async def test_reverse_ledger_adjustment_paths_constraints_and_concurrency(
+    seeded_session: AsyncSession,
+) -> None:
+    """验证冲正硬拒绝、原地还原、自动转红字、部分唯一索引与双路径并发防重。"""
+    import asyncio
+
+    from sqlalchemy.exc import IntegrityError
+
+    from wings.delivery_and_audit.models import AuditEventRecord
+    from wings.domain_ledger.models import LedgerAdjustment, PayoutItem, ShiftRecord
+    from wings.shared import IdempotencyConflictError, PermissionCode
+
+    db_url = _get_eval_db_url()
+    gate = build_default_policy_gate()
+    staff_ctx = ToolExecutionContext(
+        trust_scope=CallerTrustScope.INTERNAL_STAFF,
+        staff_account_id="STAFF-REV",
+        actor_role=ActorRole.OPERATOR,
+        staff_permissions=frozenset(
+            {
+                PermissionCode.LEDGER_READ.value,
+                PermissionCode.APPROVAL_TICKET_STANDARD.value,
+                PermissionCode.APPROVAL_LEDGER_WRITE.value,
+                PermissionCode.APPROVAL_RISK_HIGH.value,
+            }
+        ),
+        data_scope=DataScope.all_access(),
+        as_of=FIXED_AS_OF,
+    )
+
+    # 1. 找不到原记录硬拒绝
+    missing_v, _ = await gate.invoke(
+        tool_name="reverse_ledger_adjustment",
+        ctx=staff_ctx,
+        session=seeded_session,
+        raw_arguments={"original_audit_event_id": "AUD-NONEXISTENT", "reason": "核查冲正"},
+    )
+    assert missing_v.decision is PolicyDecision.DENY
+
+    # 先执行一次独立事务的班次原地更正、一次企业档案变更、一次已发薪追加调整
+    engine = create_async_engine(db_url, pool_pre_ping=True)
+    sf = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        async with sf() as s, s.begin():
+            s_v, _ = await gate.invoke(
+                tool_name="correct_shift_record",
+                ctx=staff_ctx,
+                session=s,
+                raw_arguments={
+                    "shift_record_id": "SH-20260412-101",
+                    "worker_id": "WK-SZ-001",
+                    "approved_hours": "4.00",
+                    "reason": "初始更正",
+                },
+            )
+            assert s_v.proposal is not None
+            await gate.execute_approved(
+                tool_name="correct_shift_record",
+                ctx=staff_ctx,
+                session=s,
+                original_arguments=s_v.proposal.arguments,
+                proposal_id=s_v.proposal.proposal_id,
+                precondition_snapshot=s_v.proposal.precondition_snapshot,
+            )
+            shift_audit = await s.scalar(
+                select(AuditEventRecord)
+                .where(
+                    AuditEventRecord.event_type == "ledger_write_executed",
+                    AuditEventRecord.entity_id == "SH-20260412-101",
+                )
+                .order_by(AuditEventRecord.created_at.desc())
+            )
+            assert shift_audit is not None
+
+            c_v, _ = await gate.invoke(
+                tool_name="update_client_compliance_profile",
+                ctx=staff_ctx,
+                session=s,
+                raw_arguments={
+                    "client_id": "CL-SH-001",
+                    "compliance_notes": "合规备注",
+                    "reason": "记录",
+                },
+            )
+            assert c_v.proposal is not None
+            await gate.execute_approved(
+                tool_name="update_client_compliance_profile",
+                ctx=staff_ctx,
+                session=s,
+                original_arguments=c_v.proposal.arguments,
+                proposal_id=c_v.proposal.proposal_id,
+                precondition_snapshot=c_v.proposal.precondition_snapshot,
+            )
+            client_audit = await s.scalar(
+                select(AuditEventRecord)
+                .where(
+                    AuditEventRecord.event_type == "ledger_write_executed",
+                    AuditEventRecord.entity_id == "CL-SH-001",
+                )
+                .order_by(AuditEventRecord.created_at.desc())
+            )
+            assert client_audit is not None
+
+            p_v, _ = await gate.invoke(
+                tool_name="adjust_payout_item",
+                ctx=staff_ctx,
+                session=s,
+                raw_arguments={
+                    "payout_item_id": "PO-20260414-001",
+                    "worker_id": "WK-SH-001",
+                    "adjustment_type": "base_pay_supplement",
+                    "delta_amount_cny": "100.00",
+                    "reason": "已发薪补差",
+                },
+            )
+            assert p_v.proposal is not None
+            p_res, _ = await gate.execute_approved(
+                tool_name="adjust_payout_item",
+                ctx=staff_ctx,
+                session=s,
+                original_arguments=p_v.proposal.arguments,
+                proposal_id=p_v.proposal.proposal_id,
+                precondition_snapshot=p_v.proposal.precondition_snapshot,
+                decision_note="复核确认",
+            )
+            orig_adj_id = p_res.data["adjustment_id"]
+
+            # 2. 不支持冲正 Client 变更
+            bad_client_v, _ = await gate.invoke(
+                tool_name="reverse_ledger_adjustment",
+                ctx=staff_ctx,
+                session=s,
+                raw_arguments={
+                    "original_audit_event_id": client_audit.id,
+                    "reason": "尝试冲正企业",
+                },
+            )
+            assert bad_client_v.decision is PolicyDecision.DENY
+
+            # 3. 并发验证路径 A（原地恢复）：两个独立会话并发冲正同一班次审计事件
+            rv1, _ = await gate.invoke(
+                tool_name="reverse_ledger_adjustment",
+                ctx=staff_ctx,
+                session=s,
+                raw_arguments={"original_audit_event_id": shift_audit.id, "reason": "并发冲正1"},
+            )
+            rv2, _ = await gate.invoke(
+                tool_name="reverse_ledger_adjustment",
+                ctx=staff_ctx,
+                session=s,
+                raw_arguments={"original_audit_event_id": shift_audit.id, "reason": "并发冲正2"},
+            )
+            assert rv1.proposal is not None and rv2.proposal is not None
+            assert rv1.proposal.preview["reversal_mode"] == "in_place_restore"
+
+        async def _run_exec(prop: Any) -> str:
+            async with sf() as s, s.begin():
+                try:
+                    await gate.execute_approved(
+                        tool_name="reverse_ledger_adjustment",
+                        ctx=staff_ctx,
+                        session=s,
+                        original_arguments=prop.arguments,
+                        proposal_id=prop.proposal_id,
+                        precondition_snapshot=prop.precondition_snapshot,
+                        decision_note="并发冲正审批",
+                    )
+                    return "ok"
+                except (IdempotencyConflictError, DomainValidationError):
+                    return "conflict"
+
+        outcomes_a = await asyncio.gather(_run_exec(rv1.proposal), _run_exec(rv2.proposal))
+        assert sorted(outcomes_a) == ["conflict", "ok"]
+
+        async with sf() as s:
+            restored = await s.get(ShiftRecord, "SH-20260412-101")
+            assert restored is not None
+            assert restored.approved_hours == Decimal("0.00")
+            assert restored.version == 3
+
+            # 再次提案冲正 -> 已被冲正硬拒绝
+            again_v, _ = await gate.invoke(
+                tool_name="reverse_ledger_adjustment",
+                ctx=staff_ctx,
+                session=s,
+                raw_arguments={"original_audit_event_id": shift_audit.id, "reason": "重复冲正"},
+            )
+            assert again_v.decision is PolicyDecision.DENY
+
+        # 4. 并发验证路径 B（追加红字）：两个独立会话并发冲正同一 LedgerAdjustment
+        async with sf() as s:
+            ar1, _ = await gate.invoke(
+                tool_name="reverse_ledger_adjustment",
+                ctx=staff_ctx,
+                session=s,
+                raw_arguments={"original_adjustment_id": orig_adj_id, "reason": "红字冲正1"},
+            )
+            ar2, _ = await gate.invoke(
+                tool_name="reverse_ledger_adjustment",
+                ctx=staff_ctx,
+                session=s,
+                raw_arguments={"original_adjustment_id": orig_adj_id, "reason": "红字冲正2"},
+            )
+            assert ar1.proposal is not None and ar2.proposal is not None
+            assert ar1.proposal.preview["reversal_mode"] == "append_only"
+
+        outcomes_b = await asyncio.gather(_run_exec(ar1.proposal), _run_exec(ar2.proposal))
+        assert sorted(outcomes_b) == ["conflict", "ok"]
+
+        async with sf() as s:
+            paid = await s.get(PayoutItem, "PO-20260414-001")
+            assert paid is not None and paid.net_amount_cny == Decimal("672.00")
+            revs = (
+                await s.scalars(
+                    select(LedgerAdjustment).where(
+                        LedgerAdjustment.reversal_of_adjustment_id == orig_adj_id
+                    )
+                )
+            ).all()
+            assert len(revs) == 1
+            assert revs[0].delta_amount_cny == Decimal("-100.00")
+            assert revs[0].adjustment_type == "reversal"
+
+            # 5. 验证数据库部分唯一索引直接拦阻重复插入红字冲正
+            with pytest.raises(IntegrityError):
+                async with s.begin_nested():
+                    s.add(
+                        LedgerAdjustment(
+                            id="ADJ-DUP-TEST",
+                            target_entity_type="PayoutItem",
+                            target_entity_id="PO-20260414-001",
+                            worker_id="WK-SH-001",
+                            client_id="CL-SH-001",
+                            site_id="SITE-SH-001",
+                            settlement_batch_id="SB-SH-202604-01",
+                            adjustment_type="reversal",
+                            delta_amount_cny=Decimal("-100.00"),
+                            reason="绕过应用层重复插入",
+                            proposal_id="PROP-DUP-DB-INDEX",
+                            reversal_of_adjustment_id=orig_adj_id,
+                            created_at=FIXED_AS_OF,
+                        )
+                    )
+                    await s.flush()
+
+        # 6. 原地变更后发生后续叠改 -> 自动转为追加反向红字，保留原行
+        async with sf() as s, s.begin():
+            s2_v1, _ = await gate.invoke(
+                tool_name="correct_shift_record",
+                ctx=staff_ctx,
+                session=s,
+                raw_arguments={
+                    "shift_record_id": "SH-20260412-101",
+                    "worker_id": "WK-SZ-001",
+                    "approved_hours": "2.00",
+                    "reason": "第一次新更正",
+                },
+            )
+            assert s2_v1.proposal is not None
+            await gate.execute_approved(
+                tool_name="correct_shift_record",
+                ctx=staff_ctx,
+                session=s,
+                original_arguments=s2_v1.proposal.arguments,
+                proposal_id=s2_v1.proposal.proposal_id,
+                precondition_snapshot=s2_v1.proposal.precondition_snapshot,
+            )
+            first_new_audit = await s.scalar(
+                select(AuditEventRecord)
+                .where(
+                    AuditEventRecord.event_type == "ledger_write_executed",
+                    AuditEventRecord.entity_id == "SH-20260412-101",
+                )
+                .order_by(AuditEventRecord.created_at.desc())
+            )
+            assert first_new_audit is not None
+            # 后续叠改使版本不再连续
+            s2_v2, _ = await gate.invoke(
+                tool_name="correct_shift_record",
+                ctx=staff_ctx,
+                session=s,
+                raw_arguments={
+                    "shift_record_id": "SH-20260412-101",
+                    "worker_id": "WK-SZ-001",
+                    "approved_hours": "3.00",
+                    "reason": "叠改工时",
+                },
+            )
+            assert s2_v2.proposal is not None
+            await gate.execute_approved(
+                tool_name="correct_shift_record",
+                ctx=staff_ctx,
+                session=s,
+                original_arguments=s2_v2.proposal.arguments,
+                proposal_id=s2_v2.proposal.proposal_id,
+                precondition_snapshot=s2_v2.proposal.precondition_snapshot,
+            )
+            rev_stacked_v, _ = await gate.invoke(
+                tool_name="reverse_ledger_adjustment",
+                ctx=staff_ctx,
+                session=s,
+                raw_arguments={
+                    "original_audit_event_id": first_new_audit.id,
+                    "reason": "叠改后冲正",
+                },
+            )
+            assert rev_stacked_v.proposal is not None
+            assert rev_stacked_v.proposal.preview["reversal_mode"] == "append_only"
+            stacked_res, _ = await gate.execute_approved(
+                tool_name="reverse_ledger_adjustment",
+                ctx=staff_ctx,
+                session=s,
+                original_arguments=rev_stacked_v.proposal.arguments,
+                proposal_id=rev_stacked_v.proposal.proposal_id,
+                precondition_snapshot=rev_stacked_v.proposal.precondition_snapshot,
+                decision_note="叠改后追加红字冲正",
+            )
+            assert stacked_res.data["reversal_mode"] == "append_only"
+            assert stacked_res.data["delta_hours"] == "-2.00"
+            stacked_shift = await s.get(ShiftRecord, "SH-20260412-101")
+            assert stacked_shift is not None and stacked_shift.approved_hours == Decimal("3.00")
+    finally:
+        await engine.dispose()

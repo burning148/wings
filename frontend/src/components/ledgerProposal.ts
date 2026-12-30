@@ -19,6 +19,8 @@ export const fieldLabels: Record<string, string> = {
   risk_tier: "风险档位",
   contract_status: "合同状态",
   compliance_notes: "追加合规备注",
+  original_audit_event_id: "原审计事件 ID",
+  original_adjustment_id: "原台账调整记录 ID",
 };
 
 export const riskTierLabels: Record<string, string> = {
@@ -64,6 +66,7 @@ export const flagLabels: Record<string, string> = {
   settlement_batch_decision: "结算批次放行或拦截决策",
   client_risk_tier_change: "调整用工企业风险档位",
   client_contract_status_change: "调整用工企业合同状态",
+  ledger_reversal: "历史台账变更冲正",
 };
 
 export type ProposalEdits = Record<string, unknown>;

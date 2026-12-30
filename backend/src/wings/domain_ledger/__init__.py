@@ -19,6 +19,7 @@ from wings.domain_ledger.internal_read_tools import (
     get_worker_recent_shifts_and_payouts,
     search_workers_read_only,
 )
+from wings.domain_ledger.ledger_reversal import REVERSE_LEDGER_ADJUSTMENT_TOOL
 from wings.domain_ledger.masking import (
     compute_identity_match_key,
     mask_bank_card,
@@ -76,6 +77,7 @@ __all__ = [
     "DECIDE_SETTLEMENT_BATCH_TOOL",
     "DEMO_SCENARIOS",
     "REQUEUE_FAILED_PAYOUT_TOOL",
+    "REVERSE_LEDGER_ADJUSTMENT_TOOL",
     "SEED_VERSION",
     "UPDATE_CLIENT_COMPLIANCE_PROFILE_TOOL",
     "Client",

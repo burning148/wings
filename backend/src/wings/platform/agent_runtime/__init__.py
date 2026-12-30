@@ -24,6 +24,11 @@ from wings.platform.agent_runtime.checkpointer import (
     to_libpq_dsn,
 )
 from wings.platform.agent_runtime.deps import WorkflowDependencies, resolve_git_sha
+from wings.platform.agent_runtime.ledger_audit import (
+    LedgerAuditRecordView,
+    find_ledger_write_audit_event,
+    has_audit_event_reversal,
+)
 from wings.platform.agent_runtime.loop import (
     AgentLoopConfig,
     AgentLoopOutcome,
@@ -121,6 +126,7 @@ __all__ = [
     "CallerTrustScope",
     "DeltaCallback",
     "IncrementalJsonStringFieldExtractor",
+    "LedgerAuditRecordView",
     "LedgerChange",
     "LedgerTargetScope",
     "LoopStatus",
@@ -169,7 +175,9 @@ __all__ = [
     "emit_chunked_reply_deltas",
     "emit_step_event",
     "ensure_langgraph_checkpointer_setup_sync",
+    "find_ledger_write_audit_event",
     "format_sse_frame",
+    "has_audit_event_reversal",
     "open_postgres_checkpointer",
     "prune_expired_background_jobs",
     "prune_expired_checkpoints",
