@@ -1,5 +1,6 @@
 import type { ActionProposalPayload } from "../api/workspace";
 import {
+  adjustmentTypeLabels,
   attendanceLabels,
   displayValue,
   fieldLabels,
@@ -50,11 +51,17 @@ export function LedgerProposalFields({ proposal, edits, disabled, onEdit }: Prop
                     <option key={key} value={key}>{text}</option>
                   ))}
                 </select>
+              ) : field === "adjustment_type" ? (
+                <select value={value} onChange={(event) => onEdit(field, event.target.value)}>
+                  {Object.entries(adjustmentTypeLabels).map(([key, text]) => (
+                    <option key={key} value={key}>{text}</option>
+                  ))}
+                </select>
               ) : (
                 <input
                   value={value}
-                  type={field.endsWith("_hours") ? "number" : "text"}
-                  step={field.endsWith("_hours") ? "0.01" : undefined}
+                  type={field.endsWith("_hours") || field === "delta_amount_cny" ? "number" : "text"}
+                  step={field.endsWith("_hours") || field === "delta_amount_cny" ? "0.01" : undefined}
                   min={field.endsWith("_hours") ? 0 : undefined}
                   placeholder={field.startsWith("actual_clock_") ? "ISO 8601，含时区" : undefined}
                   onChange={(event) => onEdit(
@@ -64,7 +71,11 @@ export function LedgerProposalFields({ proposal, edits, disabled, onEdit }: Prop
                   )}
                 />
               )
-            ) : <strong>{attendanceLabels[value] ?? (value || "空")}</strong>}
+            ) : (
+              <strong>
+                {adjustmentTypeLabels[value] ?? attendanceLabels[value] ?? (value || "空")}
+              </strong>
+            )}
           </label>
         );
       })}

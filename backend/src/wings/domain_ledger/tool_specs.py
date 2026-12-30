@@ -18,6 +18,7 @@ from wings.domain_ledger.internal_read_tools import (
     get_worker_recent_shifts_and_payouts,
     search_workers_read_only,
 )
+from wings.domain_ledger.payout_adjustment import ADJUST_PAYOUT_ITEM_TOOL
 from wings.domain_ledger.shift_correction import CORRECT_SHIFT_RECORD_TOOL
 from wings.domain_ledger.tools import (
     ClientBoundContext,
@@ -422,3 +423,4 @@ def register_domain_ledger_tools(registry: ToolRegistry) -> None:
     for spec in specs:
         registry.register(spec)
     registry.register(CORRECT_SHIFT_RECORD_TOOL)
+    registry.register(ADJUST_PAYOUT_ITEM_TOOL)

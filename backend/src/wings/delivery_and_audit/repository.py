@@ -146,6 +146,7 @@ class DeliveryAuditRepository:
         high_signal_tag: str | None = None,
         known_names: Sequence[str] = (),
         created_at: datetime | None = None,
+        event_id: str | None = None,
     ) -> AuditEventRecord:
         """幂等追加一条已脱敏的不可变审计事件（AuditEvent）。"""
         storage_key = idempotency_key.storage_key
@@ -163,7 +164,7 @@ class DeliveryAuditRepository:
             self._redactor.redact_payload(dict(payload), known_names=known_names),
         )
         now = created_at or datetime.now(tz=UTC)
-        new_id = f"AUD-{uuid.uuid4().hex[:12]}"
+        new_id = (event_id or "").strip() or f"AUD-{uuid.uuid4().hex[:12]}"
 
         stmt = (
             pg_insert(AuditEventRecord)

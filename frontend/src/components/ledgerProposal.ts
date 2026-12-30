@@ -9,6 +9,19 @@ export const fieldLabels: Record<string, string> = {
   reason: "更正原因",
   worker_id: "零工标识",
   shift_record_id: "班次记录",
+  payout_item_id: "结算明细",
+  adjustment_type: "调账类型",
+  delta_amount_cny: "调账差额（元）",
+  deduction_category: "扣款分类",
+};
+
+export const adjustmentTypeLabels: Record<string, string> = {
+  base_pay_supplement: "基础薪资补差",
+  overtime_supplement: "加班费补差",
+  bonus_supplement: "激励/补贴补差",
+  deduction: "合规扣款",
+  deduction_refund: "退回多扣/违规扣款",
+  other_adjustment: "其他调账",
 };
 
 export const attendanceLabels: Record<string, string> = {
@@ -20,6 +33,9 @@ export const flagLabels: Record<string, string> = {
   hours_increase_over_4: "工时增幅超过 4 小时",
   total_hours_over_16: "更正后总工时超过 16 小时",
   backdated_over_7_days: "班次日期距今超过 7 天",
+  amount_over_500: "单笔调账绝对金额超过 ¥500",
+  paid_or_settled_adjustment: "已发薪或已结清记录追加调账",
+  negative_deduction_adjustment: "负向调账/新增扣款",
 };
 
 export type ProposalEdits = Record<string, unknown>;
@@ -35,17 +51,40 @@ export function proposalFlags(
 ): string[] {
   const flags = proposal.high_impact_flags ?? [];
   const fact = proposal.precondition_snapshot?.facts;
-  if (proposal.tool_name !== "correct_shift_record" || !fact) return flags;
-  const args = { ...proposal.arguments, ...edits };
-  const total =
-    scaled(args.approved_hours ?? fact.approved_hours) +
-    scaled(args.overtime_hours ?? fact.overtime_hours);
-  const before = scaled(fact.approved_hours) + scaled(fact.overtime_hours);
-  return [
-    ...flags.filter((flag) => !["hours_increase_over_4", "total_hours_over_16"].includes(flag)),
-    ...(total - before > 400 ? ["hours_increase_over_4"] : []),
-    ...(total > 1600 ? ["total_hours_over_16"] : []),
-  ];
+  if (proposal.tool_name === "correct_shift_record" && fact) {
+    const args = { ...proposal.arguments, ...edits };
+    const total =
+      scaled(args.approved_hours ?? fact.approved_hours) +
+      scaled(args.overtime_hours ?? fact.overtime_hours);
+    const before = scaled(fact.approved_hours) + scaled(fact.overtime_hours);
+    return [
+      ...flags.filter((flag) => !["hours_increase_over_4", "total_hours_over_16"].includes(flag)),
+      ...(total - before > 400 ? ["hours_increase_over_4"] : []),
+      ...(total > 1600 ? ["total_hours_over_16"] : []),
+    ];
+  }
+  if (proposal.tool_name === "adjust_payout_item") {
+    const args = { ...proposal.arguments, ...edits };
+    const deltaCents = scaled(args.delta_amount_cny);
+    const isAppendOnly =
+      fact?.write_mode === "append_only" ||
+      fact?.payout_status === "paid" ||
+      fact?.batch_status === "settled";
+    return [
+      ...flags.filter(
+        (flag) =>
+          ![
+            "amount_over_500",
+            "paid_or_settled_adjustment",
+            "negative_deduction_adjustment",
+          ].includes(flag),
+      ),
+      ...(Math.abs(deltaCents) > 50000 ? ["amount_over_500"] : []),
+      ...(isAppendOnly ? ["paid_or_settled_adjustment"] : []),
+      ...(deltaCents < 0 ? ["negative_deduction_adjustment"] : []),
+    ];
+  }
+  return flags;
 }
 
 export function payoutPreview(proposal: ActionProposalPayload, edits: ProposalEdits): string | null {

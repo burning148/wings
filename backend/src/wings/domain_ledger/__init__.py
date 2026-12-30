@@ -39,6 +39,7 @@ from wings.domain_ledger.models import (
     Worker,
 )
 from wings.domain_ledger.org_catalog import SqlOrgCatalogReader
+from wings.domain_ledger.payout_adjustment import ADJUST_PAYOUT_ITEM_TOOL
 from wings.domain_ledger.sandbox_seed import (
     ANCHOR_DATE,
     ANCHOR_NOW,
@@ -66,6 +67,7 @@ from wings.domain_ledger.tools import (
 )
 
 __all__ = [
+    "ADJUST_PAYOUT_ITEM_TOOL",
     "ANCHOR_DATE",
     "ANCHOR_NOW",
     "DEMO_SCENARIOS",

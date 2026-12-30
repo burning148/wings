@@ -495,3 +495,305 @@ async def test_shift_preflight_denies_invalid_and_settled_records(
     assert verdict.decision == PolicyDecision.DENY
     assert expected_reason in verdict.reason
     assert result is None
+
+
+async def test_payout_adjustment_preflight_in_place_and_append_only_contracts(
+    seeded_session: AsyncSession,
+) -> None:
+    """验证结算明细调账预检红线、未结清重算与已发薪/已结清追加式账本契约。"""
+    gate = build_default_policy_gate()
+    staff_ctx = ToolExecutionContext(
+        trust_scope=CallerTrustScope.INTERNAL_STAFF,
+        staff_account_id="STAFF-TEST",
+        actor_role=ActorRole.OPERATOR,
+        data_scope=DataScope.all_access(),
+        as_of=FIXED_AS_OF,
+    )
+
+    # 1. 禁止直接传入 net_amount_cny / gross_amount_cny
+    denied_net, _ = await gate.invoke(
+        tool_name="adjust_payout_item",
+        ctx=staff_ctx,
+        session=seeded_session,
+        raw_arguments={
+            "payout_item_id": "PO-20260414-101",
+            "worker_id": "WK-SZ-001",
+            "adjustment_type": "base_pay_supplement",
+            "delta_amount_cny": "50.00",
+            "net_amount_cny": "258.00",
+            "reason": "试图直接传净额",
+        },
+    )
+    assert denied_net.decision is PolicyDecision.DENY
+
+    # 2. 零额、超 ¥5,000、调后净额为负硬拒绝
+    for bad_args, expected in (
+        (
+            {
+                "payout_item_id": "PO-20260414-101",
+                "worker_id": "WK-SZ-001",
+                "adjustment_type": "base_pay_supplement",
+                "delta_amount_cny": "0.00",
+                "reason": "零额测试",
+            },
+            "参数无效",
+        ),
+        (
+            {
+                "payout_item_id": "PO-20260414-101",
+                "worker_id": "WK-SZ-001",
+                "adjustment_type": "base_pay_supplement",
+                "delta_amount_cny": "5000.01",
+                "reason": "超额测试",
+            },
+            "超过 ¥5,000 上限",
+        ),
+        (
+            {
+                "payout_item_id": "PO-20260414-101",
+                "worker_id": "WK-SZ-001",
+                "adjustment_type": "deduction",
+                "delta_amount_cny": "-300.00",
+                "reason": "负净额测试",
+            },
+            "不能为负",
+        ),
+    ):
+        verdict, _ = await gate.invoke(
+            tool_name="adjust_payout_item",
+            ctx=staff_ctx,
+            session=seeded_session,
+            raw_arguments=bad_args,
+        )
+        assert verdict.decision is PolicyDecision.DENY
+        assert expected in verdict.reason
+
+    # 3. 绑定零工的系统流水线可提出低额未结清调账提案（标准权限、零高影响）
+    pipeline_verdict, res = await gate.invoke(
+        tool_name="adjust_payout_item",
+        ctx=ToolExecutionContext(
+            trust_scope=CallerTrustScope.SYSTEM_PIPELINE,
+            worker_id="WK-SZ-001",
+            work_item_type="Ticket",
+            work_item_id="TKT-TEST-ADJ",
+            as_of=FIXED_AS_OF,
+        ),
+        session=seeded_session,
+        raw_arguments={
+            "payout_item_id": "PO-20260414-101",
+            "worker_id": "WK-OTHER",
+            "adjustment_type": "overtime_supplement",
+            "delta_amount_cny": "104.00",
+            "reason": "补发加班费",
+        },
+    )
+    assert res is None
+    assert pipeline_verdict.decision is PolicyDecision.REQUIRE_APPROVAL
+    assert pipeline_verdict.proposal is not None
+    assert pipeline_verdict.proposal.arguments["worker_id"] == "WK-SZ-001"
+    assert pipeline_verdict.proposal.high_impact_flags == ()
+    assert pipeline_verdict.proposal.required_permission == "approval:ticket:standard"
+    assert pipeline_verdict.proposal.preview["write_mode"] == "in_place"
+    assert pipeline_verdict.proposal.preview["projected_net_amount_cny"] == "312.00"
+
+    # 4. 已发薪/已结清明细自动走 append_only 并触发高影响与台账写权限
+    paid_verdict, _ = await gate.invoke(
+        tool_name="adjust_payout_item",
+        ctx=staff_ctx,
+        session=seeded_session,
+        raw_arguments={
+            "payout_item_id": "PO-20260414-001",
+            "worker_id": "WK-SH-001",
+            "adjustment_type": "overtime_supplement",
+            "delta_amount_cny": "600.00",
+            "reason": "补发已结清周期加班差额",
+        },
+    )
+    assert paid_verdict.decision is PolicyDecision.REQUIRE_APPROVAL
+    assert paid_verdict.proposal is not None
+    assert set(paid_verdict.proposal.high_impact_flags) == {
+        "amount_over_500",
+        "paid_or_settled_adjustment",
+    }
+    assert paid_verdict.proposal.required_permission == "approval:ledger:write"
+    assert paid_verdict.proposal.preview["write_mode"] == "append_only"
+    assert paid_verdict.proposal.preview["projected_net_amount_cny"] == "1272.00"
+
+    # 5. 外部域默认零写权限拒绝
+    for ext_scope in (CallerTrustScope.EXTERNAL_WORKER, CallerTrustScope.EXTERNAL_CLIENT):
+        ext_verdict, _ = await gate.invoke(
+            tool_name="adjust_payout_item",
+            ctx=ToolExecutionContext(trust_scope=ext_scope, worker_id="WK-SZ-001"),
+            session=seeded_session,
+            raw_arguments={
+                "payout_item_id": "PO-20260414-101",
+                "adjustment_type": "base_pay_supplement",
+                "delta_amount_cny": "20.00",
+                "reason": "越权写入",
+            },
+        )
+        assert ext_verdict.decision is PolicyDecision.DENY
+
+
+async def test_payout_adjustment_execution_in_place_append_only_conflict_and_idempotency(
+    seeded_session: AsyncSession,
+) -> None:
+    """在真实 PG 事务中验证原地重算、追加保护、审计锚定、改参升档、冲突与幂等。"""
+    from wings.delivery_and_audit.models import AuditEventRecord
+    from wings.domain_ledger.models import LedgerAdjustment, PayoutItem
+    from wings.shared import AuthorizationError, IdempotencyConflictError, PermissionCode
+
+    gate = build_default_policy_gate()
+    staff_full = ToolExecutionContext(
+        trust_scope=CallerTrustScope.INTERNAL_STAFF,
+        staff_account_id="STAFF-OP",
+        actor_role=ActorRole.OPERATOR,
+        staff_permissions=frozenset(
+            {
+                PermissionCode.LEDGER_READ.value,
+                PermissionCode.APPROVAL_TICKET_STANDARD.value,
+                PermissionCode.APPROVAL_LEDGER_WRITE.value,
+            }
+        ),
+        data_scope=DataScope.all_access(),
+        as_of=FIXED_AS_OF,
+    )
+    staff_standard_only = ToolExecutionContext(
+        trust_scope=CallerTrustScope.INTERNAL_STAFF,
+        staff_account_id="STAFF-STD",
+        actor_role=ActorRole.OPERATOR,
+        staff_permissions=frozenset(
+            {
+                PermissionCode.LEDGER_READ.value,
+                PermissionCode.APPROVAL_TICKET_STANDARD.value,
+            }
+        ),
+        data_scope=DataScope.all_access(),
+        as_of=FIXED_AS_OF,
+    )
+
+    # A. 未结清明细原地重算 + 版本递增 + 重复执行幂等
+    v_in_place, _ = await gate.invoke(
+        tool_name="adjust_payout_item",
+        ctx=staff_full,
+        session=seeded_session,
+        raw_arguments={
+            "payout_item_id": "PO-20260414-101",
+            "worker_id": "WK-SZ-001",
+            "adjustment_type": "overtime_supplement",
+            "delta_amount_cny": "104.00",
+            "reason": "漏计加班补差",
+        },
+    )
+    prop = v_in_place.proposal
+    assert prop is not None
+    # 改参越过 ¥500 时，仅持标准权限会被动态拒执
+    with pytest.raises(AuthorizationError):
+        async with seeded_session.begin_nested():
+            await gate.execute_approved(
+                tool_name="adjust_payout_item",
+                ctx=staff_standard_only,
+                session=seeded_session,
+                original_arguments=prop.arguments,
+                edited_fields={"delta_amount_cny": "600.00"},
+                proposal_id=prop.proposal_id,
+                precondition_snapshot=prop.precondition_snapshot,
+                decision_note="改参超阈值",
+            )
+    # 改参越过 ¥500 且未填审批说明会被拒执
+    with pytest.raises(DomainValidationError):
+        async with seeded_session.begin_nested():
+            await gate.execute_approved(
+                tool_name="adjust_payout_item",
+                ctx=staff_full,
+                session=seeded_session,
+                original_arguments=prop.arguments,
+                edited_fields={"delta_amount_cny": "600.00"},
+                proposal_id=prop.proposal_id,
+                precondition_snapshot=prop.precondition_snapshot,
+                decision_note="   ",
+            )
+
+    # 正常原地执行（208.00 + 104.00 = 312.00）
+    async with seeded_session.begin_nested():
+        exec_res, _ = await gate.execute_approved(
+            tool_name="adjust_payout_item",
+            ctx=staff_full,
+            session=seeded_session,
+            original_arguments=prop.arguments,
+            proposal_id=prop.proposal_id,
+            precondition_snapshot=prop.precondition_snapshot,
+        )
+    assert exec_res.data["write_mode"] == "in_place"
+    assert exec_res.data["net_amount_cny"] == "312.00"
+    assert exec_res.data["version"] == 2
+
+    # 重复执行幂等返回，不二次累加
+    async with seeded_session.begin_nested():
+        replay_res, _ = await gate.execute_approved(
+            tool_name="adjust_payout_item",
+            ctx=staff_full,
+            session=seeded_session,
+            original_arguments=prop.arguments,
+            proposal_id=prop.proposal_id,
+            precondition_snapshot=prop.precondition_snapshot,
+        )
+    assert replay_res.data["version"] == 2
+    refreshed = await seeded_session.get(PayoutItem, "PO-20260414-101")
+    assert refreshed is not None
+    assert refreshed.net_amount_cny == Decimal("312.00")
+    assert refreshed.version == 2
+
+    # 用旧版本快照发起新提案必须触发并发版本冲突
+    with pytest.raises(IdempotencyConflictError):
+        async with seeded_session.begin_nested():
+            await gate.execute_approved(
+                tool_name="adjust_payout_item",
+                ctx=staff_full,
+                session=seeded_session,
+                original_arguments=prop.arguments,
+                proposal_id="PROP-STALE-VERSION",
+                precondition_snapshot=prop.precondition_snapshot,
+            )
+
+    # B. 已发薪明细追加不可变 LedgerAdjustment，原行金额与版本硬保护，且 audit_event_id 精确锚定
+    v_paid, _ = await gate.invoke(
+        tool_name="adjust_payout_item",
+        ctx=staff_full,
+        session=seeded_session,
+        raw_arguments={
+            "payout_item_id": "PO-20260414-001",
+            "worker_id": "WK-SH-001",
+            "adjustment_type": "base_pay_supplement",
+            "delta_amount_cny": "120.00",
+            "reason": "已发薪周期补发基础薪资差额",
+        },
+    )
+    paid_prop = v_paid.proposal
+    assert paid_prop is not None
+    async with seeded_session.begin_nested():
+        paid_exec, _ = await gate.execute_approved(
+            tool_name="adjust_payout_item",
+            ctx=staff_full,
+            session=seeded_session,
+            original_arguments=paid_prop.arguments,
+            proposal_id=paid_prop.proposal_id,
+            precondition_snapshot=paid_prop.precondition_snapshot,
+            decision_note="复核原始考勤后确认补差",
+        )
+    adj_id = paid_exec.data["adjustment_id"]
+    paid_row = await seeded_session.get(PayoutItem, "PO-20260414-001")
+    assert paid_row is not None
+    assert paid_row.net_amount_cny == Decimal("672.00")
+    assert paid_row.version == 1
+
+    adj_row = await seeded_session.get(LedgerAdjustment, adj_id)
+    assert adj_row is not None
+    assert adj_row.delta_amount_cny == Decimal("120.00")
+    assert adj_row.proposal_id == paid_prop.proposal_id
+    assert adj_row.audit_event_id is not None
+    audit_row = await seeded_session.get(AuditEventRecord, adj_row.audit_event_id)
+    assert audit_row is not None
+    assert audit_row.event_type == "ledger_write_executed"
+    assert audit_row.payload["adjustment_id"] == adj_id
+    assert audit_row.payload["proposal_id"] == paid_prop.proposal_id

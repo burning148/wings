@@ -96,6 +96,7 @@ class ToolExecutionContext:
     as_of: datetime | None = None
     approval_request_id: str | None = None
     proposal_id: str | None = None
+    audit_event_id: str | None = None
     initiated_by_actor_type: str | None = None
     initiated_by_actor_id: str | None = None
 

@@ -537,7 +537,12 @@ class ToolPolicyGate:
         if outcome.high_impact_flags and not (decision_note or "").strip():
             raise DomainValidationError("请填写高影响动作的审批说明")
 
-        result = await spec.handler(replace(ctx, proposal_id=proposal_id), session, validated)
+        planned_audit_id = f"AUD-{uuid.uuid4().hex[:12]}"
+        result = await spec.handler(
+            replace(ctx, proposal_id=proposal_id, audit_event_id=planned_audit_id),
+            session,
+            validated,
+        )
         change = result.ledger_change
         if not result.ok or change is None:
             raise DomainValidationError(result.error_message or "台账写入执行失败")
@@ -548,6 +553,7 @@ class ToolPolicyGate:
         }
         receipt = await self._audit.append_audit_event(
             session,
+            event_id=planned_audit_id,
             entity_type=current.entity_type,
             entity_id=current.entity_id,
             turn_no=ctx.turn_no,
