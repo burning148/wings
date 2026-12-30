@@ -6,17 +6,21 @@ import hashlib
 import json
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import replace
 from typing import Any
 
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from wings.delivery_and_audit import DeliveryAuditRepository
 from wings.platform.agent_runtime.tool_registry import ToolRegistry, ToolSpec
 from wings.platform.agent_runtime.types import (
     ActionProposalPayload,
     CallerTrustScope,
     PolicyDecision,
     PolicyVerdict,
+    PreconditionSnapshot,
+    PreflightOutcome,
     ToolExecutionContext,
     ToolInvocationResult,
     ToolRiskTier,
@@ -24,8 +28,12 @@ from wings.platform.agent_runtime.types import (
 )
 from wings.shared import (
     ActorRole,
+    ActorType,
     AuthorizationError,
+    DomainValidationError,
+    IdempotencyConflictError,
     IdempotencyKey,
+    PiiRedactor,
     RiskLevel,
     resolve_required_permission_for_risk,
 )
@@ -102,6 +110,7 @@ class ToolPolicyGate:
     ) -> None:
         self._registry = registry
         self._on_access_denied = on_access_denied
+        self._audit = DeliveryAuditRepository()
 
     async def _emit_access_denied(
         self,
@@ -153,7 +162,11 @@ class ToolPolicyGate:
                     required_permission=spec.required_permission,
                 )
 
-        if spec.requires_data_scope_check and ctx.data_scope is not None:
+        if (
+            spec.preflight_evaluator is None
+            and spec.requires_data_scope_check
+            and ctx.data_scope is not None
+        ):
             target_client_id, target_site_id = _extract_target_scope(
                 ctx, validated_args, raw_arguments
             )
@@ -195,6 +208,15 @@ class ToolPolicyGate:
         access_denial = self._check_staff_permission_and_scope(spec, ctx, validated_args)
         if access_denial is not None:
             return access_denial
+
+        if spec.preflight_evaluator is not None:
+            required_role, required_permission = self._resolve_required_approval(spec)
+            return PolicyVerdict(
+                decision=PolicyDecision.REQUIRE_APPROVAL,
+                reason="受控台账写入必须通过预检与人工审批",
+                required_role=required_role,
+                required_permission=required_permission,
+            )
 
         if spec.side_effect == ToolSideEffect.READ_ONLY:
             return PolicyVerdict(
@@ -281,7 +303,18 @@ class ToolPolicyGate:
             )
             return pre_denial, None
 
-        validated = self._registry.bind_and_validate_arguments(spec, ctx, raw_arguments)
+        try:
+            validated = self._registry.bind_and_validate_arguments(spec, ctx, raw_arguments)
+        except DomainValidationError:
+            if spec.preflight_evaluator is None:
+                raise
+            reason = f"工具 {spec.name} 的参数无效"
+            await self._emit_access_denied(session, ctx, spec, reason, None)
+            return PolicyVerdict(PolicyDecision.DENY, reason), None
+
+        if spec.preflight_evaluator is not None:
+            return await self._propose_ledger_write(spec, ctx, session, validated), None
+
         verdict = self.evaluate(spec, ctx, validated)
         if verdict.decision == PolicyDecision.DENY:
             await self._emit_access_denied(
@@ -302,6 +335,9 @@ class ToolPolicyGate:
         session: AsyncSession,
         original_arguments: Mapping[str, Any],
         edited_fields: Mapping[str, Any] | None = None,
+        proposal_id: str | None = None,
+        precondition_snapshot: PreconditionSnapshot | None = None,
+        decision_note: str | None = None,
     ) -> tuple[ToolInvocationResult, dict[str, Any]]:
         """校验审批权限与数据域，重新校验可编辑覆写字段并在调用方会话上执行写操作。"""
         spec = self._registry.get(tool_name)
@@ -314,6 +350,29 @@ class ToolPolicyGate:
                 reason,
                 details={"tool_name": spec.name, "trust_scope": ctx.trust_scope.value},
             )
+        if spec.preflight_evaluator is not None:
+            try:
+                return await self._execute_ledger_write(
+                    spec,
+                    ctx,
+                    session,
+                    original_arguments,
+                    edited_fields or {},
+                    proposal_id,
+                    precondition_snapshot,
+                    decision_note,
+                )
+            except (AuthorizationError, DomainValidationError, IdempotencyConflictError) as exc:
+                permission = exc.details.get("required_permission")
+                await self._emit_access_denied(
+                    session,
+                    ctx,
+                    spec,
+                    exc.message,
+                    permission if isinstance(permission, str) else None,
+                )
+                raise
+
         _, required_approval_perm = self._resolve_required_approval(spec)
         enforce_perm = (
             ctx.staff_permissions is not None
@@ -357,3 +416,174 @@ class ToolPolicyGate:
         )
         result = await spec.handler(ctx, session, validated)
         return result, validated.model_dump(mode="json")
+
+    def _check_ledger_scope(
+        self, ctx: ToolExecutionContext, snapshot: PreconditionSnapshot
+    ) -> None:
+        """校验锁定目标的实际数据域。"""
+        if ctx.trust_scope is not CallerTrustScope.INTERNAL_STAFF:
+            return
+        if (
+            ctx.data_scope is None
+            or ctx.data_scope.is_empty
+            or (not snapshot.target_scopes and not ctx.data_scope.is_all)
+            or any(
+                not ctx.data_scope.covers(target.client_id, target.site_id)
+                for target in snapshot.target_scopes
+            )
+        ):
+            raise AuthorizationError("当前数据域范围未覆盖台账目标")
+
+    async def _propose_ledger_write(
+        self, spec: ToolSpec, ctx: ToolExecutionContext, session: AsyncSession, args: BaseModel
+    ) -> PolicyVerdict:
+        """只读预检通过时生成带固定身份的拟议动作。"""
+        assert spec.preflight_evaluator is not None
+        outcome = await spec.preflight_evaluator(ctx, session, args)
+        try:
+            snapshot = self._require_preflight(outcome)
+            self._check_ledger_scope(ctx, snapshot)
+        except (AuthorizationError, DomainValidationError) as exc:
+            await self._emit_access_denied(
+                session, ctx, spec, exc.message, outcome.required_permission
+            )
+            return PolicyVerdict(PolicyDecision.DENY, exc.message)
+        role, default_permission = self._resolve_required_approval(spec)
+        permission = outcome.required_permission or default_permission
+        proposal_id = f"PROP-{uuid.uuid4().hex}"
+        arguments = args.model_dump(mode="json", exclude_unset=True)
+        reason = arguments.get("reason")
+        if isinstance(reason, str):
+            arguments["reason"] = PiiRedactor().redact_text(reason, known_names=ctx.known_names)
+        proposal = ActionProposalPayload(
+            proposal_id=proposal_id,
+            tool_name=spec.name,
+            action_type=spec.name,
+            title=spec.action_title or spec.name,
+            description=spec.description,
+            arguments=arguments,
+            editable_fields=tuple(sorted(spec.editable_fields)),
+            required_role=role,
+            required_permission=permission,
+            continue_reasoning_after_approval=spec.continue_reasoning_after_approval,
+            idempotency_key=self._ledger_execution_key(proposal_id).storage_key,
+            high_impact_flags=outcome.high_impact_flags,
+            precondition_snapshot=snapshot,
+            preview=outcome.preview,
+        )
+        return PolicyVerdict(
+            PolicyDecision.REQUIRE_APPROVAL, "受控台账写入待人工审批", role, permission, proposal
+        )
+
+    @staticmethod
+    def _require_preflight(outcome: PreflightOutcome) -> PreconditionSnapshot:
+        if (
+            outcome.decision != PolicyDecision.REQUIRE_APPROVAL
+            or outcome.precondition_snapshot is None
+        ):
+            raise DomainValidationError(outcome.denial_reason or "台账动作未通过预检")
+        return outcome.precondition_snapshot
+
+    @staticmethod
+    def _ledger_execution_key(proposal_id: str) -> IdempotencyKey:
+        return IdempotencyKey("ActionProposal", proposal_id, 0, "ledger_write")
+
+    async def _execute_ledger_write(
+        self,
+        spec: ToolSpec,
+        ctx: ToolExecutionContext,
+        session: AsyncSession,
+        original_arguments: Mapping[str, Any],
+        edited_fields: Mapping[str, Any],
+        proposal_id: str | None,
+        snapshot: PreconditionSnapshot | None,
+        decision_note: str | None,
+    ) -> tuple[ToolInvocationResult, dict[str, Any]]:
+        """在同一交易内锁行、复核、写入台账与追加执行凭据。"""
+        assert spec.preflight_evaluator is not None and spec.lock_target is not None
+        if not session.in_transaction() or not proposal_id or snapshot is None:
+            raise DomainValidationError("台账审批需要拟议动作、预检快照和调用方事务")
+        if not ctx.staff_account_id:
+            raise AuthorizationError("台账审批需要员工账号")
+        self._check_ledger_scope(ctx, snapshot)
+        validated = self._registry.validate_edited_arguments(
+            spec, original_arguments, edited_fields
+        )
+        final_args = validated.model_dump(mode="json", exclude_unset=True)
+        current_version = await spec.lock_target(ctx, session, validated)
+        key = self._ledger_execution_key(proposal_id)
+        receipt = await self._audit.find_audit_event_by_idempotency_key(session, key)
+        if receipt is not None:
+            if (
+                receipt.entity_type != snapshot.entity_type
+                or receipt.entity_id != snapshot.entity_id
+                or receipt.payload.get("tool_name") != spec.name
+            ):
+                raise IdempotencyConflictError("拟议动作已由另一台账目标执行")
+            permission = receipt.payload.get("required_permission")
+            if permission not in ctx.resolve_effective_permissions():
+                raise AuthorizationError("缺少此台账审批所需权限")
+            return ToolInvocationResult.model_validate(
+                receipt.payload["execution_result"]
+            ), final_args
+        if current_version != snapshot.expected_version:
+            raise IdempotencyConflictError("台账记录有更新，请刷新并重新核查")
+
+        outcome = await spec.preflight_evaluator(ctx, session, validated)
+        current = self._require_preflight(outcome)
+        if (current.entity_type, current.entity_id) != (snapshot.entity_type, snapshot.entity_id):
+            raise IdempotencyConflictError("台账目标已变化，请刷新并重新核查")
+        self._check_ledger_scope(ctx, current)
+        _, default_permission = self._resolve_required_approval(spec)
+        permission = outcome.required_permission or default_permission
+        if permission not in ctx.resolve_effective_permissions():
+            raise AuthorizationError(
+                "缺少此台账审批所需权限", details={"required_permission": permission}
+            )
+        if outcome.high_impact_flags and not (decision_note or "").strip():
+            raise DomainValidationError("请填写高影响动作的审批说明")
+
+        result = await spec.handler(replace(ctx, proposal_id=proposal_id), session, validated)
+        change = result.ledger_change
+        if not result.ok or change is None:
+            raise DomainValidationError(result.error_message or "台账写入执行失败")
+        diff = {
+            key: {"before": change.before.get(key), "after": change.after.get(key)}
+            for key in change.before.keys() | change.after.keys()
+            if change.before.get(key) != change.after.get(key)
+        }
+        await self._audit.append_audit_event(
+            session,
+            entity_type=current.entity_type,
+            entity_id=current.entity_id,
+            turn_no=ctx.turn_no,
+            event_type="ledger_write_executed",
+            actor_type=ActorType.INTERNAL_STAFF,
+            actor_id=ctx.staff_account_id,
+            actor_role=ctx.resolve_actor_role_label(),
+            known_names=ctx.known_names,
+            idempotency_key=key,
+            payload={
+                "proposal_id": proposal_id,
+                "tool_name": spec.name,
+                "staff_account_id": ctx.staff_account_id,
+                "approval_request_id": ctx.approval_request_id,
+                "source_work_item_type": ctx.work_item_type,
+                "source_work_item_id": ctx.work_item_id,
+                "source_thread_id": ctx.thread_id,
+                "edited_by_human": bool(edited_fields),
+                "edited_fields": sorted(edited_fields),
+                "decision_note": decision_note,
+                "reason": final_args.get("reason"),
+                "high_impact_flags": list(outcome.high_impact_flags),
+                "required_permission": permission,
+                "field_diff": diff,
+                "delta_hours": change.delta_hours,
+                "delta_amount_cny": change.delta_amount_cny,
+                "adjustment_id": change.adjustment_id,
+                "reversal_of_audit_event_id": change.reversal_of_audit_event_id,
+                "reversal_of_adjustment_id": change.reversal_of_adjustment_id,
+                "execution_result": result.model_dump(mode="json"),
+            },
+        )
+        return result, final_args

@@ -111,8 +111,40 @@ def _build_citations_from_tool_outputs(
     return citations
 
 
+def _shift_correction_proposal(
+    invocation: ProviderInvocation,
+    text: str,
+    *,
+    worker_bound: bool,
+) -> ScriptedResponse | None:
+    """在确定性演示模式中根据显式班次和工时生成考勤更正提案。"""
+    if not any(tool.name == "correct_shift_record" for tool in invocation.tools):
+        return None
+    shift = re.search(r"\bSH-\d{8}-\d+\b", text)
+    hours = re.search(r"核定工时(?:更正)?(?:为|至)\s*(\d+(?:\.\d{1,2})?)\s*小时", text)
+    worker = re.search(r"\bWK-[A-Z]{2}-\d+\b", text)
+    if shift is None or hours is None or (not worker_bound and worker is None):
+        return None
+    args = {
+        "shift_record_id": shift[0],
+        "approved_hours": hours[1],
+        "reason": "核对班次后申请更正核定工时",
+    }
+    if not worker_bound and worker is not None:
+        args["worker_id"] = worker[0]
+    return ScriptedResponse(
+        content="",
+        tool_calls=[ToolCall(id="call_correct_shift", name="correct_shift_record", arguments=args)],
+        usage=TokenUsage(input_tokens=120, output_tokens=35),
+    )
+
+
 def _handle_ticket_invocation(invocation: ProviderInvocation) -> ScriptedResponse:
     full_text, body = _extract_user_context(invocation)
+    if not any(msg.role == "tool" for msg in invocation.messages):
+        proposal = _shift_correction_proposal(invocation, body, worker_bound=True)
+        if proposal is not None:
+            return proposal
     tool_outputs = _collect_tool_outputs(invocation)
     city_code = _parse_context_field(full_text, "city_code")
     prescreen_floor_raw = _parse_context_field(full_text, "prescreen_risk_floor") or "low"
@@ -569,6 +601,10 @@ def _handle_copilot_invocation(invocation: ProviderInvocation) -> ScriptedRespon
         full_text,
     )
     user_query = latest_user.split("\n\n", 1)[-1].strip() if "\n\n" in latest_user else latest_user
+    if not any(msg.role == "tool" for msg in invocation.messages):
+        proposal = _shift_correction_proposal(invocation, user_query, worker_bound=False)
+        if proposal is not None:
+            return proposal
     tool_outputs = _collect_tool_outputs(invocation)
     mode_hint = _parse_context_field(full_text, "mode_hint") or "factual_lookup"
     preinjected_rules = _parse_preinjected_rules(full_text)

@@ -2167,3 +2167,39 @@
     white-space: nowrap;
   }
 }
+
+.ws-ledger-proposal {
+  min-width: 0;
+  display: grid;
+  gap: 0.5rem;
+  border: 1px solid var(--ws-border, #d4dadf);
+  border-radius: 0.5rem;
+  padding: 0.75rem;
+  margin: 0.5rem 0;
+}
+
+.ws-ledger-field {
+  min-width: 0;
+  display: grid;
+  gap: 0.25rem;
+  margin: 0.35rem 0;
+}
+
+.ws-ledger-field input,
+.ws-ledger-field select,
+.ws-ledger-field textarea {
+  width: 100%;
+  min-width: 0;
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  border: 1px solid var(--ws-border, #d4dadf);
+  border-radius: 0.35rem;
+  padding: 0.4rem 0.5rem;
+}
+
+.ws-ledger-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}

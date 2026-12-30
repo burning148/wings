@@ -34,7 +34,7 @@ from wings.delivery_and_audit import (
     compute_edit_diff,
     compute_failure_mode_key,
 )
-from wings.domain_ledger import Ticket, reset_sandbox_ledger
+from wings.domain_ledger import ShiftRecord, Ticket, reset_sandbox_ledger
 from wings.model_gateway import (
     FakeLLMProviderAdapter,
     ProviderName,
@@ -1108,3 +1108,200 @@ async def test_compliance_review_manual_actions_redact_client_worker_known_names
             assert len(audits) >= 1
             for aud in audits:
                 assert "林清河" not in json.dumps(aud.payload, ensure_ascii=False)
+
+
+def _script_shift_proposal(*, worker_id: str | None = None) -> ScriptedResponse:
+    arguments = {
+        "shift_record_id": "SH-20260412-101",
+        "approved_hours": "5.00",
+        "reason": "核对班次记录后补录",
+    }
+    if worker_id is not None:
+        arguments["worker_id"] = worker_id
+    return ScriptedResponse(
+        content="",
+        tool_calls=[ToolCall(id="correct-shift", name="correct_shift_record", arguments=arguments)],
+        usage=TokenUsage(input_tokens=80, output_tokens=40),
+    )
+
+
+async def test_ticket_approval_executes_shift_correction_in_one_postgres_transaction(
+    eval_db: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    db_url, session_factory = eval_db
+    fake = FakeLLMProviderAdapter(
+        provider_name=ProviderName.DOUBAO_ARK,
+        script=[
+            _script_shift_proposal(),
+            ScriptedResponse(
+                content=json.dumps(
+                    {
+                        "intent": "attendance_correction",
+                        "risk_level": "medium",
+                        "summary": "已核对排班与实际工时",
+                        "proposed_reply": (
+                            "您好，已核查夜班的考勤记录，核定工时将按已确认的记录更正。"
+                        ),
+                    },
+                    ensure_ascii=False,
+                ),
+                usage=TokenUsage(input_tokens=80, output_tokens=40),
+            ),
+        ],
+    )
+    app = _make_test_app(db_url=db_url, fake_adapter=fake)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        await _login_staff(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
+        event = await client.post(
+            "/api/v1/events/ticket-messages",
+            json={
+                "event_id": f"evt-shift-{uuid.uuid4().hex[:8]}",
+                "worker_code": "WK-SZ-001",
+                "site_code": "SZ-BAOAN-01",
+                "content": "请核查我4月12日夜班下班缺卡，系统今天仍显示核定工时为零。",
+                "occurred_at": "2026-04-15T10:15:00Z",
+                "execution": "sync",
+            },
+        )
+        assert event.status_code == 200, event.text
+        data = event.json()
+        assert data["status"] == "pending_approval"
+        detail = await client.get(f"/api/v1/workspace/threads/tkt-{data['ticket_id']}")
+        assert detail.status_code == 200, detail.text
+        draft = detail.json()["draft"]
+        assert draft["content"] == "您好，已核查夜班的考勤记录，核定工时将按已确认的记录更正。"
+        (proposal,) = draft["action_proposals"]
+        assert proposal["preview"]["suggested_payout_delta_cny"] == "130.00"
+        assert "hours_increase_over_4" in proposal["high_impact_flags"]
+        proposal_id = proposal["proposal_id"]
+        url = f"/api/v1/approvals/{data['approval_request_id']}/actions"
+
+        denied = await client.post(
+            url,
+            json={
+                "action": "approve",
+                "action_edits": {proposal_id: {"approved_hours": "6.00"}},
+            },
+        )
+        assert denied.status_code == 422, denied.text
+        async with session_factory() as session:
+            shift = await session.get(ShiftRecord, "SH-20260412-101")
+            approval = await session.get(ApprovalRequest, data["approval_request_id"])
+            assert shift is not None and shift.version == 1
+            assert approval is not None and approval.status == "pending"
+            assert not (await session.scalars(select(OutboundMessageRecord))).all()
+            assert not (
+                await session.scalars(
+                    select(AuditEventRecord).where(
+                        AuditEventRecord.event_type == "ledger_write_executed"
+                    )
+                )
+            ).all()
+
+        approved = await client.post(
+            url,
+            json={
+                "action": "approve",
+                "decision_note": "复核夜班门岗签到记录",
+                "action_edits": {proposal_id: {"approved_hours": "6.00"}},
+            },
+        )
+        assert approved.status_code == 200, approved.text
+        assert approved.json()["outbound_content"].startswith("【由 AI 智能助手生成】")
+        assert (await client.post(url, json={"action": "approve"})).status_code == 409
+
+    async with session_factory() as session:
+        shift = await session.get(ShiftRecord, "SH-20260412-101")
+        approval = await session.get(ApprovalRequest, data["approval_request_id"])
+        ticket = await session.get(Ticket, data["ticket_id"])
+        assert shift is not None and shift.version == 2 and str(shift.approved_hours) == "6.00"
+        assert approval is not None and approval.status == "approved"
+        assert ticket is not None and ticket.status == "resolved"
+        events = (
+            await session.scalars(
+                select(AuditEventRecord).where(
+                    AuditEventRecord.event_type.in_(["ledger_write_executed", "approval_approved"])
+                )
+            )
+        ).all()
+        assert {audit.event_type for audit in events} == {
+            "ledger_write_executed",
+            "approval_approved",
+        }
+        assert len(events) == 2
+        ledger = next(audit for audit in events if audit.event_type == "ledger_write_executed")
+        assert ledger.entity_id == shift.id
+        assert ledger.actor_id == approval.decided_by_staff_id
+        assert ledger.payload["source_work_item_id"] == data["ticket_id"]
+        assert ledger.payload["proposal_id"] == proposal_id
+        assert ledger.payload["edited_by_human"] is True
+        assert ledger.payload["field_diff"]["approved_hours"] == {"before": "0.00", "after": "6.00"}
+        assert ledger.payload["delta_amount_cny"] == "156.00"
+
+
+async def test_copilot_confirms_rejects_and_cancels_persisted_shift_actions(
+    eval_db: tuple[str, async_sessionmaker[AsyncSession]],
+) -> None:
+    db_url, session_factory = eval_db
+    fake = FakeLLMProviderAdapter(
+        provider_name=ProviderName.DOUBAO_ARK,
+        script=[_script_shift_proposal(worker_id="WK-SZ-001") for _ in range(4)],
+    )
+    app = _make_test_app(db_url=db_url, fake_adapter=fake)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        await _login_staff(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
+        thread = await client.post("/api/v1/workspace/threads", json={"title": "复核夜班工时"})
+        assert thread.status_code == 201, thread.text
+        thread_id = thread.json()["id"]
+        content = {"content": "请更正4月12日夜班工时"}
+        action_urls: list[str] = []
+        for _ in range(4):
+            message = await client.post(
+                f"/api/v1/workspace/copilot/{thread_id}/messages", json=content
+            )
+            assert message.status_code == 200, message.text
+            card = message.json()["thread"]["messages"][-1]["action_confirm"]
+            assert card["status"] == "pending"
+            assert card["proposal"]["preview"]["suggested_payout_delta_cny"] == "130.00"
+            action_urls.append(f"/api/v1/workspace/threads/{thread_id}/confirm-action/{card['id']}")
+
+        for url, action, status in zip(
+            action_urls[:2], ("reject", "cancel"), ("rejected", "cancelled"), strict=True
+        ):
+            resolution = await client.post(url, json={"action": action})
+            assert resolution.status_code == 200, resolution.text
+            card_id = url.rsplit("/", 1)[-1]
+            assert [
+                message["action_confirm"]["status"]
+                for message in resolution.json()["thread"]["messages"]
+                if message["action_confirm"] and message["action_confirm"]["id"] == card_id
+            ] == [status]
+
+        approval = {
+            "action": "approve",
+            "edited_fields": {"approved_hours": "7.00"},
+            "decision_note": "门岗复核已签字",
+        }
+        assert (await client.post(action_urls[2], json=approval)).status_code == 200
+        assert (await client.post(action_urls[2], json=approval)).status_code == 200
+        stale = await client.post(action_urls[3], json=approval)
+        assert stale.status_code == 409, stale.text
+        assert "请刷新并重新核查" in stale.json()["detail"]
+
+    async with session_factory() as session:
+        shift = await session.get(ShiftRecord, "SH-20260412-101")
+        assert shift is not None and shift.version == 2 and str(shift.approved_hours) == "7.00"
+        audit = (
+            await session.scalars(
+                select(AuditEventRecord).where(
+                    AuditEventRecord.event_type == "ledger_write_executed"
+                )
+            )
+        ).one()
+        assert audit.payload["source_thread_id"] == thread_id
+        assert audit.payload["delta_amount_cny"] == "182.00"

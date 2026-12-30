@@ -19,7 +19,11 @@ from wings.domain_ledger import (
     Worker,
     build_data_scope_clause,
 )
-from wings.platform.agent_runtime import AgUiEventCallback, WorkflowDependencies
+from wings.platform.agent_runtime import (
+    ActionProposalPayload,
+    AgUiEventCallback,
+    WorkflowDependencies,
+)
 from wings.platform.hitl import (
     ApprovalRequest,
     DispositionPlan,
@@ -726,6 +730,11 @@ class ComplianceReviewWorkItemPlugin:
                 diffs=diffs,
                 batch_metrics=batch_metrics,
                 edited_by_human=edited_by_human,
+                action_proposals=[
+                    ActionProposalPayload.model_validate(proposal)
+                    for proposal in latest_plan.action_proposals
+                ],
+                high_impact_flags=list(latest_appr.high_impact_flags),
             )
 
         sent_messages = [out.content for out in outbounds] if draft is None and outbounds else []

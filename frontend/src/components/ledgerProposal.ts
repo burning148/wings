@@ -1,0 +1,70 @@
+import type { ActionProposalPayload } from "../api/workspace";
+
+export const fieldLabels: Record<string, string> = {
+  actual_clock_in_at: "上班打卡时间",
+  actual_clock_out_at: "下班打卡时间",
+  approved_hours: "核定工时",
+  overtime_hours: "加班工时",
+  attendance_status: "考勤状态",
+  reason: "更正原因",
+  worker_id: "零工标识",
+  shift_record_id: "班次记录",
+};
+
+export const attendanceLabels: Record<string, string> = {
+  normal: "正常", late: "迟到", early_leave: "早退", missing_clock: "缺卡",
+  absent: "缺勤", pending_verification: "待核验",
+};
+
+export const flagLabels: Record<string, string> = {
+  hours_increase_over_4: "工时增幅超过 4 小时",
+  total_hours_over_16: "更正后总工时超过 16 小时",
+  backdated_over_7_days: "班次日期距今超过 7 天",
+};
+
+export type ProposalEdits = Record<string, unknown>;
+export type ActionEdits = Record<string, ProposalEdits>;
+
+function scaled(value: unknown): number {
+  return Math.round(Number(value ?? 0) * 100);
+}
+
+export function proposalFlags(
+  proposal: ActionProposalPayload,
+  edits: ProposalEdits,
+): string[] {
+  const flags = proposal.high_impact_flags ?? [];
+  const fact = proposal.precondition_snapshot?.facts;
+  if (proposal.tool_name !== "correct_shift_record" || !fact) return flags;
+  const args = { ...proposal.arguments, ...edits };
+  const total =
+    scaled(args.approved_hours ?? fact.approved_hours) +
+    scaled(args.overtime_hours ?? fact.overtime_hours);
+  const before = scaled(fact.approved_hours) + scaled(fact.overtime_hours);
+  return [
+    ...flags.filter((flag) => !["hours_increase_over_4", "total_hours_over_16"].includes(flag)),
+    ...(total - before > 400 ? ["hours_increase_over_4"] : []),
+    ...(total > 1600 ? ["total_hours_over_16"] : []),
+  ];
+}
+
+export function payoutPreview(proposal: ActionProposalPayload, edits: ProposalEdits): string | null {
+  const fact = proposal.precondition_snapshot?.facts;
+  const original = proposal.preview?.suggested_payout_delta_cny;
+  if (proposal.tool_name !== "correct_shift_record" || !fact || Object.keys(edits).length === 0) {
+    return original == null ? null : String(original);
+  }
+  const args = { ...proposal.arguments, ...edits };
+  const regular = scaled(args.approved_hours ?? fact.approved_hours) - scaled(fact.approved_hours);
+  const overtime = scaled(args.overtime_hours ?? fact.overtime_hours) - scaled(fact.overtime_hours);
+  const amount = scaled(fact.hourly_rate_cny) *
+    (regular * scaled(fact.rate_multiplier) + overtime * scaled(fact.overtime_multiplier));
+  return Number.isFinite(amount)
+    ? (Math.sign(amount) * Math.round(Math.abs(amount) / 10000) / 100).toFixed(2)
+    : null;
+}
+
+export function displayValue(value: unknown): string {
+  return value == null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+

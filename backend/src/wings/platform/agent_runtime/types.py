@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
@@ -92,6 +93,9 @@ class ToolExecutionContext:
     prescreen_risk_level: RiskLevel = RiskLevel.LOW
     guardrails_passed: bool = True
     on_bulk_query: BulkQueryAuditCallback | None = None
+    as_of: datetime | None = None
+    approval_request_id: str | None = None
+    proposal_id: str | None = None
 
     def resolve_effective_permissions(self) -> frozenset[str]:
         """解析调用者生效的功能权限点集合；显式传入时严格按集合校验。"""
@@ -110,6 +114,53 @@ class ToolExecutionContext:
         return None
 
 
+class LedgerTargetScope(BaseModel):
+    """锁定目标所在的数据域范围。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    client_id: str
+    site_id: str | None = None
+
+
+class PreconditionSnapshot(BaseModel):
+    """预检读到的目标版本、实际数据域范围和可展示事实。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    entity_type: str
+    entity_id: str
+    expected_version: int
+    target_scopes: tuple[LedgerTargetScope, ...]
+    facts: dict[str, Any] = Field(default_factory=_empty_dict)
+
+
+@dataclass(frozen=True, slots=True)
+class PreflightOutcome:
+    """只读预检结论及审批使用的参数约束。"""
+
+    decision: PolicyDecision
+    required_permission: str | None = None
+    high_impact_flags: tuple[str, ...] = ()
+    denial_reason: str | None = None
+    precondition_snapshot: PreconditionSnapshot | None = None
+    preview: dict[str, Any] = field(default_factory=_empty_dict)
+
+
+class LedgerChange(BaseModel):
+    """登记台账实体的业务审计事实，供统一策略门禁存证。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    before: dict[str, Any]
+    after: dict[str, Any]
+    delta_hours: str | None = None
+    delta_amount_cny: str | None = None
+    reversal_of_audit_event_id: str | None = None
+    reversal_of_adjustment_id: str | None = None
+    adjustment_id: str | None = None
+
+
 class ActionProposalPayload(BaseModel):
     """等待人工审批的待执行受控写操作载荷（拟议动作 / `ActionProposal`）。"""
 
@@ -126,6 +177,9 @@ class ActionProposalPayload(BaseModel):
     required_permission: str | None = None
     continue_reasoning_after_approval: bool = False
     idempotency_key: str = Field(min_length=1)
+    high_impact_flags: tuple[str, ...] = ()
+    precondition_snapshot: PreconditionSnapshot | None = None
+    preview: dict[str, Any] = Field(default_factory=_empty_dict)
 
 
 class ToolInvocationResult(BaseModel):
@@ -137,6 +191,7 @@ class ToolInvocationResult(BaseModel):
     tool_name: str = Field(min_length=1)
     data: dict[str, Any] = Field(default_factory=_empty_dict)
     evidence_items: list[AllowedEvidenceItem] = Field(default_factory=_empty_evidence_items)
+    ledger_change: LedgerChange | None = Field(default=None, exclude=True)
     redacted: bool = True
     error_code: str | None = None
     error_message: str | None = None

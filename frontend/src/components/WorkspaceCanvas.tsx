@@ -17,10 +17,12 @@ import type { AgentTraceStep } from "../api/sse";
 import {
   type WorkThreadDetail,
   type WorkThreadMessageView,
+  type ResolveThreadActionRequest,
   type WorkspaceActionConfirm,
 } from "../api/workspace";
 import { getTraceFinishReasonMeta } from "../utils/traceFinishReason";
 import { ActionConfirmCard } from "./ActionConfirmCard";
+import type { ActionEdits } from "./ledgerProposal";
 import { AgentProcessTrace } from "./AgentProcessTrace";
 import { CopilotEmptyState } from "./CopilotEmptyState";
 import { EvidenceCollapse } from "./EvidenceCollapse";
@@ -53,10 +55,11 @@ interface WorkspaceCanvasProps {
   onUpdateDraftText: (threadId: string, content: string) => void;
   onUpdateCopilotDraftText?: (threadId: string, content: string) => void;
   onCopyCopilotDraft?: (content: string) => void;
-  onConfirmPrimary: (threadId: string) => void;
+  onConfirmPrimary: (threadId: string, actionEdits: ActionEdits, note: string) => void;
   onResolveConfirmCard: (
     threadId: string,
     confirm: WorkspaceActionConfirm,
+    payload?: ResolveThreadActionRequest,
   ) => void;
   onSendMessage: (threadId: string | null, text: string) => void;
 }
@@ -434,10 +437,11 @@ export function WorkspaceCanvas({
                                     (resolvingConfirmId !== null &&
                                       resolvingConfirmId !== msg.action_confirm.id)
                                   }
-                                  onConfirm={() =>
+                                  onConfirm={(payload) =>
                                     onResolveConfirmCard(
                                       activeThread.id,
                                       msg.action_confirm!,
+                                      payload,
                                     )
                                   }
                                 />
@@ -483,6 +487,7 @@ export function WorkspaceCanvas({
 
                   {activeThread.draft && !activeThread.read_only_reason && (
                     <InlineDraftCard
+                      key={activeThread.draft.approval_id}
                       draft={activeThread.draft}
                       content={draftContent}
                       editedByHuman={draftEditedByHuman}
@@ -490,7 +495,7 @@ export function WorkspaceCanvas({
                       onChangeContent={(nextText) =>
                         onUpdateDraftText(activeThread.id, nextText)
                       }
-                      onConfirm={() => onConfirmPrimary(activeThread.id)}
+                      onConfirm={(edits, note) => onConfirmPrimary(activeThread.id, edits, note)}
                     />
                   )}
 

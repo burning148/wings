@@ -527,6 +527,7 @@ def message_from_row(row: WorkThreadMessage) -> WorkThreadMessageView:
     if isinstance(row.action_confirm_json, dict) and row.action_confirm_json.get("kind") in (
         "takeover",
         "amend",
+        "ledger_write",
     ):
         clean_confirm = {
             k: v
@@ -540,6 +541,9 @@ def message_from_row(row: WorkThreadMessage) -> WorkThreadMessageView:
                 "confirm_label",
                 "resolved",
                 "success_message",
+                "proposal",
+                "status",
+                "execution_result",
             )
         }
         clean_confirm.setdefault(

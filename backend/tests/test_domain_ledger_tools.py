@@ -6,6 +6,7 @@ import inspect
 import json
 import os
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import Any
 
 import psycopg
@@ -15,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from wings.api.bootstrap import run_serialized_migrations, to_sync_psycopg_dsn
+from wings.api.registry import build_default_policy_gate
 from wings.domain_ledger import (
     ClientBoundContext,
     ClientComplianceProfileInput,
@@ -29,7 +31,9 @@ from wings.domain_ledger import (
     WorkerShiftAttendanceInput,
     reset_sandbox_ledger,
 )
-from wings.shared import DomainValidationError, EvidenceSourceType
+from wings.domain_ledger.models import ShiftRecord
+from wings.platform.agent_runtime import CallerTrustScope, PolicyDecision, ToolExecutionContext
+from wings.shared import ActorRole, DataScope, DomainValidationError, EvidenceSourceType
 
 DEFAULT_EVAL_DB_URL = (
     "postgresql+psycopg://wings:wings_dev_password_change_me@127.0.0.1:5432/wings_eval"
@@ -423,3 +427,33 @@ async def test_edge_cases_nonexistent_subject_new_worker_and_invalid_context(
     )
     assert (await missing_c.get_settlement_batch_audit()).empty_reason == "no_records_in_range"
     assert (await missing_c.get_client_compliance_profile()).empty_reason == "no_records_in_range"
+
+
+async def test_shift_preflight_proposes_without_writing(seeded_session: AsyncSession) -> None:
+    gate = build_default_policy_gate()
+    verdict, result = await gate.invoke(
+        tool_name="correct_shift_record",
+        ctx=ToolExecutionContext(
+            trust_scope=CallerTrustScope.INTERNAL_STAFF,
+            staff_account_id="STAFF-TEST",
+            actor_role=ActorRole.OPERATOR,
+            data_scope=DataScope.all_access(),
+            as_of=datetime(2026, 4, 19, 0, 0, tzinfo=UTC),
+        ),
+        session=seeded_session,
+        raw_arguments={
+            "shift_record_id": "SH-20260412-101",
+            "worker_id": "WK-SZ-001",
+            "approved_hours": "4.00",
+            "overtime_hours": "0.00",
+            "reason": "核查排班记录后补录",
+        },
+    )
+    assert result is None
+    assert verdict.decision is PolicyDecision.REQUIRE_APPROVAL
+    assert verdict.proposal is not None
+    assert verdict.proposal.high_impact_flags == ()
+    assert verdict.proposal.preview["suggested_payout_delta_cny"] == "104.00"
+    shift = await seeded_session.get(ShiftRecord, "SH-20260412-101")
+    assert shift is not None
+    assert shift.approved_hours == Decimal("0.00")

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from wings.platform.agent_runtime import ActionProposalPayload
 from wings.shared import ActorRole, RiskLevel
 
 ThreadCategory = Literal["Ticket", "ComplianceReview", "Copilot"]
@@ -164,6 +165,7 @@ class CopilotTurnResult(BaseModel):
     copilot_draft: CopilotDraftPayload | None = None
     redacted_user_message: str
     suggested_title: str
+    pending_proposal: ActionProposalPayload | None = None
 
 
 class ThreadCommandActionConfirm(BaseModel):
@@ -193,6 +195,7 @@ class ThreadCommandResult(BaseModel):
     fact_summary_card: CopilotFactCard | None = None
     evidence_items: list[CopilotEvidenceItem] = Field(default_factory=_empty_copilot_evidence)
     action_confirm: ThreadCommandActionConfirm | None = None
+    pending_proposal: ActionProposalPayload | None = None
 
 
 class WorkspaceFactPair(BaseModel):
@@ -226,6 +229,22 @@ class WorkspaceActionConfirm(BaseModel):
     confirm_label: str
     resolved: bool = False
     success_message: str | None = None
+    proposal: ActionProposalPayload | None = None
+    status: Literal["pending", "approved", "rejected", "cancelled"] | None = None
+    execution_result: dict[str, Any] | None = None
+
+
+def build_ledger_action_card(proposal: ActionProposalPayload) -> dict[str, Any]:
+    """构建持久化拟议动作确认卡，批准前保留完整预检快照。"""
+    return WorkspaceActionConfirm(
+        id=proposal.proposal_id,
+        kind="ledger_write",
+        title=proposal.title,
+        description=proposal.description,
+        confirm_label="批准并执行",
+        proposal=proposal,
+        status="pending",
+    ).model_dump(mode="json")
 
 
 class WorkspaceDiffItem(BaseModel):
@@ -263,6 +282,10 @@ class WorkspaceDraftView(BaseModel):
     diffs: list[WorkspaceDiffItem] | None = None
     batch_metrics: list[WorkspaceFactPair] | None = None
     edited_by_human: bool = False
+    action_proposals: list[ActionProposalPayload] = Field(
+        default_factory=list[ActionProposalPayload]
+    )
+    high_impact_flags: list[str] = Field(default_factory=list)
 
 
 class WorkThreadMessageView(BaseModel):
@@ -375,7 +398,18 @@ class ConfirmWorkThreadRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    action_edits: dict[str, dict[str, Any]] = Field(default_factory=dict)
     edited_content: str | None = Field(default=None)
+    decision_note: str | None = Field(default=None, max_length=1000)
+
+
+class ResolveThreadActionRequest(BaseModel):
+    """提交内联拟议动作的批准、拒绝或取消。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["approve", "reject", "cancel"] = "approve"
+    edited_fields: dict[str, Any] = Field(default_factory=dict)
     decision_note: str | None = Field(default=None, max_length=1000)
 
 

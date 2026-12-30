@@ -24,6 +24,8 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -35,6 +37,8 @@ class Client(DomainLedgerBase):
     """B 端用工企业（`Client`）。"""
 
     __tablename__ = "clients"
+
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     client_code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
@@ -125,6 +129,11 @@ class SettlementBatch(DomainLedgerBase):
 
     __tablename__ = "settlement_batches"
 
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     batch_code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
     client_id: Mapped[str] = mapped_column(
@@ -170,6 +179,11 @@ class ShiftRecord(DomainLedgerBase):
     """单个零工的班次排班、实际打卡与考勤事实记录（`ShiftRecord` / 班次记录）。"""
 
     __tablename__ = "shift_records"
+
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
     __table_args__ = (Index("ix_shift_records_worker_date", "worker_id", "shift_date"),)
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -221,6 +235,11 @@ class PayoutItem(DomainLedgerBase):
     """面向单个零工的周期性结算与扣款明细记录（`PayoutItem` / 结算明细）。"""
 
     __tablename__ = "payout_items"
+
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
     __table_args__ = (
         Index("ix_payout_items_worker_period", "worker_id", "period_start", "period_end"),
     )
@@ -268,6 +287,54 @@ class PayoutItem(DomainLedgerBase):
 
     worker: Mapped[Worker] = relationship()
     site: Mapped[Site] = relationship()
+
+
+class LedgerAdjustment(DomainLedgerBase):
+    """班次记录或结算明细上只追加的台账调整记录。"""
+
+    __tablename__ = "ledger_adjustments"
+    __table_args__ = (
+        CheckConstraint(
+            "target_entity_type IN ('ShiftRecord', 'PayoutItem')",
+            name="ck_ledger_adjustments_target_entity_type",
+        ),
+        Index("ix_ledger_adjustments_target", "target_entity_type", "target_entity_id"),
+        Index(
+            "uq_ledger_adjustments_reversal_audit",
+            "reversal_of_audit_event_id",
+            unique=True,
+            postgresql_where=text("reversal_of_audit_event_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_ledger_adjustments_reversal_adjustment",
+            "reversal_of_adjustment_id",
+            unique=True,
+            postgresql_where=text("reversal_of_adjustment_id IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    target_entity_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    target_entity_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    worker_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    client_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    site_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    settlement_batch_id: Mapped[str | None] = mapped_column(String(64))
+    adjustment_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    delta_hours: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))
+    delta_amount_cny: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    deduction_category: Mapped[str | None] = mapped_column(String(64))
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    proposal_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    approval_request_id: Mapped[str | None] = mapped_column(String(64))
+    source_work_item_type: Mapped[str | None] = mapped_column(String(32))
+    source_work_item_id: Mapped[str | None] = mapped_column(String(64))
+    source_thread_id: Mapped[str | None] = mapped_column(String(128))
+    audit_event_id: Mapped[str | None] = mapped_column(String(64))
+    reversal_of_audit_event_id: Mapped[str | None] = mapped_column(String(64))
+    reversal_of_adjustment_id: Mapped[str | None] = mapped_column(String(64))
+    created_by_staff_id: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class ClientEmployeeDirectory(DomainLedgerBase):

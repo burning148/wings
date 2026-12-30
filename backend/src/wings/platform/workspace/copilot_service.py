@@ -32,6 +32,7 @@ from wings.platform.workspace.schemas import (
     CopilotTurnResult,
     SendThreadMessageRequest,
     TraceFinishReason,
+    build_ledger_action_card,
 )
 from wings.platform.workspace.service import WorkspaceService
 from wings.platform.workspace.title_service import ThreadTitleService
@@ -244,7 +245,11 @@ class CopilotSessionService:
                         if turn_result.evidence_items
                         else None
                     ),
-                    action_confirm_json=None,
+                    action_confirm_json=(
+                        build_ledger_action_card(turn_result.pending_proposal)
+                        if turn_result.pending_proposal is not None
+                        else None
+                    ),
                     trace_json=trace_json,
                     created_at=ai_created_at,
                 )

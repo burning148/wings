@@ -12,7 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from wings.delivery_and_audit import OutboundMessageRecord
 from wings.domain_ledger import Client, Site, Ticket, TicketMessage, Worker, build_data_scope_clause
-from wings.platform.agent_runtime import AgUiEventCallback, WorkflowDependencies
+from wings.platform.agent_runtime import (
+    ActionProposalPayload,
+    AgUiEventCallback,
+    WorkflowDependencies,
+)
 from wings.platform.hitl import (
     ApprovalRequest,
     DispositionPlan,
@@ -672,6 +676,11 @@ class TicketWorkItemPlugin:
                 approval_id=latest_appr.id,
                 guardrail_note=build_guardrail_note(list(latest_appr.guardrail_reasons or [])),
                 edited_by_human=edited_by_human,
+                action_proposals=[
+                    ActionProposalPayload.model_validate(proposal)
+                    for proposal in latest_plan.action_proposals
+                ],
+                high_impact_flags=list(latest_appr.high_impact_flags),
             )
 
         sent_messages = [out.content for out in outbounds] if draft is None and outbounds else []

@@ -214,6 +214,7 @@ class TicketGraphState(_RequiredTicketGraphState, total=False):
     model_id: str
     post_guard: dict[str, Any]
     target_status: str
+    action_proposals: list[dict[str, Any]]
     disposition_plan_id: str
     approval_request_id: str | None
     assigned_role: str | None
@@ -488,7 +489,14 @@ async def run_ticket_turn(
         user_sections.append(wrap_untrusted_user_input(prescreen.redacted_content))
 
         initial_messages: list[GatewayMessage] = [
-            GatewayMessage(role="system", content=prompt_tpl.system_prompt),
+            GatewayMessage(
+                role="system",
+                content=prompt_tpl.system_prompt
+                + (
+                    "证据支持更正台账时，用受控工具为本工单绑定零工生成拟议动作。"
+                    "拟议动作待人工批准，对外答复草稿须对应预检事实。"
+                ),
+            ),
             GatewayMessage(
                 role="user",
                 content="\n\n".join(user_sections),
@@ -517,8 +525,8 @@ async def run_ticket_turn(
             config=AgentLoopConfig(
                 max_steps=MAX_REASONING_STEPS,
                 max_tool_calls=MAX_TOOL_CALLS,
-                tool_tags=TICKET_TOOL_TAGS,
-                include_write_tools=False,
+                tool_tags=TICKET_TOOL_TAGS | {"ticket_ledger_write"},
+                draft_after_ledger_proposal=True,
                 response_schema=TicketDispositionDraft,
                 metadata_base={
                     "entity_type": "Ticket",
@@ -569,6 +577,11 @@ async def run_ticket_turn(
             "has_ledger_discrepancy": has_ledger_discrepancy,
             "has_unlawful_deduction": has_unlawful_deduction,
             "draft": redacted_draft_dict,
+            "action_proposals": (
+                [loop_outcome.pending_proposal.model_dump(mode="json")]
+                if loop_outcome.pending_proposal is not None
+                else []
+            ),
             "llm_failure_reason": failure_reason,
             "extra_guardrail_reasons": extra_guardrail_reasons,
             "ttft_ms": loop_outcome.metrics.ttft_ms,
@@ -627,6 +640,8 @@ async def run_ticket_turn(
 
         if guard_result.direct_human_takeover:
             target_status = TicketStatus.HUMAN_TAKEOVER.value
+        elif state.get("action_proposals"):
+            target_status = TicketStatus.PENDING_APPROVAL.value
         elif guard_result.auto_closable:
             target_status = TicketStatus.RESOLVED.value
         else:
@@ -681,6 +696,9 @@ async def run_ticket_turn(
             state.get("target_status") or TicketStatus.PENDING_APPROVAL.value
         )
         failure_reason = state.get("llm_failure_reason")
+        proposals = (
+            state.get("action_proposals", []) if target_status.value == "pending_approval" else []
+        )
         turn_cost = Decimal(state.get("estimated_cost_cny", "0"))
         now = datetime.now(tz=UTC)
         total_ms = max(int((time.monotonic() - turn_started_mono) * 1000), 1)
@@ -779,8 +797,9 @@ async def run_ticket_turn(
                     proposed_reply=guard.redacted_proposed_reply,
                     evidence_citations=citations_json,
                     reconcile_action=reconcile_action,
+                    action_proposals=proposals,
                     guardrail_reasons=list(guard.guardrail_reasons),
-                    auto_closable=guard.auto_closable,
+                    auto_closable=guard.auto_closable and not proposals,
                     idempotency_key=plan_key.storage_key,
                     created_at=now,
                 )
@@ -879,6 +898,13 @@ async def run_ticket_turn(
                         status=ApprovalStatus.PENDING.value,
                         risk_level=guard.effective_risk_level.value,
                         assigned_role=assigned_role.value,
+                        high_impact_flags=list(
+                            dict.fromkeys(
+                                flag
+                                for proposal in proposals
+                                for flag in proposal.get("high_impact_flags", [])
+                            )
+                        ),
                         required_permission=resolve_required_permission_for_risk(
                             guard.effective_risk_level
                         ).value,

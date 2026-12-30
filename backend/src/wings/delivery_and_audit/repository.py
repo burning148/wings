@@ -118,6 +118,18 @@ class DeliveryAuditRepository:
         ).scalar_one()
         return record
 
+    async def find_audit_event_by_idempotency_key(
+        self, session: AsyncSession, idempotency_key: IdempotencyKey
+    ) -> AuditEventRecord | None:
+        """按业务幂等键读取已持久化的审计事件。"""
+        return (
+            await session.execute(
+                select(AuditEventRecord).where(
+                    AuditEventRecord.idempotency_key == idempotency_key.storage_key
+                )
+            )
+        ).scalar_one_or_none()
+
     async def append_audit_event(
         self,
         session: AsyncSession,
@@ -137,11 +149,7 @@ class DeliveryAuditRepository:
     ) -> AuditEventRecord:
         """幂等追加一条已脱敏的不可变审计事件（AuditEvent）。"""
         storage_key = idempotency_key.storage_key
-        existing = (
-            await session.execute(
-                select(AuditEventRecord).where(AuditEventRecord.idempotency_key == storage_key)
-            )
-        ).scalar_one_or_none()
+        existing = await self.find_audit_event_by_idempotency_key(session, idempotency_key)
         if existing is not None:
             return existing
 

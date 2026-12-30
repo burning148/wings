@@ -14,6 +14,7 @@ from wings.model_gateway import ToolDefinition
 from wings.platform.agent_runtime.types import (
     CallerTrustScope,
     PolicyDecision,
+    PreflightOutcome,
     ToolExecutionContext,
     ToolInvocationResult,
     ToolRiskTier,
@@ -25,6 +26,12 @@ ToolHandler = Callable[
     [ToolExecutionContext, AsyncSession, BaseModel], Awaitable[ToolInvocationResult]
 ]
 PolicyEvaluator = Callable[[ToolExecutionContext, BaseModel], PolicyDecision | None]
+PreflightEvaluator = Callable[
+    [ToolExecutionContext, AsyncSession, BaseModel], Awaitable[PreflightOutcome]
+]
+LedgerTargetLocker = Callable[
+    [ToolExecutionContext, AsyncSession, BaseModel], Awaitable[int | None]
+]
 
 _ALLOWED_SUBJECT_BOUND_FIELDS: frozenset[str] = frozenset({"worker_id", "client_id", "site_id"})
 
@@ -52,6 +59,8 @@ class ToolSpec:
     action_title: str | None = None
     tags: frozenset[str] = frozenset()
     policy_evaluator: PolicyEvaluator | None = None
+    preflight_evaluator: PreflightEvaluator | None = None
+    lock_target: LedgerTargetLocker | None = None
 
     def __post_init__(self) -> None:
         normalized_name = self.name.strip()
@@ -67,6 +76,13 @@ class ToolSpec:
             raise DomainValidationError(
                 f"ToolSpec '{normalized_name}' allowed_scopes must not be empty"
             )
+
+        if (self.preflight_evaluator is not None or self.lock_target is not None) and (
+            self.side_effect != ToolSideEffect.CONTROLLED_WRITE
+            or self.preflight_evaluator is None
+            or self.lock_target is None
+        ):
+            raise DomainValidationError("台账写工具必须同时声明只读预检和目标锁定")
 
         schema_fields = set(self.input_schema.model_fields.keys())
         for field_name in self.subject_bound_fields:
@@ -218,7 +234,9 @@ class ToolRegistry:
             return spec.input_schema.model_validate(merged)
         except ValidationError as exc:
             raise DomainValidationError(
-                f"Invalid arguments for tool '{spec.name}': {exc}",
+                f"工具 {spec.name} 的参数无效"
+                if spec.preflight_evaluator
+                else f"Invalid arguments for tool '{spec.name}': {exc}",
                 details={"tool_name": spec.name},
             ) from exc
 
@@ -242,6 +260,8 @@ class ToolRegistry:
             return spec.input_schema.model_validate(merged)
         except ValidationError as exc:
             raise DomainValidationError(
-                f"Invalid edited arguments for tool '{spec.name}': {exc}",
+                f"工具 {spec.name} 的审批参数无效"
+                if spec.preflight_evaluator
+                else f"Invalid edited arguments for tool '{spec.name}': {exc}",
                 details={"tool_name": spec.name},
             ) from exc

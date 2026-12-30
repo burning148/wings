@@ -15,6 +15,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from wings.delivery_and_audit import OutboundMessageRecord, SecurityAuditService
+from wings.platform.agent_runtime import (
+    ActionProposalPayload,
+    CallerTrustScope,
+    ToolExecutionContext,
+    ToolPolicyGate,
+)
 from wings.platform.agent_runtime.ag_ui import (
     DEFAULT_KEEPALIVE_SECONDS,
     format_sse_frame,
@@ -54,11 +60,13 @@ from wings.platform.workspace.run_runtime import (
 )
 from wings.platform.workspace.schemas import (
     ConfirmWorkThreadRequest,
+    ResolveThreadActionRequest,
     SendThreadMessageRequest,
     ThreadCommandResult,
     TraceFinishReason,
     WorkspaceThreadMutationResponse,
     WorkThreadDetail,
+    build_ledger_action_card,
 )
 from wings.platform.workspace.service import WorkspaceService
 from wings.platform.workspace.trace_codec import (
@@ -139,6 +147,7 @@ def translate_ag_ui_event_to_progress(
 
 _STOPPED_EMPTY_PLACEHOLDER = "（已停止生成）"
 logger = logging.getLogger(__name__)
+_LEDGER_ACTION_STATUSES = {"approve": "approved", "reject": "rejected", "cancel": "cancelled"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,11 +178,13 @@ class WorkspaceActionService:
         get_workflow_deps: Callable[[], WorkflowDependencies] | None = None,
         thread_command_runner: ThreadCommandRunner | None = None,
         run_runtime: ThreadRunRuntime | None = None,
+        policy_gate: ToolPolicyGate | None = None,
         keepalive_seconds: float = DEFAULT_KEEPALIVE_SECONDS,
     ) -> None:
         self._session_factory = session_factory
         self._work_item_registry = work_item_registry
         self._get_workflow_deps = get_workflow_deps
+        self._policy_gate = policy_gate
         self._thread_command_runner = thread_command_runner
         self._run_runtime = run_runtime or InMemoryThreadRunRuntime()
         self._keepalive_seconds = keepalive_seconds
@@ -303,6 +314,7 @@ class WorkspaceActionService:
         hitl_service = HitlApprovalService(
             session_factory=self._session_factory,
             work_item_registry=self._work_item_registry,
+            policy_gate=self._policy_gate,
         )
         approval_resp = await hitl_service.execute_approval_action(
             approval_id=latest_appr.id,
@@ -312,6 +324,7 @@ class WorkspaceActionService:
                 action=action,
                 proposed_reply=proposed_reply,
                 decision_note=decision_note,
+                action_edits=payload.action_edits if payload is not None else {},
             ),
         )
 
@@ -666,7 +679,9 @@ class WorkspaceActionService:
                 locked_appr.updated_at = ai_created_at
 
             confirm_payload: dict[str, Any] | None = None
-            if cmd_result.action_confirm is not None:
+            if cmd_result.pending_proposal is not None:
+                confirm_payload = build_ledger_action_card(cmd_result.pending_proposal)
+            elif cmd_result.action_confirm is not None:
                 confirm_payload = {
                     "id": cmd_result.action_confirm.id,
                     "kind": cmd_result.action_confirm.kind,
@@ -1014,16 +1029,104 @@ class WorkspaceActionService:
             on_close=self._run_runtime.release_sse_slot,
         )
 
+    async def _resolve_ledger_action(
+        self,
+        *,
+        staff: StaffPrincipal,
+        detail: WorkThreadDetail,
+        confirm_id: str,
+        payload: ResolveThreadActionRequest,
+    ) -> bool:
+        """锁定会话消息并原子执行、拒绝或取消拟议动作。"""
+        async with self._session_factory() as session, session.begin():
+            thread = await session.scalar(
+                select(WorkThread).where(WorkThread.id == detail.id).with_for_update()
+            )
+            if thread is None:
+                return False
+            message = await session.scalar(
+                select(WorkThreadMessage)
+                .where(
+                    WorkThreadMessage.thread_id == detail.id,
+                    WorkThreadMessage.action_confirm_json["id"].as_string() == confirm_id,
+                    WorkThreadMessage.action_confirm_json["kind"].as_string() == "ledger_write",
+                )
+                .with_for_update()
+            )
+            if message is None or message.action_confirm_json is None:
+                return False
+            if thread.category == "Copilot" and thread.owner_staff_id != staff.id:
+                raise AuthorizationError("无权操作此工作会话")
+            if detail.read_only_reason:
+                raise AuthorizationError(detail.read_only_reason)
+
+            card = dict(message.action_confirm_json)
+            if card.get("resolved"):
+                if card.get("status") == _LEDGER_ACTION_STATUSES[payload.action]:
+                    return True
+                raise IdempotencyConflictError("该拟议动作已处理")
+            if payload.action == "approve":
+                if self._policy_gate is None:
+                    raise ServiceUnavailableError("台账审批执行服务不可用")
+                proposal = ActionProposalPayload.model_validate(card.get("proposal"))
+                result, final_args = await self._policy_gate.execute_approved(
+                    tool_name=proposal.tool_name,
+                    ctx=ToolExecutionContext(
+                        trust_scope=CallerTrustScope.INTERNAL_STAFF,
+                        staff_account_id=staff.id,
+                        staff_permissions=staff.permissions,
+                        actor_role=staff.role,
+                        actor_role_label=staff.display_role_code,
+                        data_scope=staff.data_scope,
+                        work_item_type=detail.entity_type if detail.entity_id else None,
+                        work_item_id=detail.entity_id,
+                        thread_id=thread.id,
+                    ),
+                    session=session,
+                    proposal_id=proposal.proposal_id,
+                    precondition_snapshot=proposal.precondition_snapshot,
+                    original_arguments=proposal.arguments,
+                    edited_fields=payload.edited_fields,
+                    decision_note=payload.decision_note,
+                )
+                card["proposal"] = proposal.model_copy(
+                    update={
+                        "arguments": PiiRedactor().redact_payload(final_args),
+                        "preview": proposal.preview
+                        | {key: result.data[key] for key in proposal.preview if key in result.data},
+                    }
+                ).model_dump(mode="json")
+                card["execution_result"] = result.data
+                card["success_message"] = "台账已更新"
+            elif payload.edited_fields:
+                raise DomainValidationError("仅批准动作可提交拟议动作改参")
+
+            card.update(resolved=True, status=_LEDGER_ACTION_STATUSES[payload.action])
+            message.action_confirm_json = card
+            thread.updated_at = datetime.now(UTC)
+            return True
+
     async def confirm_thread_action(
         self,
         *,
         staff: StaffPrincipal,
         thread_id: str,
         confirm_id: str,
+        payload: ResolveThreadActionRequest | None = None,
     ) -> WorkspaceThreadMutationResponse:
-        """确定性执行待确认的接管或更正确认卡片动作。"""
+        """执行台账拟议动作或既有工作会话确认动作。"""
         workspace_service = self._workspace_service()
         current_detail = await workspace_service.get_thread_detail(staff=staff, thread_id=thread_id)
+        decision = payload or ResolveThreadActionRequest()
+        if await self._resolve_ledger_action(
+            staff=staff, detail=current_detail, confirm_id=confirm_id, payload=decision
+        ):
+            refreshed = await workspace_service.get_thread_detail(
+                staff=staff, thread_id=current_detail.id
+            )
+            return WorkspaceThreadMutationResponse(thread=refreshed)
+        if decision.action != "approve" or decision.edited_fields:
+            raise EntityNotFoundError(f"Confirmation action '{confirm_id}' not found")
         if (
             current_detail.category == "Copilot"
             or current_detail.entity_type not in ("Ticket", "ComplianceReview")

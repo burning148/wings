@@ -18,6 +18,8 @@ export type WorkspaceEvidenceItem = components["schemas"]["WorkspaceEvidenceItem
 export type WorkspaceDraftView = components["schemas"]["WorkspaceDraftView"];
 export type WorkspaceFactCard = components["schemas"]["WorkspaceFactCard"];
 export type WorkspaceFactPair = components["schemas"]["WorkspaceFactPair"];
+export type ActionProposalPayload = components["schemas"]["ActionProposalPayload"];
+export type ResolveThreadActionRequest = components["schemas"]["ResolveThreadActionRequest"];
 export type WorkspaceActionConfirm = components["schemas"]["WorkspaceActionConfirm"];
 export type WorkspaceDiffItem = components["schemas"]["WorkspaceDiffItem"];
 export type UpdateThreadViewStateRequest = components["schemas"]["UpdateThreadViewStateRequest"];
@@ -131,6 +133,7 @@ export async function confirmWorkspaceThread(
   threadId: string,
   editedContent?: string | null,
   decisionNote?: string | null,
+  actionEdits?: components["schemas"]["ConfirmWorkThreadRequest"]["action_edits"],
 ): Promise<ApiResult<WorkThreadDetail>> {
   const response = await fetch(
     `/api/v1/workspace/threads/${encodeURIComponent(threadId)}/confirm`,
@@ -143,6 +146,7 @@ export async function confirmWorkspaceThread(
       body: JSON.stringify({
         edited_content: editedContent ?? null,
         decision_note: decisionNote ?? null,
+        action_edits: actionEdits ?? {},
       }),
     },
   );
@@ -199,12 +203,14 @@ export async function sendThreadMessage(
 export async function confirmThreadAction(
   threadId: string,
   confirmId: string,
+  payload?: ResolveThreadActionRequest,
 ): Promise<ApiResult<WorkThreadDetail>> {
   const { data, error, response } = await apiClient.POST(
     "/api/v1/workspace/threads/{thread_id}/confirm-action/{confirm_id}",
     {
       credentials: "include",
       params: { path: { thread_id: threadId, confirm_id: confirmId } },
+      body: payload,
     },
   );
   return {
