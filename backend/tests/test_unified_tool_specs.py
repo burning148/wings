@@ -77,7 +77,7 @@ def _build_full_registry() -> ToolRegistry:
 def test_unified_registry_projects_distinct_schemas_per_trust_scope() -> None:
     registry = _build_full_registry()
     all_names = {spec.name for spec in registry.list_specs()}
-    assert len(all_names) == 10
+    assert len(all_names) == 16
     assert all_names == {
         "search_compliance_rules",
         "get_worker_shift_attendance",
@@ -89,6 +89,12 @@ def test_unified_registry_projects_distinct_schemas_per_trust_scope() -> None:
         "get_worker_recent_shifts_and_payouts",
         "get_settlement_batch_summary",
         "get_high_risk_pending_overview",
+        "correct_shift_record",
+        "adjust_payout_item",
+        "requeue_failed_payout",
+        "decide_settlement_batch",
+        "update_client_compliance_profile",
+        "reverse_ledger_adjustment",
     }
 
     ticket_defs = registry.export_tool_definitions(

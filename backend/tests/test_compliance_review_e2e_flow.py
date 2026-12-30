@@ -639,6 +639,7 @@ async def test_compliance_review_fail_closed_matrix_redlines_batch_audit_overlen
                 "search_compliance_rules",
                 "get_client_compliance_profile",
                 "get_settlement_batch_audit",
+                "decide_settlement_batch",
             }
 
         # 确认回传给 LLM 的工具消息中明确拒绝了禁用的零工工具

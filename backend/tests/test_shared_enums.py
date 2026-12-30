@@ -59,6 +59,7 @@ def test_canonical_domain_enums_match_spec_values() -> None:
         "SettlementBatch",
         "ClientEmployeeDirectory",
         "ComplianceRule",
+        "LedgerAdjustment",
     ]
     assert [e.value for e in EvidenceVerificationStatus] == [
         "verified",

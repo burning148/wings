@@ -44,7 +44,7 @@ def test_default_work_item_registry_mounts_ticket_and_compliance_plugins() -> No
 async def test_default_tool_registry_and_policy_gate_cover_12_tools() -> None:
     registry = build_default_tool_registry()
     all_specs = registry.list_specs()
-    assert len(all_specs) == 12
+    assert len(all_specs) == 18
     assert "escalate_work_item" not in {spec.name for spec in all_specs}
 
     gate = ToolPolicyGate(registry)
@@ -131,6 +131,6 @@ def test_create_app_wires_registries_and_policy_gate_into_app_state() -> None:
     assert isinstance(app.state.tool_registry, ToolRegistry)
     assert isinstance(app.state.tool_policy_gate, ToolPolicyGate)
     assert app.state.work_item_registry.registered_types() == ("Ticket", "ComplianceReview")
-    assert len(app.state.tool_registry.list_specs()) == 12
+    assert len(app.state.tool_registry.list_specs()) == 18
     assert resolve_action_success_message("custom_action") == "已完成确认操作并完成存证留痕"
     assert resolve_action_success_message("takeover") == "已确认转为人工接管"
