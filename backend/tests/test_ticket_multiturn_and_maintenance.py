@@ -460,8 +460,10 @@ async def test_multiturn_edit_approve_rehydration_reuses_citations_and_isolates_
         assert raw_pii not in full_blob
 
 
+@pytest.mark.parametrize("legacy_high_permission", [False, True])
 async def test_concurrent_message_during_pending_approval_zero_llm_marks_new_and_auto_escalates(
     eval_db: tuple[str, async_sessionmaker[AsyncSession]],
+    legacy_high_permission: bool,
 ) -> None:
     db_url, session_factory = eval_db
 
@@ -536,6 +538,16 @@ async def test_concurrent_message_during_pending_approval_zero_llm_marks_new_and
         assert tb["risk_level"] == RiskLevel.MEDIUM.value
         assert tb["assigned_role"] == ActorRole.OPERATOR.value
         orig_due_b = datetime.fromisoformat(tb["due_at"])
+        initial_permission = (
+            PermissionCode.APPROVAL_RISK_HIGH.value
+            if legacy_high_permission
+            else PermissionCode.APPROVAL_TICKET_STANDARD.value
+        )
+        if legacy_high_permission:
+            async with session_factory() as session, session.begin():
+                approval = await session.get(ApprovalRequest, appr_b_id)
+                assert approval is not None
+                approval.required_permission = initial_permission
 
         invocations_before = len(fake.recorded_invocations)
 
@@ -574,6 +586,7 @@ async def test_concurrent_message_during_pending_approval_zero_llm_marks_new_and
                 )
             ).scalar_one()
             assert appr_b_row.has_new_pending_message is True
+            assert appr_b_row.required_permission == initial_permission
             assert appr_a_row.has_new_pending_message is False
 
         # 2. 待审批期间收到高风险并发消息 -> 就地风险升级

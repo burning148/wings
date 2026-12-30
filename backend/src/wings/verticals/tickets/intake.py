@@ -32,9 +32,9 @@ from wings.shared import (
     IdempotencyConflictError,
     IdempotencyKey,
     OutboundOrigin,
+    PermissionCode,
     RiskLevel,
     TicketStatus,
-    resolve_required_permission_for_risk,
 )
 from wings.verticals.tickets.workflow import TicketTurnInput, run_ticket_turn
 
@@ -317,9 +317,15 @@ class TicketIntakeService:
                 if pending_approval is not None:
                     pending_approval.has_new_pending_message = True
                     pending_approval.risk_level = new_risk.value
-                    pending_approval.required_permission = resolve_required_permission_for_risk(
-                        new_risk
-                    ).value
+                    # 跟进消息只提升常规审批门槛，保留既有的更严格审批要求。
+                    if (
+                        new_risk == RiskLevel.HIGH
+                        and pending_approval.required_permission
+                        == PermissionCode.APPROVAL_TICKET_STANDARD.value
+                    ):
+                        pending_approval.required_permission = (
+                            PermissionCode.APPROVAL_RISK_HIGH.value
+                        )
                     pending_approval.guardrail_reasons = _dedupe_str(
                         [
                             *(pending_approval.guardrail_reasons or []),
