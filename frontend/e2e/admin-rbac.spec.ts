@@ -187,7 +187,15 @@ test.describe.serial("Spec 1B-T6 Admin RBAC Center, Force Password Change, and S
     await expect(page.getByTestId("admin-audit-panel")).toBeVisible();
     await page.getByTestId("admin-audit-category-filter").selectOption("permission_change");
     await page.getByTestId("admin-audit-actor-type-filter").selectOption("internal_staff");
-    await page.getByTestId("admin-audit-actor-filter").selectOption("STAFF-ADMIN-001");
+    await Promise.all([
+      page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return response.ok() && url.pathname.endsWith("/admin/audit-events") &&
+          url.searchParams.get("actor_type") === "internal_staff" &&
+          url.searchParams.get("actor_id") === "STAFF-ADMIN-001";
+      }),
+      page.getByRole("combobox", { name: "按操作者筛选" }).selectOption("STAFF-ADMIN-001"),
+    ]);
 
     const auditRows = page.locator('[data-testid^="admin-audit-row-"]');
     await expect(auditRows.first()).toBeVisible();
