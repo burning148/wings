@@ -77,7 +77,7 @@ from wings.shared import (
     PiiRedactor,
     PreviousViolationCheck,
     RiskLevel,
-    resolve_required_permission_for_role,
+    resolve_required_permission_for_risk,
 )
 from wings.verticals.compliance_reviews.applicability import (
     compliance_tool_tags,
@@ -319,7 +319,7 @@ def _default_fallback_reply(
     if prescreen.direct_human_takeover:
         return (
             "前置安全检测命中极端越权提示词注入，已跳过模型直接转入人工接管。",
-            "您的合规预审请求已转交平台风控审核员人工核查处理，请稍候。",
+            "您的合规预审请求已转交平台运营专员人工核查处理，请稍候。",
         )
     if prescreen.is_overlength:
         return (
@@ -994,7 +994,7 @@ async def run_compliance_review_turn(
                 )
 
             elif target_status == ComplianceReviewStatus.PENDING_APPROVAL:
-                assigned_role = guard.assigned_role or ActorRole.CASE_SPECIALIST
+                assigned_role = guard.assigned_role or ActorRole.OPERATOR
                 sla_minutes = guard.sla_minutes or 240
                 due_at = now + timedelta(minutes=sla_minutes)
 
@@ -1009,8 +1009,8 @@ async def run_compliance_review_turn(
                         status=ApprovalStatus.PENDING.value,
                         risk_level=guard.effective_risk_level.value,
                         assigned_role=assigned_role.value,
-                        required_permission=resolve_required_permission_for_role(
-                            assigned_role
+                        required_permission=resolve_required_permission_for_risk(
+                            guard.effective_risk_level
                         ).value,
                         due_at=due_at,
                         guardrail_reasons=list(guard.guardrail_reasons),

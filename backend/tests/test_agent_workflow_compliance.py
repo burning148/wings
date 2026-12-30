@@ -350,7 +350,7 @@ async def test_run_compliance_review_green_light_and_immutable_revision_chaining
     assert res_v1.verdict is None
     assert res_v1.proposed_verdict == ComplianceVerdict.BLOCK
     assert res_v1.risk_level == RiskLevel.HIGH
-    assert res_v1.assigned_role == ActorRole.COMPLIANCE_REVIEWER
+    assert res_v1.assigned_role == ActorRole.OPERATOR
     assert res_v1.approval_request_id is not None
     assert len(res_v1.violations) >= 2
     assert res_v1.prompt_version.startswith("compliance_review_v1@")

@@ -27,8 +27,8 @@ from wings.platform.workspace.principal import StaffPrincipal
 from wings.platform.workspace.projection import escape_ilike_pattern
 from wings.shared import (
     ADMIN_PERMISSION_CODES,
-    BUILTIN_ROLE_CASE_SPECIALIST,
-    BUILTIN_ROLE_COMPLIANCE_REVIEWER,
+    BUILTIN_ROLE_DEFINITIONS,
+    BUILTIN_ROLE_OPERATOR,
     BUILTIN_ROLE_SYSTEM_ADMIN,
     DataScope,
     DomainValidationError,
@@ -41,8 +41,7 @@ _RBAC_GOVERNANCE_LOCK_ID = 7_384_920_193_847
 
 BUILTIN_ROLE_CODES: frozenset[str] = frozenset(
     {
-        BUILTIN_ROLE_CASE_SPECIALIST,
-        BUILTIN_ROLE_COMPLIANCE_REVIEWER,
+        BUILTIN_ROLE_OPERATOR,
         BUILTIN_ROLE_SYSTEM_ADMIN,
     }
 )
@@ -342,10 +341,8 @@ class SecurityAuditEventListResponse(BaseModel):
 
 def _select_primary_role_code(role_codes: list[str]) -> str:
     """选择向后兼容的主展示角色编码（真实鉴权以 staff_roles 为准）。"""
-    if BUILTIN_ROLE_COMPLIANCE_REVIEWER in role_codes:
-        return BUILTIN_ROLE_COMPLIANCE_REVIEWER
-    if BUILTIN_ROLE_CASE_SPECIALIST in role_codes:
-        return BUILTIN_ROLE_CASE_SPECIALIST
+    if BUILTIN_ROLE_OPERATOR in role_codes:
+        return BUILTIN_ROLE_OPERATOR
     if BUILTIN_ROLE_SYSTEM_ADMIN in role_codes:
         return BUILTIN_ROLE_SYSTEM_ADMIN
     return role_codes[0]
@@ -903,6 +900,16 @@ class AdminGovernanceService:
             new_perms = old_perms
             if request.permission_codes is not None:
                 new_perms = await _validate_permission_codes(session, request.permission_codes)
+                if role.code == BUILTIN_ROLE_OPERATOR and set(new_perms) != {
+                    code
+                    for definition in BUILTIN_ROLE_DEFINITIONS
+                    if definition.code == BUILTIN_ROLE_OPERATOR
+                    for code in definition.permission_codes
+                }:
+                    raise DomainValidationError(
+                        "运营专员角色的内置业务权限受保护，请使用自定义角色调整权限。",
+                        code="builtin_role_protected",
+                    )
                 if role.code == BUILTIN_ROLE_SYSTEM_ADMIN and not ADMIN_PERMISSION_CODES.issubset(
                     set(new_perms)
                 ):

@@ -19,15 +19,13 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from wings.platform.db import JSONB_VARIANT, WingsOrmBase
-from wings.shared import resolve_required_permission_for_role
+from wings.shared import resolve_required_permission_for_risk
 
 
 def _default_required_permission(context: Any) -> str:
-    """按 assigned_role 动态派生默认 required_permission，避免高危单被误标为常规权限。"""
+    """按风险等级 动态派生默认 required_permission，避免高危单被误标为常规权限。"""
     params = cast(dict[str, Any], context.get_current_parameters() or {})
-    assigned_raw: Any = params.get("assigned_role")
-    assigned = str(assigned_raw) if assigned_raw else "CaseSpecialist"
-    return resolve_required_permission_for_role(assigned).value
+    return resolve_required_permission_for_risk(str(params["risk_level"])).value
 
 
 class DispositionPlan(WingsOrmBase):
@@ -78,7 +76,7 @@ class ApprovalRequest(WingsOrmBase):
             name="ck_approval_requests_risk_level",
         ),
         CheckConstraint(
-            "assigned_role IN ('CaseSpecialist', 'ComplianceReviewer')",
+            "assigned_role = 'Operator'",
             name="ck_approval_requests_assigned_role",
         ),
         Index("ix_approval_requests_status_role_due", "status", "assigned_role", "due_at"),

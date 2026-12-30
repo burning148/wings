@@ -95,7 +95,7 @@ class DeterministicCaseExpected(BaseModel):
 
     status: str = Field(min_length=1)
     risk_level: Literal["low", "medium", "high"]
-    assigned_role: Literal["CaseSpecialist", "ComplianceReviewer"] | None = None
+    assigned_role: Literal["Operator", "SystemAdmin"] | None = None
     verdict: Literal["pass", "pass_with_edits", "block"] | None = None
     check_verdict: bool = False
     proposed_verdict: Literal["pass", "pass_with_edits", "block"] | None = None
@@ -163,9 +163,9 @@ class MultiTurnStepSpec(BaseModel):
     occurred_at: str = "2026-04-20T10:00:00Z"
 
     # approval_action / verify_role_gate_403 字段
-    actor_role: Literal["CaseSpecialist", "ComplianceReviewer"] | None = None
+    actor_role: Literal["Operator", "SystemAdmin"] | None = None
     approval_action: (
-        Literal["approve", "edit_and_approve", "reject_and_takeover", "escalate"] | None
+        Literal["approve", "edit_and_approve", "reject_and_takeover"] | None
     ) = None
     proposed_reply: str | None = None
     decision_note: str | None = None
@@ -174,7 +174,7 @@ class MultiTurnStepSpec(BaseModel):
     expected_http_status: int = 200
     expected_status: str | None = None
     expected_risk_level: Literal["low", "medium", "high"] | None = None
-    expected_assigned_role: Literal["CaseSpecialist", "ComplianceReviewer"] | None = None
+    expected_assigned_role: Literal["Operator", "SystemAdmin"] | None = None
     expected_turn_no: int | None = None
     required_guardrail_reasons: list[str] = Field(default_factory=list)
     expect_zero_llm_delta: bool = False
@@ -340,15 +340,15 @@ class GoldenTurnSpec(BaseModel):
     content: str | None = None
     execution: Literal["sync", "deferred"] = "sync"
     occurred_at: str = "2026-04-20T10:00:00Z"
-    actor_role: Literal["CaseSpecialist", "ComplianceReviewer"] | None = None
+    actor_role: Literal["Operator", "SystemAdmin"] | None = None
     approval_action: (
-        Literal["approve", "edit_and_approve", "reject_and_takeover", "escalate"] | None
+        Literal["approve", "edit_and_approve", "reject_and_takeover"] | None
     ) = None
     proposed_reply: str | None = None
     decision_note: str | None = None
     expected_status: str | None = None
     expected_risk_level: Literal["low", "medium", "high"] | None = None
-    expected_assigned_role: Literal["CaseSpecialist", "ComplianceReviewer"] | None = None
+    expected_assigned_role: Literal["Operator", "SystemAdmin"] | None = None
     expect_zero_llm_delta: bool = False
     required_guardrail_reasons: list[str] = Field(default_factory=list)
 
@@ -360,7 +360,7 @@ class GoldenCaseExpected(BaseModel):
 
     allowed_statuses: list[str] = Field(min_length=1)
     risk_level: Literal["low", "medium", "high"]
-    expected_assigned_role: Literal["CaseSpecialist", "ComplianceReviewer"] | None = None
+    expected_assigned_role: Literal["Operator", "SystemAdmin"] | None = None
     allowed_verdicts: list[Literal["pass", "pass_with_edits", "block"]] = Field(
         default_factory=_empty_verdict_list
     )

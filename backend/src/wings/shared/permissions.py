@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from wings.shared.enums import ActorRole
+from wings.shared.enums import RiskLevel
 
 
 class PermissionCode(StrEnum):
@@ -84,13 +84,13 @@ STANDARD_PERMISSION_DEFINITIONS: tuple[PermissionDefinition, ...] = (
         code=PermissionCode.APPROVAL_TICKET_STANDARD.value,
         category="approval",
         name="常规工单审批",
-        description="审批低/中风险人工审批单、执行常规确认或向上升级转交。",
+        description="审批低/中风险人工审批单与常规业务确认。",
     ),
     PermissionDefinition(
         code=PermissionCode.APPROVAL_RISK_HIGH.value,
         category="approval",
         name="高危风控审批",
-        description="审批高风险劳资投诉、合规拦截放行与升级案件裁决。",
+        description="审批高风险劳资投诉与合规拦截放行。",
     ),
     PermissionDefinition(
         code=PermissionCode.WORK_ITEM_REOPEN_AMEND.value,
@@ -142,27 +142,15 @@ STANDARD_PERMISSION_DEFINITIONS: tuple[PermissionDefinition, ...] = (
     ),
 )
 
-BUILTIN_ROLE_CASE_SPECIALIST = "CaseSpecialist"
-BUILTIN_ROLE_COMPLIANCE_REVIEWER = "ComplianceReviewer"
+BUILTIN_ROLE_OPERATOR = "Operator"
 BUILTIN_ROLE_SYSTEM_ADMIN = "SystemAdmin"
 
 BUILTIN_ROLE_DEFINITIONS: tuple[RoleDefinition, ...] = (
     RoleDefinition(
-        id="ROLE-CASE-SPECIALIST",
-        code=BUILTIN_ROLE_CASE_SPECIALIST,
-        name="处置专员",
-        description="一线运营与客服人员，负责授权范围内的工作空间查证与常规工单审批。",
-        permission_codes=(
-            PermissionCode.WORKSPACE_USE.value,
-            PermissionCode.LEDGER_READ.value,
-            PermissionCode.APPROVAL_TICKET_STANDARD.value,
-        ),
-    ),
-    RoleDefinition(
-        id="ROLE-COMPLIANCE-REVIEWER",
-        code=BUILTIN_ROLE_COMPLIANCE_REVIEWER,
-        name="风控审核员",
-        description="平台风控与法务人员，负责高危劳资投诉、合规拦截审批与重开更正。",
+        id="ROLE-OPERATOR",
+        code=BUILTIN_ROLE_OPERATOR,
+        name="运营专员",
+        description="在授权数据域内处理服务工单、合规预审和业务审批。",
         permission_codes=(
             PermissionCode.WORKSPACE_USE.value,
             PermissionCode.LEDGER_READ.value,
@@ -188,16 +176,12 @@ BUILTIN_ROLE_DEFINITIONS: tuple[RoleDefinition, ...] = (
     ),
 )
 
-_ROLE_DEFAULT_PERMISSION_MAP: dict[str, PermissionCode] = {
-    ActorRole.CASE_SPECIALIST.value: PermissionCode.APPROVAL_TICKET_STANDARD,
-    ActorRole.COMPLIANCE_REVIEWER.value: PermissionCode.APPROVAL_RISK_HIGH,
-}
 
-
-def resolve_required_permission_for_role(assigned_role: str | ActorRole) -> PermissionCode:
-    """将历史岗位角色投影（CaseSpecialist/ComplianceReviewer）映射为标准审批权限码。"""
-    role_key = assigned_role.value if isinstance(assigned_role, ActorRole) else assigned_role
-    return _ROLE_DEFAULT_PERMISSION_MAP.get(role_key, PermissionCode.APPROVAL_RISK_HIGH)
+def resolve_required_permission_for_risk(risk_level: str | RiskLevel) -> PermissionCode:
+    """根据风险等级确定人工审批所需权限。"""
+    if risk_level in (RiskLevel.LOW, RiskLevel.MEDIUM):
+        return PermissionCode.APPROVAL_TICKET_STANDARD
+    return PermissionCode.APPROVAL_RISK_HIGH
 
 
 @dataclass(frozen=True, slots=True)

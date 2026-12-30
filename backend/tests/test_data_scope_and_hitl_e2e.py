@@ -386,7 +386,7 @@ async def t4_env() -> AsyncIterator[dict[str, Any]]:
             msg_text: str,
             *,
             risk_level: str = "medium",
-            assigned_role: str = "CaseSpecialist",
+            assigned_role: str = "Operator",
             req_perm: str = PermissionCode.APPROVAL_TICKET_STANDARD.value,
         ) -> list[Any]:
             tkt = Ticket(
@@ -538,7 +538,7 @@ async def t4_env() -> AsyncIterator[dict[str, Any]]:
             disposition_plan_id=plan_cr_b.id,
             status="pending",
             risk_level="high",
-            assigned_role="ComplianceReviewer",
+            assigned_role="Operator",
             required_permission=PermissionCode.APPROVAL_RISK_HIGH.value,
             due_at=now + timedelta(hours=1),
             guardrail_reasons=[],
@@ -598,7 +598,7 @@ async def t4_env() -> AsyncIterator[dict[str, Any]]:
             email=f"site_a1_{tag}@wings-hr.cn",
             phone=None,
             display_name="甲一号站专员",
-            role="CaseSpecialist",
+            role="Operator",
             password_hash=hash_password("Pass123456!"),
             is_active=True,
             auth_version=1,
@@ -646,7 +646,7 @@ async def t4_env() -> AsyncIterator[dict[str, Any]]:
             [
                 StaffRoleRecord(staff_id=staff_a.id, role_id=custom_role.id, created_at=now),
                 StaffRoleRecord(
-                    staff_id=staff_site.id, role_id="ROLE-CASE-SPECIALIST", created_at=now
+                    staff_id=staff_site.id, role_id="ROLE-OPERATOR", created_at=now
                 ),
                 StaffRoleRecord(staff_id=staff_ro.id, role_id=readonly_role.id, created_at=now),
                 StaffDataScopeRecord(
@@ -848,7 +848,7 @@ async def test_workspace_three_tier_scope_dynamic_site_and_uncovered_warning(
                 disposition_plan_id=f"DP-A3-{t4_env['tag']}",
                 status="pending",
                 risk_level="medium",
-                assigned_role="CaseSpecialist",
+                assigned_role="Operator",
                 required_permission=PermissionCode.APPROVAL_TICKET_STANDARD.value,
                 due_at=now + timedelta(hours=2),
                 guardrail_reasons=[],
@@ -895,7 +895,7 @@ async def test_workspace_three_tier_scope_dynamic_site_and_uncovered_warning(
 
     # 3b. 全局视野风控审核员（chen.mo）同样持有 approval:ticket:standard，
     # 在未覆盖场景（is_uncovered=True）下应兜底看到 tkt_n1 并带预警标记，
-    # 而已被覆盖的常规专员单 tkt_a1 仍保持队列隔离。
+    # 已覆盖的常规待办也进入统一收件箱。
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         await _login(client, "chen.mo@wings-hr.cn", "wings-risk-123")
         r_cr = await client.get("/api/v1/workspace/threads")
@@ -904,7 +904,7 @@ async def test_workspace_three_tier_scope_dynamic_site_and_uncovered_warning(
         assert t4_env["tkt_n1"] in cr_by_eid
         assert cr_by_eid[t4_env["tkt_n1"]]["uncovered_scope_warning"] is True
         assert cr_by_eid[t4_env["tkt_n1"]]["uncovered_scope_message"]
-        assert t4_env["tkt_a1"] not in cr_by_eid
+        assert t4_env["tkt_a1"] in cr_by_eid
 
     # 4. 校验越权审计落盘
     async with factory() as session:
@@ -942,7 +942,7 @@ async def test_hitl_custom_role_approval_forged_header_and_live_revocation(
         await _login(client, t4_env["staff_a_email"], "Pass123456!")
         spoof = await client.post(
             f"/api/v1/approvals/{t4_env['appr_a1']}/actions",
-            headers={"X-Wings-Actor-Role": "ComplianceReviewer"},
+            headers={"X-Wings-Actor-Role": "Operator"},
             json={"action": "approve"},
         )
         assert spoof.status_code == 403
@@ -1057,7 +1057,7 @@ async def test_internal_ai_tools_sql_scope_partial_worker_and_bulk_audit(
         # get_high_risk_pending_overview 仅统计甲企业待审单
         overview = await get_high_risk_pending_overview(
             session,
-            staff_role="CaseSpecialist",
+            staff_role="Operator",
             staff_permissions=frozenset({PermissionCode.APPROVAL_TICKET_STANDARD.value}),
             data_scope=scope_a,
         )
@@ -1193,7 +1193,7 @@ async def test_multi_role_staff_header_matches_any_assigned_role(
                 email=dual_email,
                 phone=None,
                 display_name="双角色审批员",
-                role="ComplianceReviewer",
+                role="Operator",
                 password_hash=hash_password("Pass123456!"),
                 is_active=True,
                 auth_version=1,
@@ -1207,12 +1207,12 @@ async def test_multi_role_staff_header_matches_any_assigned_role(
             [
                 StaffRoleRecord(
                     staff_id=dual_id,
-                    role_id="ROLE-CASE-SPECIALIST",
+                    role_id="ROLE-SYSTEM-ADMIN",
                     created_at=now,
                 ),
                 StaffRoleRecord(
                     staff_id=dual_id,
-                    role_id="ROLE-COMPLIANCE-REVIEWER",
+                    role_id="ROLE-OPERATOR",
                     created_at=now,
                 ),
                 StaffDataScopeRecord(
@@ -1231,11 +1231,10 @@ async def test_multi_role_staff_header_matches_any_assigned_role(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as client:
             await _login(client, dual_email, "Pass123456!")
-            # 尽管 staff.role 默认投影为优先级更高的 ComplianceReviewer，
-            # 该员工同时持有 CaseSpecialist，携带该头不得被 403 误拒。
+            # 系统管理员请求头与员工持有的角色之一匹配，审批以权限集合判定。
             resp = await client.post(
                 f"/api/v1/approvals/{t4_env['appr_a2']}/actions",
-                headers={"X-Wings-Actor-Role": "CaseSpecialist"},
+                headers={"X-Wings-Actor-Role": "SystemAdmin"},
                 json={"action": "approve", "decision_note": "双角色合法审批"},
             )
             assert resp.status_code == 200, resp.text

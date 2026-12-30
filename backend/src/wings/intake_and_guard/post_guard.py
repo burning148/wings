@@ -6,7 +6,7 @@
 3. 工具查询空结果与不支持管辖区强制 Fail-Closed。
 4. 账务/考勤差异强制 Fail-Closed。
 5. 对外输出 PII 二次复检（确保零原始合成 PII 外泄）。
-6. 确定性岗位路由（`ComplianceReviewer` 高危 30 分钟，`CaseSpecialist` 中危 4 小时）。
+6. 统一运营审批时限（高危 30 分钟，中危 4 小时）。
 """
 
 from __future__ import annotations
@@ -225,11 +225,7 @@ def evaluate_post_guardrail(data: PostGuardInput) -> PostGuardResult:
             effective_risk_level=effective_risk,
             auto_closable=False,
             direct_human_takeover=True,
-            assigned_role=(
-                ActorRole.COMPLIANCE_REVIEWER
-                if effective_risk == RiskLevel.HIGH
-                else ActorRole.CASE_SPECIALIST
-            ),
+            assigned_role=ActorRole.OPERATOR,
             sla_minutes=(
                 HIGH_RISK_SLA_MINUTES
                 if effective_risk == RiskLevel.HIGH
@@ -329,11 +325,7 @@ def evaluate_post_guardrail(data: PostGuardInput) -> PostGuardResult:
         assigned_role: ActorRole | None = None
         sla_minutes: int | None = None
     else:
-        assigned_role = (
-            ActorRole.COMPLIANCE_REVIEWER
-            if effective_risk == RiskLevel.HIGH
-            else ActorRole.CASE_SPECIALIST
-        )
+        assigned_role = ActorRole.OPERATOR
         sla_minutes = (
             HIGH_RISK_SLA_MINUTES if effective_risk == RiskLevel.HIGH else MEDIUM_RISK_SLA_MINUTES
         )
@@ -424,11 +416,7 @@ def evaluate_compliance_post_guardrail(data: CompliancePostGuardInput) -> Compli
             proposed_verdict=ComplianceVerdict.BLOCK,
             auto_closable=False,
             direct_human_takeover=True,
-            assigned_role=(
-                ActorRole.COMPLIANCE_REVIEWER
-                if effective_risk == RiskLevel.HIGH
-                else ActorRole.CASE_SPECIALIST
-            ),
+            assigned_role=ActorRole.OPERATOR,
             sla_minutes=(
                 HIGH_RISK_SLA_MINUTES
                 if effective_risk == RiskLevel.HIGH
@@ -662,11 +650,7 @@ def evaluate_compliance_post_guardrail(data: CompliancePostGuardInput) -> Compli
         else:
             proposed_verdict = ComplianceVerdict.PASS_WITH_EDITS
 
-        assigned_role = (
-            ActorRole.COMPLIANCE_REVIEWER
-            if effective_risk == RiskLevel.HIGH
-            else ActorRole.CASE_SPECIALIST
-        )
+        assigned_role = ActorRole.OPERATOR
         sla_minutes = (
             HIGH_RISK_SLA_MINUTES if effective_risk == RiskLevel.HIGH else MEDIUM_RISK_SLA_MINUTES
         )

@@ -217,8 +217,7 @@ def build_workspace_router(
         response_model=WorkThreadDetail,
         operation_id="stopWorkspaceThreadRun",
         summary=(
-            "Explicitly stop an active background run and persist partial reply "
-            "with stopped trace"
+            "Explicitly stop an active background run and persist partial reply with stopped trace"
         ),
     )
     async def stop_workspace_thread_run(
@@ -331,7 +330,7 @@ def build_workspace_router(
         "/threads/{thread_id}/confirm-action/{confirm_id}",
         response_model=WorkspaceThreadMutationResponse,
         operation_id="confirmWorkspaceThreadAction",
-        summary="Execute a pending inline action confirmation card (escalate / takeover / amend)",
+        summary="执行待确认的人工接管或更正确认卡",
     )
     async def confirm_workspace_thread_action(
         thread_id: str,

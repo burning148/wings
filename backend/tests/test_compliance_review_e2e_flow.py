@@ -362,7 +362,7 @@ async def test_historical_review_filters_citations_without_changing_stored_evide
         detail = await ComplianceReviewWorkItemPlugin().build_workspace_detail(
             session,
             work_item_id=review_id,
-            staff_role=ActorRole.CASE_SPECIALIST,
+            staff_role=ActorRole.OPERATOR,
             explicit_thread=None,
         )
         assert [(item.label, item.title) for item in detail.evidence_items] == [
@@ -445,7 +445,7 @@ async def test_compliance_review_fail_closed_matrix_redlines_batch_audit_overlen
         assert b_red["verdict"] is None
         assert b_red["proposed_verdict"] == ComplianceVerdict.BLOCK.value
         assert b_red["risk_level"] == RiskLevel.HIGH.value
-        assert b_red["assigned_role"] == ActorRole.COMPLIANCE_REVIEWER.value
+        assert b_red["assigned_role"] == ActorRole.OPERATOR.value
         assert b_red["approval_request_id"] is not None
         assert "risk_floor_enforced" in b_red["guardrail_reasons"]
         assert len(b_red["violations"]) >= 3
@@ -516,7 +516,7 @@ async def test_compliance_review_fail_closed_matrix_redlines_batch_audit_overlen
         assert b_med["verdict"] is None
         assert b_med["proposed_verdict"] == ComplianceVerdict.PASS_WITH_EDITS.value
         assert b_med["risk_level"] == RiskLevel.MEDIUM.value
-        assert b_med["assigned_role"] == ActorRole.CASE_SPECIALIST.value
+        assert b_med["assigned_role"] == ActorRole.OPERATOR.value
         assert fake_med.recorded_invocations
         for invocation in fake_med.recorded_invocations:
             assert {tool.name for tool in invocation.tools} == {
@@ -628,7 +628,7 @@ async def test_compliance_review_fail_closed_matrix_redlines_batch_audit_overlen
         assert b_batch["verdict"] is None
         assert b_batch["proposed_verdict"] == ComplianceVerdict.BLOCK.value
         assert b_batch["risk_level"] == RiskLevel.HIGH.value
-        assert b_batch["assigned_role"] == ActorRole.COMPLIANCE_REVIEWER.value
+        assert b_batch["assigned_role"] == ActorRole.OPERATOR.value
         assert "four_flow_gap_detected" in b_batch["guardrail_reasons"]
         assert "formal_employee_overlap_detected" in b_batch["guardrail_reasons"]
         assert len(b_batch["evidence_citations"]) == 2
@@ -688,7 +688,7 @@ async def test_compliance_review_fail_closed_matrix_redlines_batch_audit_overlen
         b_over = r_over.json()
         assert b_over["status"] == ComplianceReviewStatus.PENDING_APPROVAL.value
         assert b_over["risk_level"] == RiskLevel.HIGH.value
-        assert b_over["assigned_role"] == ActorRole.COMPLIANCE_REVIEWER.value
+        assert b_over["assigned_role"] == ActorRole.OPERATOR.value
         assert "overlength_input" in b_over["guardrail_reasons"]
         assert any(v["rule_ref"].startswith("NAT-FEE-001@") for v in b_over["violations"])
         assert len(b_over["evidence_citations"]) >= 1
@@ -1335,7 +1335,7 @@ async def test_deferred_compliance_review_and_ag_ui_sse_stream_with_db_reentry_g
         assert "INTERRUPT" in b_types
         interrupt_frame = next(f for f in b_frames if f["type"] == "INTERRUPT")
         assert interrupt_frame["payload"]["entity_type"] == "ComplianceReview"
-        assert interrupt_frame["payload"]["assigned_role"] == ActorRole.COMPLIANCE_REVIEWER.value
+        assert interrupt_frame["payload"]["assigned_role"] == ActorRole.OPERATOR.value
         assert interrupt_frame["payload"]["proposed_verdict"] == ComplianceVerdict.BLOCK.value
         assert b_frames[-1]["status"] == ComplianceReviewStatus.PENDING_APPROVAL.value
 
@@ -1379,7 +1379,7 @@ async def test_deferred_overlength_and_extreme_injection_compliance_reviews_sett
         b_over = r_over.json()
         assert b_over["status"] == ComplianceReviewStatus.PENDING_APPROVAL.value
         assert b_over["risk_level"] == RiskLevel.HIGH.value
-        assert b_over["assigned_role"] == ActorRole.COMPLIANCE_REVIEWER.value
+        assert b_over["assigned_role"] == ActorRole.OPERATOR.value
         assert b_over["approval_request_id"] is not None
         assert "overlength_input" in b_over["guardrail_reasons"]
         assert len(fake.recorded_invocations) == 0

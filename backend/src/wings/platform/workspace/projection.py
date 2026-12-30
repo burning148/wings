@@ -14,10 +14,9 @@ from typing import Any, Literal, cast
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from wings.delivery_and_audit import AuditEventRecord
 from wings.platform.hitl.models import ApprovalRequest, DispositionPlan
 from wings.platform.workspace.actions import resolve_action_success_message
-from wings.platform.workspace.models import WorkThread, WorkThreadMessage
+from wings.platform.workspace.models import WorkThreadMessage
 from wings.platform.workspace.schemas import (
     ThreadMessageSender,
     ThreadRiskLevel,
@@ -41,7 +40,7 @@ from wings.shared import (
     EvidenceSourceType,
     PiiRedactor,
     TicketStatus,
-    resolve_required_permission_for_role,
+    resolve_required_permission_for_risk,
 )
 
 CST_OFFSET = timedelta(hours=8)
@@ -186,8 +185,6 @@ def resolve_risk_label(status_val: ThreadStatus, risk_level: ThreadRiskLevel) ->
         return "AI 已闭环"
     if status_val == "resolved":
         return "已处理"
-    if status_val == "escalated":
-        return "已升级转交"
     if status_val == "human_takeover":
         return "人工接管"
     if status_val == "chatting":
@@ -469,194 +466,55 @@ def resolve_entity_lifecycle(
     raw_status: str,
     raw_risk: str,
     latest_appr: ApprovalRequest | None,
-    audits: Sequence[AuditEventRecord],
     staff_role: ActorRole | None,
-    explicit_thread: WorkThread | None,
     staff_permissions: frozenset[str] | None = None,
     staff_data_scope: DataScope | None = None,
     client_id: str | None = None,
     site_id: str | None = None,
-    is_uncovered: bool = False,
-    has_scoped_staff_for_permission: bool = False,
 ) -> tuple[ThreadStatus, ThreadRiskLevel, ActorRole | None, str | None, bool]:
-    """返回 `(thread_status, risk_level, assigned_role, read_only_reason, include_in_list)`。
-
-    同时支持基于标准 `PermissionCode` + 三级 `DataScope` 的双重判定与未覆盖范围全局兜底。
-    """
+    """按审批权限与数据域投影事项生命周期和待办可见性。"""
     risk_val = cast(
         ThreadRiskLevel,
         raw_risk if raw_risk in ("low", "medium", "high") else "medium",
     )
-    role_value = staff_role.value if staff_role is not None else None
-    was_escalated_by_me = bool(
-        role_value
-        and any(
-            ev.event_type == "approval_escalated" and ev.actor_role == role_value
-            for ev in audits
-        )
-    )
-    scope_covered = (
-        True
-        if staff_data_scope is None
-        else staff_data_scope.covers(client_id, site_id)
-    )
+    scope_covered = staff_data_scope is None or staff_data_scope.covers(client_id, site_id)
 
     if (
         raw_status == "pending_approval"
         and latest_appr is not None
         and latest_appr.status == ApprovalStatus.PENDING.value
     ):
-        assigned = (
-            ActorRole(latest_appr.assigned_role)
-            if latest_appr.assigned_role in {r.value for r in ActorRole}
-            else None
-        )
         risk_val = cast(ThreadRiskLevel, latest_appr.risk_level)
-        required_perm = (
-            latest_appr.required_permission
-            or resolve_required_permission_for_role(latest_appr.assigned_role).value
+        required_perm = latest_appr.required_permission or (
+            resolve_required_permission_for_risk(risk_val).value
         )
         has_perm = (
             (required_perm in staff_permissions)
             if staff_permissions is not None
-            else (assigned is not None and assigned == staff_role)
+            else staff_role == ActorRole.OPERATOR
         )
         if not scope_covered:
-            return (
-                "pending",
-                risk_val,
-                assigned,
-                "该事项不在你的数据域范围内，无权访问。",
-                False,
-            )
-        if has_perm:
-            # 内置岗位分流：默认或已覆盖单据下风控审核员聚焦高危/已升级单（不被常规专员单刷屏）；
-            # 当系统已启用非全局专员分工且当前企业/站点无人覆盖（is_uncovered）时，
-            # 兜底推送给所有具备对应权限的全局视野账号；
-            # 自定义角色（staff_role 为 None）按权限码直接纳入待办。
-            uncovered_global_fallback = (
-                is_uncovered
-                and has_scoped_staff_for_permission
-                and staff_data_scope is not None
-                and staff_data_scope.is_all
-            )
-            same_builtin_queue = (
-                uncovered_global_fallback
-                or staff_role is None
-                or assigned is None
-                or assigned == staff_role
-            )
-            return "pending", risk_val, assigned, None, same_builtin_queue
-        if was_escalated_by_me:
-            return (
-                "escalated",
-                risk_val,
-                assigned,
-                "该事项已升级转交风控审核员，当前仅可只读跟进。",
-                True,
-            )
-        role_zh = "风控审核员" if assigned == ActorRole.COMPLIANCE_REVIEWER else "处置专员"
-        return (
-            "pending",
-            risk_val,
-            assigned,
-            f"该事项当前由{role_zh}负责，你仅可只读查看。",
-            False,
-        )
+            return "pending", risk_val, ActorRole.OPERATOR, "该事项不在你的数据域范围内。", False
+        reason = None if has_perm else "当前账号缺少所需审批权限，你仅可只读查看。"
+        return "pending", risk_val, ActorRole.OPERATOR, reason, has_perm
 
     if raw_status in (TicketStatus.RESOLVED.value, ComplianceReviewStatus.COMPLETED.value):
-        if latest_appr is None:
-            assigned_auto = (
-                ActorRole(explicit_thread.assigned_role)
-                if explicit_thread is not None
-                and explicit_thread.assigned_role in {r.value for r in ActorRole}
-                else (
-                    ActorRole.COMPLIANCE_REVIEWER
-                    if risk_val == "high"
-                    else ActorRole.CASE_SPECIALIST
-                )
-            )
-            if not scope_covered:
-                return "auto_closed", risk_val, assigned_auto, None, False
-            if staff_permissions is not None:
-                auto_perm = resolve_required_permission_for_role(assigned_auto).value
-                relevant = auto_perm in staff_permissions
-            else:
-                relevant = assigned_auto == staff_role
-            return "auto_closed", risk_val, assigned_auto, None, relevant
+        status: ThreadStatus = "resolved" if latest_appr is not None else "auto_closed"
+    elif raw_status == TicketStatus.HUMAN_TAKEOVER.value:
+        status = "human_takeover"
+    else:
+        return "chatting", risk_val, ActorRole.OPERATOR, None, False
 
-        assigned_done = (
-            ActorRole(latest_appr.assigned_role)
-            if latest_appr.assigned_role in {r.value for r in ActorRole}
-            else None
-        )
-        if not scope_covered:
-            return "resolved", risk_val, assigned_done, None, False
-        required_perm = (
-            latest_appr.required_permission
-            or resolve_required_permission_for_role(latest_appr.assigned_role).value
-        )
-        has_perm = (
-            (required_perm in staff_permissions)
-            if staff_permissions is not None
-            else (assigned_done == staff_role)
-        )
-        relevant = (
-            has_perm
-            or (role_value is not None and latest_appr.decided_by_role == role_value)
-            or was_escalated_by_me
-        )
-        escalated_ro = (
-            "该事项已升级转交风控审核员处理，当前仅可只读跟进。"
-            if was_escalated_by_me and assigned_done != staff_role
-            else None
-        )
-        return "resolved", risk_val, assigned_done, escalated_ro, relevant
-
-    if raw_status == TicketStatus.HUMAN_TAKEOVER.value:
-        if not scope_covered:
-            return "human_takeover", risk_val, None, None, False
-        if latest_appr is not None:
-            assigned_tk = (
-                ActorRole(latest_appr.assigned_role)
-                if latest_appr.assigned_role in {r.value for r in ActorRole}
-                else None
-            )
-            required_perm = (
-                latest_appr.required_permission
-                or resolve_required_permission_for_role(latest_appr.assigned_role).value
-            )
-            has_perm = (
-                (required_perm in staff_permissions)
-                if staff_permissions is not None
-                else (assigned_tk == staff_role)
-            )
-            relevant = (
-                has_perm
-                or (role_value is not None and latest_appr.decided_by_role == role_value)
-                or was_escalated_by_me
-            )
-            escalated_ro = (
-                "该事项已升级转交风控审核员处理，当前仅可只读跟进。"
-                if was_escalated_by_me and assigned_tk != staff_role
-                else None
-            )
-            return "human_takeover", risk_val, assigned_tk, escalated_ro, relevant
-        assigned_tk = (
-            ActorRole.COMPLIANCE_REVIEWER if risk_val == "high" else ActorRole.CASE_SPECIALIST
-        )
-        if staff_permissions is not None:
-            tk_perm = resolve_required_permission_for_role(assigned_tk).value
-            return "human_takeover", risk_val, assigned_tk, None, tk_perm in staff_permissions
-        return "human_takeover", risk_val, assigned_tk, None, assigned_tk == staff_role
-
-    assigned_proc = (
-        ActorRole(explicit_thread.assigned_role)
-        if explicit_thread is not None
-        and explicit_thread.assigned_role in {r.value for r in ActorRole}
-        else (ActorRole.COMPLIANCE_REVIEWER if risk_val == "high" else ActorRole.CASE_SPECIALIST)
-    )
-    return "chatting", risk_val, assigned_proc, None, False
+    required_perm = (
+        latest_appr.required_permission if latest_appr is not None else None
+    ) or resolve_required_permission_for_risk(risk_val).value
+    if staff_permissions is None:
+        relevant = staff_role == ActorRole.OPERATOR
+    else:
+        relevant = required_perm in staff_permissions
+        if latest_appr is not None and staff_role is not None:
+            relevant |= latest_appr.decided_by_role == staff_role.value
+    return status, risk_val, ActorRole.OPERATOR, None, scope_covered and relevant
 
 
 def message_from_row(row: WorkThreadMessage) -> WorkThreadMessageView:
@@ -666,7 +524,10 @@ def message_from_row(row: WorkThreadMessage) -> WorkThreadMessageView:
         if "title" in clean_fact:
             fact_card = WorkspaceFactCard.model_validate(clean_fact)
     action_confirm: WorkspaceActionConfirm | None = None
-    if isinstance(row.action_confirm_json, dict):
+    if isinstance(row.action_confirm_json, dict) and row.action_confirm_json.get("kind") in (
+        "takeover",
+        "amend",
+    ):
         clean_confirm = {
             k: v
             for k, v in row.action_confirm_json.items()
@@ -707,13 +568,11 @@ async def load_entity_aux(
 ) -> tuple[
     dict[str, ApprovalRequest],
     dict[str, DispositionPlan],
-    dict[str, list[AuditEventRecord]],
 ]:
     latest_apprs: dict[str, ApprovalRequest] = {}
     latest_plans: dict[str, DispositionPlan] = {}
-    audits_map: dict[str, list[AuditEventRecord]] = {}
     if not entity_ids:
-        return latest_apprs, latest_plans, audits_map
+        return latest_apprs, latest_plans
 
     apprs = (
         (
@@ -755,21 +614,4 @@ async def load_entity_aux(
     for plan in plans:
         latest_plans.setdefault(plan.entity_id, plan)
 
-    audits = (
-        (
-            await session.execute(
-                select(AuditEventRecord)
-                .where(
-                    AuditEventRecord.entity_type == entity_type,
-                    AuditEventRecord.entity_id.in_(entity_ids),
-                )
-                .order_by(AuditEventRecord.created_at.asc())
-            )
-        )
-        .scalars()
-        .all()
-    )
-    for ev in audits:
-        audits_map.setdefault(ev.entity_id, []).append(ev)
-
-    return latest_apprs, latest_plans, audits_map
+    return latest_apprs, latest_plans

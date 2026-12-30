@@ -284,7 +284,7 @@ async def _handle_high_risk_pending_overview(
     args: BaseModel,
 ) -> ToolInvocationResult:
     del args
-    role = ctx.resolve_actor_role_label() or ActorRole.CASE_SPECIALIST.value
+    role = ctx.resolve_actor_role_label() or ActorRole.OPERATOR.value
     envelope = await get_high_risk_pending_overview(
         session,
         staff_role=role,

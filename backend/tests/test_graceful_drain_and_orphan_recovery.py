@@ -568,7 +568,7 @@ async def test_orphan_sweep_reclaims_crashed_stopped_and_expired_reserved_runs(
                     entity_type=None,
                     entity_id=None,
                     owner_staff_id="STAFF-CS-001",
-                    assigned_role="CaseSpecialist",
+                    assigned_role="Operator",
                     title=f"测试会话 {tid}",
                     subtitle="孤儿回收测试",
                     status="chatting",

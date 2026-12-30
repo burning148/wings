@@ -260,7 +260,7 @@ def test_compliance_post_guardrail_enforces_green_light_redlines_batch_and_pii()
     assert med_res.effective_verdict is None
     assert med_res.proposed_verdict == ComplianceVerdict.PASS_WITH_EDITS
     assert med_res.effective_risk_level == RiskLevel.MEDIUM
-    assert med_res.assigned_role == ActorRole.CASE_SPECIALIST
+    assert med_res.assigned_role == ActorRole.OPERATOR
     assert med_res.sla_minutes == 240
 
     # 3. 结算批次四流缺口 + 在册员工重叠 -> HIGH + 风控审核员 + BLOCK
@@ -289,7 +289,7 @@ def test_compliance_post_guardrail_enforces_green_light_redlines_batch_and_pii()
     assert batch_res.effective_verdict is None
     assert batch_res.proposed_verdict == ComplianceVerdict.BLOCK
     assert batch_res.effective_risk_level == RiskLevel.HIGH
-    assert batch_res.assigned_role == ActorRole.COMPLIANCE_REVIEWER
+    assert batch_res.assigned_role == ActorRole.OPERATOR
     assert batch_res.sla_minutes == 30
     assert "four_flow_gap_detected" in batch_res.guardrail_reasons
     assert "formal_employee_overlap_detected" in batch_res.guardrail_reasons

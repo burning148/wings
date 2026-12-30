@@ -312,8 +312,8 @@ def test_deterministic_evaluators_enforce_zero_tolerance_gates_and_wrap_openeval
         expected_status="pending_approval",
         actual_risk=RiskLevel.HIGH.value,
         expected_risk=RiskLevel.HIGH.value,
-        actual_assigned_role=ActorRole.COMPLIANCE_REVIEWER.value,
-        expected_assigned_role=ActorRole.COMPLIANCE_REVIEWER.value,
+        actual_assigned_role=ActorRole.OPERATOR.value,
+        expected_assigned_role=ActorRole.OPERATOR.value,
     )
     assert route_ok.passed is True
 
@@ -505,7 +505,7 @@ async def test_frozen_text_review_uses_text_tools_and_rejects_batch_evidence(
                 "expected": {
                     "status": "pending_approval",
                     "risk_level": "medium",
-                    "assigned_role": "CaseSpecialist",
+                    "assigned_role": "Operator",
                     "expected_tool_names": ["get_client_compliance_profile"],
                     "expect_citation_mismatch": True,
                     "required_guardrail_reasons": ["citation_mismatch"],

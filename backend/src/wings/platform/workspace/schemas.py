@@ -15,7 +15,6 @@ ThreadStatus = Literal[
     "pending",
     "resolved",
     "auto_closed",
-    "escalated",
     "human_takeover",
     "chatting",
 ]
@@ -34,7 +33,6 @@ DraftKind = Literal["outbound_reply", "compliance_rewrite", "settlement_block"]
 ThreadCommandIntent = Literal[
     "rewrite_draft",
     "read_only_followup",
-    "escalate",
     "takeover",
     "amend",
 ]
@@ -174,7 +172,7 @@ class ThreadCommandActionConfirm(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str
-    kind: Literal["escalate", "takeover", "amend"]
+    kind: Literal["takeover", "amend"]
     title: str
     description: str
     confirm_label: str

@@ -122,21 +122,6 @@ def classify_thread_command_intent(
     question_tokens = ("?", "？", "为什么", "为何", "是否", "有没有", "吗", "多少", "几次")
     is_question = any(q in text for q in question_tokens)
 
-    escalate_markers = (
-        "转交风控",
-        "升级风控",
-        "转风控",
-        "升级转交",
-        "转给风控",
-        "转交审核",
-        "升级审核",
-        "上报风控",
-        "涉及仲裁",
-        "申请仲裁",
-        "仲裁",
-        "12333",
-        "工伤",
-    )
     takeover_markers = (
         "人工接管",
         "驳回接管",
@@ -207,8 +192,6 @@ def classify_thread_command_intent(
         "去掉",
     )
 
-    if any(m in text for m in escalate_markers) and not is_question:
-        return "escalate"
     if any(m in text for m in takeover_markers) and not is_question:
         return "takeover"
     if any(m in text for m in amend_markers) and (is_closed or "更正" in text or "算错了" in text):
@@ -242,24 +225,13 @@ def enforce_intent_guardrails(
     if is_read_only and intent != "read_only_followup":
         raise AuthorizationError(read_only_reason or "当前工作会话为只读状态，不可发起操作指令。")
 
-    has_high_risk_perm = (
-        PermissionCode.APPROVAL_RISK_HIGH.value in staff_permissions
-        if staff_permissions is not None
-        else staff_role == ActorRole.COMPLIANCE_REVIEWER
-    )
     has_amend_perm = (
         PermissionCode.WORK_ITEM_REOPEN_AMEND.value in staff_permissions
         if staff_permissions is not None
-        else staff_role == ActorRole.COMPLIANCE_REVIEWER
+        else staff_role == ActorRole.OPERATOR
     )
 
-    if intent == "escalate":
-        if has_high_risk_perm:
-            raise AuthorizationError("风控审核员无需再次升级转交风控。")
-        if not has_pending_approval or thread_status != "pending":
-            raise IdempotencyConflictError("当前事项没有待确认的人工审批单，无法发起升级转交。")
-
-    elif intent == "takeover":
+    if intent == "takeover":
         if not has_pending_approval or thread_status != "pending":
             raise IdempotencyConflictError("当前事项没有待确认的人工审批单，无法发起人工接管。")
 
@@ -279,7 +251,7 @@ def enforce_intent_guardrails(
                 "仅已闭环或已自动发出的记录支持追加更正说明（Append-Only）。"
             )
         if risk_level == RiskLevel.HIGH and not has_amend_perm:
-            raise AuthorizationError("高风险已闭环事项仅风控审核员可追加更正说明。")
+            raise AuthorizationError("追加高风险事项更正说明需要重开更正权限。")
 
 
 def _extract_monetary_numbers(text: str) -> set[str]:
@@ -595,8 +567,7 @@ async def _deterministic_followup_lookup(
 
 def _build_confirm_card(
     *,
-    intent: Literal["escalate", "takeover", "amend"],
-    entity_type: Literal["Ticket", "ComplianceReview"],
+    intent: Literal["takeover", "amend"],
     redacted_user: str,
     amended_reply: str | None = None,
     confirm_title: str | None = None,
@@ -604,19 +575,6 @@ def _build_confirm_card(
     confirm_label: str | None = None,
 ) -> ThreadCommandActionConfirm:
     cid = f"act-{uuid.uuid4().hex[:12]}"
-    entity_zh = "服务工单" if entity_type == "Ticket" else "合规预审单"
-
-    if intent == "escalate":
-        return ThreadCommandActionConfirm(
-            id=cid,
-            kind="escalate",
-            title=confirm_title or "升级转交风控审核员",
-            description=confirm_description
-            or f"确认后将当前{entity_zh}转交风控审核员复核，你当前侧将切换为只读跟进状态。",
-            confirm_label=confirm_label or "确认升级转交风控",
-            resolved=False,
-            meta={"decision_note": redacted_user[:500]},
-        )
 
     if intent == "takeover":
         return ThreadCommandActionConfirm(
@@ -1042,26 +1000,6 @@ async def run_thread_command(
             fact_summary_card=scrubbed_card,
             evidence_items=ev_items,
         )
-    elif effective_intent == "escalate":
-        raw_reply = (
-            parsed_draft.reply_text
-            if parsed_draft is not None and parsed_draft.reply_text.strip()
-            else "已收到升级转交指令。确认后将转交风控审核员接手处理，你的视图将切换为只读跟进："
-        )
-        confirm_card = _build_confirm_card(
-            intent="escalate",
-            entity_type=resolved_entity_type,
-            redacted_user=redacted_user,
-            confirm_title=parsed_draft.confirm_title if parsed_draft else None,
-            confirm_description=parsed_draft.confirm_description if parsed_draft else None,
-            confirm_label="确认升级转交风控",
-        )
-        result = ThreadCommandResult(
-            intent="escalate",
-            reply_text=redactor.redact_text(raw_reply, known_names=scrub_names),
-            redacted_user_message=redacted_user,
-            action_confirm=confirm_card,
-        )
     elif effective_intent == "takeover":
         raw_reply = (
             parsed_draft.reply_text
@@ -1070,7 +1008,6 @@ async def run_thread_command(
         )
         confirm_card = _build_confirm_card(
             intent="takeover",
-            entity_type=resolved_entity_type,
             redacted_user=redacted_user,
             confirm_title=parsed_draft.confirm_title if parsed_draft else None,
             confirm_description=parsed_draft.confirm_description if parsed_draft else None,
@@ -1095,7 +1032,6 @@ async def run_thread_command(
         )
         confirm_card = _build_confirm_card(
             intent="amend",
-            entity_type=resolved_entity_type,
             redacted_user=redacted_user,
             amended_reply=prepared_amend,
             confirm_title=parsed_draft.confirm_title if parsed_draft else None,

@@ -768,7 +768,7 @@ async def test_thread_command_stop_and_cross_account_isolation(
                 turn_no=1,
                 status=ApprovalStatus.PENDING.value,
                 risk_level=RiskLevel.MEDIUM.value,
-                assigned_role=ActorRole.CASE_SPECIALIST.value,
+                assigned_role=ActorRole.OPERATOR.value,
                 due_at=now + timedelta(hours=2),
                 guardrail_reasons=[],
                 idempotency_key=f"par-appr-{uuid.uuid4().hex[:8]}",
@@ -854,7 +854,7 @@ async def test_same_role_peer_sees_is_running_false_on_shared_thread(
                 email=peer_email,
                 phone=f"139{uuid.uuid4().int % 100000000:08d}",
                 display_name="周明",
-                role=ActorRole.CASE_SPECIALIST.value,
+                role=ActorRole.OPERATOR.value,
                 password_hash=hash_password(peer_password),
                 is_active=True,
                 created_at=now,
@@ -865,7 +865,7 @@ async def test_same_role_peer_sees_is_running_false_on_shared_thread(
         session.add(
             StaffRoleRecord(
                 staff_id=peer_id,
-                role_id="ROLE-CASE-SPECIALIST",
+                role_id="ROLE-OPERATOR",
                 created_at=now,
             )
         )
@@ -933,7 +933,7 @@ async def test_same_role_peer_sees_is_running_false_on_shared_thread(
                 turn_no=1,
                 status=ApprovalStatus.PENDING.value,
                 risk_level=RiskLevel.MEDIUM.value,
-                assigned_role=ActorRole.CASE_SPECIALIST.value,
+                assigned_role=ActorRole.OPERATOR.value,
                 due_at=now + timedelta(hours=2),
                 guardrail_reasons=[],
                 idempotency_key=f"peer-appr-{uuid.uuid4().hex[:8]}",

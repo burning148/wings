@@ -10,7 +10,7 @@ from typing import Literal, cast
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from wings.delivery_and_audit import AuditEventRecord, OutboundMessageRecord
+from wings.delivery_and_audit import OutboundMessageRecord
 from wings.domain_ledger import (
     Client,
     ComplianceReview,
@@ -67,7 +67,7 @@ from wings.shared import (
     EvidenceCitation,
     IdempotencyConflictError,
     RiskLevel,
-    resolve_required_permission_for_role,
+    resolve_required_permission_for_risk,
 )
 from wings.verticals.compliance_reviews.applicability import filter_applicable_evidence
 from wings.verticals.compliance_reviews.workflow import (
@@ -341,7 +341,7 @@ class ComplianceReviewWorkItemPlugin:
             stmt = stmt.where(scope_clause)
         cr_rows = (await session.execute(stmt)).all()
         cr_ids = [str(cr.id) for cr, _, _ in cr_rows]
-        cr_apprs, cr_plans, cr_audits = await load_entity_aux(
+        cr_apprs, cr_plans = await load_entity_aux(
             session, entity_type="ComplianceReview", entity_ids=cr_ids
         )
 
@@ -351,9 +351,8 @@ class ComplianceReviewWorkItemPlugin:
             cr_id = str(cr.id)
             explicit = explicit_by_id.get(cr_id)
             latest_appr = cr_apprs.get(cr_id)
-            audits = cr_audits.get(cr_id, [])
             is_uncovered = False
-            has_scoped_staff_for_perm = False
+
             if (
                 str(cr.status) == "pending_approval"
                 and latest_appr is not None
@@ -362,9 +361,9 @@ class ComplianceReviewWorkItemPlugin:
             ):
                 req_perm = (
                     latest_appr.required_permission
-                    or resolve_required_permission_for_role(latest_appr.assigned_role).value
+                    or resolve_required_permission_for_risk(latest_appr.risk_level).value
                 )
-                has_scoped_staff_for_perm = uncovered_index.has_scoped_staff(req_perm)
+
                 is_uncovered = uncovered_index.is_uncovered(
                     client_id=cr.client_id,
                     site_id=cr.site_id,
@@ -374,15 +373,11 @@ class ComplianceReviewWorkItemPlugin:
                 raw_status=str(cr.status),
                 raw_risk=str(cr.risk_level),
                 latest_appr=latest_appr,
-                audits=audits,
                 staff_role=staff_role,
-                explicit_thread=explicit,
                 staff_permissions=staff_permissions,
                 staff_data_scope=data_scope,
                 client_id=cr.client_id,
                 site_id=cr.site_id,
-                is_uncovered=is_uncovered,
-                has_scoped_staff_for_permission=has_scoped_staff_for_perm,
             )
             if not include:
                 continue
@@ -500,20 +495,6 @@ class ComplianceReviewWorkItemPlugin:
         )
         latest_appr = apprs[0] if apprs else None
 
-        audits = (
-            (
-                await session.execute(
-                    select(AuditEventRecord)
-                    .where(
-                        AuditEventRecord.entity_type == "ComplianceReview",
-                        AuditEventRecord.entity_id == work_item_id,
-                    )
-                    .order_by(AuditEventRecord.created_at.asc())
-                )
-            )
-            .scalars()
-            .all()
-        )
         outbounds = (
             (
                 await session.execute(
@@ -534,7 +515,7 @@ class ComplianceReviewWorkItemPlugin:
         )
 
         is_uncovered = False
-        has_scoped_staff_for_perm = False
+
         if (
             str(cr.status) == "pending_approval"
             and latest_appr is not None
@@ -543,9 +524,9 @@ class ComplianceReviewWorkItemPlugin:
         ):
             req_perm = (
                 latest_appr.required_permission
-                or resolve_required_permission_for_role(latest_appr.assigned_role).value
+                or resolve_required_permission_for_risk(latest_appr.risk_level).value
             )
-            has_scoped_staff_for_perm = uncovered_index.has_scoped_staff(req_perm)
+
             is_uncovered = uncovered_index.is_uncovered(
                 client_id=cr.client_id,
                 site_id=cr.site_id,
@@ -556,15 +537,11 @@ class ComplianceReviewWorkItemPlugin:
             raw_status=str(cr.status),
             raw_risk=str(cr.risk_level),
             latest_appr=latest_appr,
-            audits=audits,
             staff_role=staff_role,
-            explicit_thread=explicit_thread,
             staff_permissions=staff_permissions,
             staff_data_scope=data_scope,
             client_id=cr.client_id,
             site_id=cr.site_id,
-            is_uncovered=is_uncovered,
-            has_scoped_staff_for_permission=has_scoped_staff_for_perm,
         )
         show_uncovered = (
             is_uncovered
@@ -704,7 +681,7 @@ class ComplianceReviewWorkItemPlugin:
                 (
                     (
                         latest_appr.required_permission
-                        or resolve_required_permission_for_role(latest_appr.assigned_role).value
+                        or resolve_required_permission_for_risk(latest_appr.risk_level).value
                     )
                     in staff_permissions
                 )

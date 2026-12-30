@@ -27,7 +27,7 @@ from wings.shared import (
     AuthorizationError,
     IdempotencyKey,
     RiskLevel,
-    resolve_required_permission_for_role,
+    resolve_required_permission_for_risk,
 )
 
 AccessDeniedAuditCallback = Callable[
@@ -115,14 +115,12 @@ class ToolPolicyGate:
             await self._on_access_denied(session, ctx, spec, reason, required_permission)
 
     def _resolve_required_approval(self, spec: ToolSpec) -> tuple[ActorRole, str]:
-        required_role = spec.required_approval_role or (
-            ActorRole.COMPLIANCE_REVIEWER
-            if spec.risk_tier == ToolRiskTier.HIGH
-            else ActorRole.CASE_SPECIALIST
-        )
+        required_role = spec.required_approval_role or ActorRole.OPERATOR
         required_permission = (
             spec.required_approval_permission
-            or resolve_required_permission_for_role(required_role).value
+            or resolve_required_permission_for_risk(
+                RiskLevel.HIGH if spec.risk_tier == ToolRiskTier.HIGH else RiskLevel.MEDIUM
+            ).value
         )
         return required_role, required_permission
 
@@ -281,8 +279,7 @@ class ToolPolicyGate:
             verdict = PolicyVerdict(
                 decision=PolicyDecision.DENY,
                 reason=(
-                    f"Caller scope '{ctx.trust_scope.value}' is not allowed "
-                    f"to use '{spec.name}'."
+                    f"Caller scope '{ctx.trust_scope.value}' is not allowed to use '{spec.name}'."
                 ),
             )
             await self._emit_access_denied(session, ctx, spec, verdict.reason, None)

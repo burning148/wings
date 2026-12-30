@@ -38,16 +38,15 @@ from wings.shared.errors import (
 from wings.shared.idempotency import IdempotencyKey
 from wings.shared.permissions import (
     ADMIN_PERMISSION_CODES,
-    BUILTIN_ROLE_CASE_SPECIALIST,
-    BUILTIN_ROLE_COMPLIANCE_REVIEWER,
     BUILTIN_ROLE_DEFINITIONS,
+    BUILTIN_ROLE_OPERATOR,
     BUILTIN_ROLE_SYSTEM_ADMIN,
     STANDARD_PERMISSION_DEFINITIONS,
     DataScope,
     PermissionCode,
     PermissionDefinition,
     RoleDefinition,
-    resolve_required_permission_for_role,
+    resolve_required_permission_for_risk,
 )
 from wings.shared.pii import (
     ADDRESS_PLACEHOLDER,
@@ -62,9 +61,8 @@ __all__ = [
     "ADDRESS_PLACEHOLDER",
     "ADMIN_PERMISSION_CODES",
     "BANK_CARD_PLACEHOLDER",
-    "BUILTIN_ROLE_CASE_SPECIALIST",
-    "BUILTIN_ROLE_COMPLIANCE_REVIEWER",
     "BUILTIN_ROLE_DEFINITIONS",
+    "BUILTIN_ROLE_OPERATOR",
     "BUILTIN_ROLE_SYSTEM_ADMIN",
     "ID_CARD_PLACEHOLDER",
     "NAME_PLACEHOLDER",
@@ -102,5 +100,5 @@ __all__ = [
     "TicketStatus",
     "TooManyRequestsError",
     "WingsError",
-    "resolve_required_permission_for_role",
+    "resolve_required_permission_for_risk",
 ]

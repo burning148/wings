@@ -107,10 +107,10 @@ async def test_migration_0008_creates_staff_accounts_and_seeds_defaults() -> Non
         by_id = {row[0]: row for row in rows}
         assert "STAFF-CS-001" in by_id
         assert by_id["STAFF-CS-001"][1] == "lin.xiao@wings-hr.cn"
-        assert by_id["STAFF-CS-001"][3] == "CaseSpecialist"
+        assert by_id["STAFF-CS-001"][3] == "Operator"
         assert "STAFF-CR-001" in by_id
         assert by_id["STAFF-CR-001"][2] == "13900002002"
-        assert by_id["STAFF-CR-001"][3] == "ComplianceReviewer"
+        assert by_id["STAFF-CR-001"][3] == "Operator"
 
 
 async def test_auth_me_requires_session_and_ignores_spoofed_headers(
@@ -124,7 +124,7 @@ async def test_auth_me_requires_session_and_ignores_spoofed_headers(
     ) as client:
         resp = await client.get(
             "/api/v1/auth/me",
-            headers={"X-Wings-Actor-Role": "ComplianceReviewer"},
+            headers={"X-Wings-Actor-Role": "Operator"},
         )
         assert resp.status_code == 401
 
@@ -154,12 +154,12 @@ async def test_login_email_phone_invalid_and_logout_lifecycle(
         body = ok_resp.json()
         assert body["id"] == "STAFF-CS-001"
         assert body["display_name"] == "林晓"
-        assert body["role"] == "CaseSpecialist"
+        assert body["role"] == "Operator"
         assert "wings_session" in ok_resp.cookies
 
         me_resp = await client.get("/api/v1/auth/me")
         assert me_resp.status_code == 200
-        assert me_resp.json()["role"] == "CaseSpecialist"
+        assert me_resp.json()["role"] == "Operator"
 
         # 3. 退出登录清除会话
         logout_resp = await client.post("/api/v1/auth/logout")
@@ -172,7 +172,7 @@ async def test_login_email_phone_invalid_and_logout_lifecycle(
             json={"account": "13900002002", "password": "wings-risk-123"},
         )
         assert cr_resp.status_code == 200
-        assert cr_resp.json()["role"] == "ComplianceReviewer"
+        assert cr_resp.json()["role"] == "Operator"
         assert cr_resp.json()["display_name"] == "陈默"
 
 
@@ -193,7 +193,7 @@ async def test_authenticated_staff_cannot_spoof_higher_role_header(
 
         spoof_resp = await client.post(
             "/api/v1/approvals/APR-ANY/actions",
-            headers={"X-Wings-Actor-Role": "ComplianceReviewer"},
+            headers={"X-Wings-Actor-Role": "SystemAdmin"},
             json={"action": "approve"},
         )
         assert spoof_resp.status_code == 403
@@ -223,7 +223,7 @@ async def test_hitl_legacy_role_header_cannot_replace_staff_session(
         ):
             resp = await client.post(
                 path,
-                headers={"X-Wings-Actor-Role": "ComplianceReviewer"},
+                headers={"X-Wings-Actor-Role": "Operator"},
                 json=payload,
             )
             assert resp.status_code == 401, f"{path}: {resp.text}"
@@ -244,7 +244,7 @@ async def test_existing_staff_empty_data_scope_stays_empty_after_seed_sync(
                 email=f"{staff_id.lower()}@wings-hr.cn",
                 phone=None,
                 display_name="空授权员工",
-                role="CaseSpecialist",
+                role="Operator",
                 password_hash="pbkdf2_sha256$1$aa$bb",
                 is_active=True,
                 auth_version=7,

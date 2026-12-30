@@ -41,10 +41,11 @@ def test_default_work_item_registry_mounts_ticket_and_compliance_plugins() -> No
         registry.normalize_type("UnknownEntity")
 
 
-async def test_default_tool_registry_and_policy_gate_cover_13_tools() -> None:
+async def test_default_tool_registry_and_policy_gate_cover_12_tools() -> None:
     registry = build_default_tool_registry()
     all_specs = registry.list_specs()
-    assert len(all_specs) == 13
+    assert len(all_specs) == 12
+    assert "escalate_work_item" not in {spec.name for spec in all_specs}
 
     gate = ToolPolicyGate(registry)
     session = cast(AsyncSession, _DummySession())
@@ -57,10 +58,6 @@ async def test_default_tool_registry_and_policy_gate_cover_13_tools() -> None:
         work_item_id="TK-1001",
     )
     for write_tool, raw_args in (
-        (
-            "escalate_work_item",
-            {"work_item_type": "Ticket", "work_item_id": "TK-1001", "reason": "r"},
-        ),
         (
             "takeover_work_item",
             {"work_item_type": "Ticket", "work_item_id": "TK-1001", "reason": "r"},
@@ -87,22 +84,22 @@ async def test_default_tool_registry_and_policy_gate_cover_13_tools() -> None:
     # 2. 内部员工调用方应触发 REQUIRE_APPROVAL，并附带正确的审批角色与可编辑字段
     staff_ctx = ToolExecutionContext(
         trust_scope=CallerTrustScope.INTERNAL_STAFF,
-        actor_role=ActorRole.CASE_SPECIALIST,
+        actor_role=ActorRole.OPERATOR,
         staff_account_id="STAFF-1",
         thread_id="ticket:TK-1001",
         turn_no=1,
     )
-    esc_verdict, esc_res = await gate.invoke(
-        tool_name="escalate_work_item",
+    takeover_verdict, takeover_result = await gate.invoke(
+        tool_name="takeover_work_item",
         ctx=staff_ctx,
         session=session,
-        raw_arguments={"work_item_type": "Ticket", "work_item_id": "TK-1001", "reason": "争议升级"},
+        raw_arguments={"work_item_type": "Ticket", "work_item_id": "TK-1001", "reason": "人工接管"},
     )
-    assert esc_verdict.decision == PolicyDecision.REQUIRE_APPROVAL
-    assert esc_res is None
-    assert esc_verdict.proposal is not None
-    assert esc_verdict.proposal.required_role == ActorRole.CASE_SPECIALIST
-    assert esc_verdict.proposal.editable_fields == ("reason",)
+    assert takeover_verdict.decision == PolicyDecision.REQUIRE_APPROVAL
+    assert takeover_result is None
+    assert takeover_verdict.proposal is not None
+    assert takeover_verdict.proposal.required_role == ActorRole.OPERATOR
+    assert takeover_verdict.proposal.editable_fields == ("reason",)
 
     amend_verdict, amend_res = await gate.invoke(
         tool_name="amend_outbound_reply",
@@ -118,7 +115,7 @@ async def test_default_tool_registry_and_policy_gate_cover_13_tools() -> None:
     assert amend_verdict.decision == PolicyDecision.REQUIRE_APPROVAL
     assert amend_res is None
     assert amend_verdict.proposal is not None
-    assert amend_verdict.proposal.required_role == ActorRole.COMPLIANCE_REVIEWER
+    assert amend_verdict.proposal.required_role == ActorRole.OPERATOR
     assert amend_verdict.proposal.editable_fields == ("amended_content", "reason")
 
 
@@ -134,6 +131,6 @@ def test_create_app_wires_registries_and_policy_gate_into_app_state() -> None:
     assert isinstance(app.state.tool_registry, ToolRegistry)
     assert isinstance(app.state.tool_policy_gate, ToolPolicyGate)
     assert app.state.work_item_registry.registered_types() == ("Ticket", "ComplianceReview")
-    assert len(app.state.tool_registry.list_specs()) == 13
+    assert len(app.state.tool_registry.list_specs()) == 12
     assert resolve_action_success_message("custom_action") == "已完成确认操作并完成存证留痕"
-    assert resolve_action_success_message("escalate").startswith("已升级转交")
+    assert resolve_action_success_message("takeover") == "已确认转为人工接管"

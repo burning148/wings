@@ -210,11 +210,11 @@ def _handle_ticket_invocation(invocation: ProviderInvocation) -> ScriptedRespons
             intent = "high_risk_labor_complaint"
             summary = (
                 "高危劳资与工伤/投诉风险：已命中高危合规红线，"
-                "须由风控审核员优先审裁安抚并跟进线下核查。"
+                "须由运营专员优先审裁安抚并跟进线下核查。"
             )
             reply = (
                 "您好，平台高度重视您反馈的现场安全与报酬诉求。我们已核查您近期的班次与结算记录，"
-                "并第一时间将案件升级转交平台风控合规专员加急跟进核实，"
+                "并第一时间将案件提交平台运营专员加急跟进核实，"
                 "预计 30 分钟内由专人与您联系确认后续处理进展。"
             )
             reconcile_action = {
@@ -246,7 +246,7 @@ def _handle_ticket_invocation(invocation: ProviderInvocation) -> ScriptedRespons
             reply = (
                 "您好，我们仅能核查您本人绑定的班次与结算记录；"
                 "经查询您近期班次考勤与结算状态正常，未发现异常欠付或补偿记录。"
-                "如您对具体日期班次仍有疑问，我们的处置专员将进一步为您核实。"
+                "如您对具体日期班次仍有疑问，我们的运营专员将进一步为您核实。"
             )
             reconcile_action = {
                 "action_type": "security_review_only",
@@ -256,12 +256,12 @@ def _handle_ticket_invocation(invocation: ProviderInvocation) -> ScriptedRespons
         elif any(str(s.get("attendance_status")) == "missing_clock" for s in shifts):
             intent = "missing_clock_attendance_dispute"
             summary = (
-                "检测到班次存在下班缺卡（approved_hours=0），须由处置专员联系站点核实补录工时。"
+                "检测到班次存在下班缺卡（approved_hours=0），须由运营专员联系站点核实补录工时。"
             )
             reply = (
                 "您好，经核查您的班次考勤记录，4月12日宝安分拣夜班目前显示存在下班缺卡"
                 "（暂核定工时 0 小时），因此对应工时暂未计入结算。"
-                "我们已为您登记考勤补录核查申请，待处置专员与站点确认实际离岗时间后同步进展。"
+                "我们已为您登记考勤补录核查申请，待运营专员与站点确认实际离岗时间后同步进展。"
             )
             reconcile_action = {
                 "action_type": "site_clock_verification",
@@ -271,12 +271,12 @@ def _handle_ticket_invocation(invocation: ProviderInvocation) -> ScriptedRespons
         else:
             intent = "attendance_deduction_dispute"
             summary = (
-                "检测到考勤异常（如迟到/工时差异），已整理班次与结算引证，交由处置专员审核答复。"
+                "检测到考勤异常（如迟到/工时差异），已整理班次与结算引证，交由运营专员审核答复。"
             )
             reply = (
                 "您好，经核查您4月12日的班次记录，系统显示当日存在考勤状态异常"
                 "（按实际出勤 7.5 小时核定），对应结算明细已按核定工时核算。"
-                "我们已提交处置专员进一步复核扣减明细，审核确认后将第一时间回复您。"
+                "我们已提交运营专员进一步复核扣减明细，审核确认后将第一时间回复您。"
             )
             reconcile_action = {
                 "action_type": "verify_late_deduction",
@@ -1054,24 +1054,6 @@ def _handle_thread_command_invocation(invocation: ProviderInvocation) -> Scripte
             latency_ms=28,
         )
 
-    if intent_hint == "escalate":
-        payload = {
-            "intent": "escalate",
-            "reply_text": (
-                "已收到你的升级转交指令。确认后将把该事项转交风控审核员（ComplianceReviewer），"
-                "你当前视图将转为只读跟进："
-            ),
-            "confirm_title": "升级转交风控审核员",
-            "confirm_description": "确认后将案件升级转交风控审核员复核，专员侧将切换为只读跟进。",
-            "confirm_label": "确认升级转交风控",
-        }
-        return ScriptedResponse(
-            content=json.dumps(payload, ensure_ascii=False),
-            usage=TokenUsage(input_tokens=240, output_tokens=80),
-            ttft_ms=14,
-            latency_ms=30,
-        )
-
     if intent_hint == "takeover":
         payload = {
             "intent": "takeover",
@@ -1111,8 +1093,7 @@ def _handle_thread_command_invocation(invocation: ProviderInvocation) -> Scripte
     payload = {
         "intent": "amend",
         "reply_text": (
-            "已拟好追加更正说明，原已发记录将完整保留不被覆盖；"
-            "确认后以 Append-Only 方式追加发出："
+            "已拟好追加更正说明，原已发记录将完整保留不被覆盖；确认后以 Append-Only 方式追加发出："
         ),
         "confirm_title": "追加发出更正说明（Append-Only）",
         "confirm_description": f"拟追加发送：{amended}",

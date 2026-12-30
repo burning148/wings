@@ -163,7 +163,7 @@ async def _seed_pending_ticket(
     ticket_id: str,
     worker_id: str = "WK-SH-003",
     risk_level: RiskLevel = RiskLevel.MEDIUM,
-    assigned_role: ActorRole = ActorRole.CASE_SPECIALIST,
+    assigned_role: ActorRole = ActorRole.OPERATOR,
     proposed_reply: str = "您好，经核查您4月11日加班2小时，我们将尽快为您核发加班补贴。",
 ) -> tuple[str, str]:
     now = datetime.now(tz=UTC)
@@ -348,126 +348,31 @@ async def test_rewrite_draft_and_read_only_followup_never_send_outbound(
         assert "13800001003" not in (conf_detail["sent_summary"] or "")
 
 
-async def test_escalate_confirm_card_transfers_to_compliance_reviewer_and_locks_specialist(
+async def test_operator_chat_keeps_pending_work_without_transfer_confirmation(
     chat_db: tuple[str, async_sessionmaker[AsyncSession]],
 ) -> None:
     db_url, session_factory = chat_db
     app = _make_app(db_url)
-    thread_id, appr_id = await _seed_pending_ticket(
-        session_factory,
-        ticket_id="TKT-CHAT-ESC-1",
-    )
+    thread_id, _ = await _seed_pending_ticket(session_factory, ticket_id="TKT-CHAT-ESC-1")
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
         await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
-
-        # 1. 升级指令仅生成确认卡片，暂不执行升级
-        esc_cmd = await client.post(
+        response = await client.post(
             f"/api/v1/workspace/threads/{thread_id}/messages",
             json={"content": "涉及仲裁风险，请升级转交风控处理"},
         )
-        assert esc_cmd.status_code == 200
-        detail1 = esc_cmd.json()["thread"]
-        assert detail1["status"] == "pending"
-        assert detail1["read_only_reason"] is None
+        assert response.status_code == 200
+        thread = response.json()["thread"]
+        assert thread["status"] == "pending"
+        assert thread["assigned_role"] == "Operator"
+        assert thread["read_only_reason"] is None
+        assert all(message.get("action_confirm") is None for message in thread["messages"])
 
-        confirm_msgs = [m for m in detail1["messages"] if m.get("action_confirm")]
-        assert len(confirm_msgs) == 1
-        card = confirm_msgs[0]["action_confirm"]
-        assert card["kind"] == "escalate"
-        assert card["confirm_label"] == "确认升级转交风控"
-        assert card["resolved"] is False
-        confirm_id = card["id"]
-
-        # 数据库中仍须显示处置专员与待审状态
-        async with session_factory() as session:
-            appr_before = (
-                await session.execute(
-                    select(ApprovalRequest).where(ApprovalRequest.id == appr_id)
-                )
-            ).scalar_one()
-            assert appr_before.assigned_role == ActorRole.CASE_SPECIALIST.value
-            assert appr_before.status == ApprovalStatus.PENDING.value
-
-        # 2. 点击确认操作 -> 执行 HitlApprovalService.ESCALATE
-        exec_resp = await client.post(
-            f"/api/v1/workspace/threads/{thread_id}/confirm-action/{confirm_id}"
-        )
-        assert exec_resp.status_code == 200
-        detail2 = exec_resp.json()["thread"]
-        assert detail2["status"] == "escalated"
-        assert detail2["read_only_reason"]
-        assert detail2["draft"] is None
-        resolved_card = next(
-            m["action_confirm"] for m in detail2["messages"] if m.get("action_confirm")
-        )
-        assert resolved_card["resolved"] is True
-        assert any(m["sender"] == "system" for m in detail2["messages"])
-
-        # 重复确认必须返回 409
-        dup_resp = await client.post(
-            f"/api/v1/workspace/threads/{thread_id}/confirm-action/{confirm_id}"
-        )
-        assert dup_resp.status_code in (403, 409)
-
-        # 护栏：只读态处置专员此时不可发起变更或确认指令
-        blocked_rw = await client.post(
-            f"/api/v1/workspace/threads/{thread_id}/messages",
-            json={"content": "语气柔和点改一下草稿"},
-        )
-        assert blocked_rw.status_code in (403, 409)
-
-        blocked_tk = await client.post(
-            f"/api/v1/workspace/threads/{thread_id}/messages",
-            json={"content": "人工接管"},
-        )
-        assert blocked_tk.status_code in (403, 409)
-
-        # 专员侧边栏：由待处理移至近期记录
-        cs_list = (await client.get("/api/v1/workspace/threads")).json()
-        assert all(it["id"] != thread_id for it in cs_list["pending"])
-        assert any(
-            it["id"] == thread_id and it["status"] == "escalated" for it in cs_list["recent"]
-        )
-
-        # 切换为风控审核员 -> 处于待处理、已升至高风险、不可再次升级
-        await client.post("/api/v1/auth/logout")
-        await _login(client, account="chen.mo@wings-hr.cn", password="wings-risk-123")
-
-        async with session_factory() as session:
-            appr_esc = (
-                await session.execute(select(ApprovalRequest).where(ApprovalRequest.id == appr_id))
-            ).scalar_one()
-            assert appr_esc.risk_level == RiskLevel.HIGH.value
-
-        cr_list = (await client.get("/api/v1/workspace/threads")).json()
-        assert any(it["id"] == thread_id and it["status"] == "pending" for it in cr_list["pending"])
-
-        cr_esc = await client.post(
-            f"/api/v1/workspace/threads/{thread_id}/messages",
-            json={"content": "转交风控"},
-        )
-        assert cr_esc.status_code == 403
-
-        # 风控审核员办结该已升级服务工单
-        cr_confirm = await client.post(f"/api/v1/workspace/threads/{thread_id}/confirm", json={})
-        assert cr_confirm.status_code == 200
-        assert cr_confirm.json()["status"] == "resolved"
-
-        # 即使风控审核员已办结，处置专员视角仍必须保持只读
-        await client.post("/api/v1/auth/logout")
-        await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
-        cs_after_resolve = await client.get(f"/api/v1/workspace/threads/{thread_id}")
-        assert cs_after_resolve.status_code == 200
-        assert cs_after_resolve.json()["status"] == "resolved"
-        assert cs_after_resolve.json()["read_only_reason"]
-        cs_blocked_amend = await client.post(
-            f"/api/v1/workspace/threads/{thread_id}/messages",
-            json={"content": "刚才算错了，补发更正说明"},
-        )
-        assert cs_blocked_amend.status_code == 403
+        approved = await client.post(f"/api/v1/workspace/threads/{thread_id}/confirm", json={})
+        assert approved.status_code == 200
+        assert approved.json()["status"] == "resolved"
 
 
 async def test_takeover_confirm_card_terminates_draft_without_sending(
@@ -630,7 +535,7 @@ async def test_post_send_amend_confirm_card_performs_append_only_reopen_and_amen
                     )
                 )
             ).scalar_one()
-            assert amend_audit.actor_role == ActorRole.CASE_SPECIALIST.value
+            assert amend_audit.actor_role == ActorRole.OPERATOR.value
 
 
 async def test_scripted_adapter_and_resilient_fallback_on_compliance_review(
@@ -676,7 +581,7 @@ async def test_scripted_adapter_and_resilient_fallback_on_compliance_review(
             disposition_plan_id=plan.id,
             status=ApprovalStatus.PENDING.value,
             risk_level=RiskLevel.HIGH.value,
-            assigned_role=ActorRole.COMPLIANCE_REVIEWER.value,
+            assigned_role=ActorRole.OPERATOR.value,
             due_at=now + timedelta(minutes=30),
             idempotency_key=f"cr-chat-appr-{uuid.uuid4().hex[:8]}",
             created_at=now,
@@ -795,7 +700,7 @@ async def test_scripted_adapter_and_resilient_fallback_on_compliance_review(
     assert any(span.name == "wings.thread_command.turn" for span in exporter.exported_spans)
 
 
-async def test_guardrails_block_hallucinated_payout_high_risk_amend_and_bad_targets(
+async def test_guardrails_block_hallucinated_payout_and_bad_targets(
     chat_db: tuple[str, async_sessionmaker[AsyncSession]],
 ) -> None:
     db_url, session_factory = chat_db
@@ -803,65 +708,6 @@ async def test_guardrails_block_hallucinated_payout_high_risk_amend_and_bad_targ
         session_factory,
         ticket_id="TKT-CHAT-GRD-1",
     )
-
-    # 预置一条曾由处置专员升级的高风险已解决服务工单
-    now = datetime.now(tz=UTC)
-    async with session_factory() as session, session.begin():
-        t_high = Ticket(
-            id="TKT-CHAT-HIGH-DONE",
-            worker_id="WK-SH-003",
-            client_id="CL-SH-001",
-            site_id="SITE-SH-002",
-            status=TicketStatus.RESOLVED.value,
-            turn_no=1,
-            risk_level=RiskLevel.HIGH.value,
-            prescreen_risk_level=RiskLevel.HIGH.value,
-            city_code="SH",
-            thread_id="th-tkt-high-done",
-            created_at=now - timedelta(minutes=20),
-            updated_at=now - timedelta(minutes=10),
-        )
-        p_high = DispositionPlan(
-            id="DSP-HIGH-DONE",
-            entity_type="Ticket",
-            entity_id=t_high.id,
-            turn_no=1,
-            risk_level=RiskLevel.HIGH.value,
-            intent="high_risk_dispute",
-            summary="高危工伤与投诉已由风控审核员处理闭环。",
-            proposed_reply="平台风控已联系站点核查处理。",
-            evidence_citations=[],
-            auto_closable=False,
-            idempotency_key=f"plan-high-done-{uuid.uuid4().hex[:8]}",
-            created_at=now - timedelta(minutes=15),
-        )
-        a_high = ApprovalRequest(
-            id="APR-HIGH-DONE",
-            entity_type="Ticket",
-            entity_id=t_high.id,
-            turn_no=1,
-            disposition_plan_id=p_high.id,
-            status=ApprovalStatus.APPROVED.value,
-            risk_level=RiskLevel.HIGH.value,
-            assigned_role=ActorRole.COMPLIANCE_REVIEWER.value,
-            decided_by_role=ActorRole.COMPLIANCE_REVIEWER.value,
-            due_at=now + timedelta(minutes=30),
-            idempotency_key=f"appr-high-done-{uuid.uuid4().hex[:8]}",
-            created_at=now - timedelta(minutes=15),
-            updated_at=now - timedelta(minutes=10),
-        )
-        ev_esc = AuditEventRecord(
-            id=f"AUD-ESC-{uuid.uuid4().hex[:8]}",
-            entity_type="Ticket",
-            entity_id=t_high.id,
-            turn_no=1,
-            event_type="approval_escalated",
-            actor_role=ActorRole.CASE_SPECIALIST.value,
-            payload={"from_role": "CaseSpecialist", "to_role": "ComplianceReviewer"},
-            idempotency_key=f"aud-esc-{uuid.uuid4().hex[:8]}",
-            created_at=now - timedelta(minutes=12),
-        )
-        session.add_all([t_high, p_high, a_high, ev_esc])
 
     hallucinating_adapter = FakeLLMProviderAdapter(
         provider_name=ProviderName.DOUBAO_ARK,
@@ -901,13 +747,6 @@ async def test_guardrails_block_hallucinated_payout_high_risk_amend_and_bad_targ
         assert "顾长安" not in draft_txt
         assert "【由人工专员回复】" not in draft_txt
         assert "2小时" in draft_txt
-
-        # 2. 处置专员不可更正高风险已解决工作会话 -> 返回 403
-        high_amd = await client.post(
-            "/api/v1/workspace/threads/tkt-TKT-CHAT-HIGH-DONE/messages",
-            json={"content": "刚才算错了，补发更正说明"},
-        )
-        assert high_amd.status_code == 403
 
         # 3. confirm_id 缺失 -> 返回 404
         missing_conf = await client.post(

@@ -345,7 +345,7 @@ async def test_ticket_workflow_budget_circuit_open_fails_closed_to_approval_with
     assert len(fake.recorded_invocations) == 0
     assert result.status == TicketStatus.PENDING_APPROVAL
     assert result.approval_request_id is not None
-    assert result.assigned_role == ActorRole.CASE_SPECIALIST
+    assert result.assigned_role == ActorRole.OPERATOR
     assert "budget_circuit_open" in result.guardrail_reasons
     assert any(e["type"] == "INTERRUPT" for e in emitted_events)
 
@@ -356,7 +356,7 @@ async def test_ticket_workflow_budget_circuit_open_fails_closed_to_approval_with
             )
         ).scalar_one()
         assert approval.status == "pending"
-        assert approval.assigned_role == ActorRole.CASE_SPECIALIST.value
+        assert approval.assigned_role == ActorRole.OPERATOR.value
         plan = (
             await session.execute(
                 select(DispositionPlan).where(DispositionPlan.id == approval.disposition_plan_id)

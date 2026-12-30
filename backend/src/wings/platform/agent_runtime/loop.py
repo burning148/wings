@@ -45,8 +45,8 @@ from wings.shared import (
     AuthorizationError,
     DataScope,
     DomainValidationError,
+    PermissionCode,
     PiiRedactor,
-    resolve_required_permission_for_role,
 )
 
 TierSelector = Callable[[int, int, RunMetricsAccumulator], ModelTier]
@@ -66,15 +66,6 @@ def _default_tier_selector(
 ) -> ModelTier:
     del step_idx, tool_calls_used, metrics
     return ModelTier.STANDARD
-
-
-def _role_satisfies(actor_role: ActorRole, required_role: ActorRole) -> bool:
-    if actor_role == required_role:
-        return True
-    return (
-        actor_role == ActorRole.COMPLIANCE_REVIEWER
-        and required_role == ActorRole.CASE_SPECIALIST
-    )
 
 
 @asynccontextmanager
@@ -141,14 +132,13 @@ def _proposal_authorized(
 ) -> bool:
     """按权限码（优先）AND 数据域校验审批恢复是否被授权。"""
     required_perm = (
-        proposal.required_permission
-        or resolve_required_permission_for_role(proposal.required_role).value
+        proposal.required_permission or PermissionCode.APPROVAL_TICKET_STANDARD.value
     )
     if actor_permissions is not None:
         if required_perm not in actor_permissions:
             return False
     elif actor_role is not None:
-        if not _role_satisfies(actor_role, proposal.required_role):
+        if actor_role != proposal.required_role or actor_role != ActorRole.OPERATOR:
             return False
     else:
         return False

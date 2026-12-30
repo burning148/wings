@@ -401,6 +401,7 @@ export function RoleManagementPanel({ onNotify }: RoleManagementPanelProps) {
                               type="checkbox"
                               data-testid={`admin-perm-check-${perm.code}`}
                               checked={checked}
+                              disabled={!isCreating && selectedRole?.code === "Operator"}
                               onChange={() => togglePermission(perm.code)}
                             />
                             <div className="adm-perm-copy">

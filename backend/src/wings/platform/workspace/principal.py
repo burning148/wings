@@ -31,16 +31,7 @@ class StaffPrincipal:
     @property
     def role(self) -> ActorRole | None:
         """向后兼容主业务角色投影；纯 SystemAdmin 或自定义角色返回 None。"""
-        if ActorRole.COMPLIANCE_REVIEWER.value in self.roles:
-            return ActorRole.COMPLIANCE_REVIEWER
-        if ActorRole.CASE_SPECIALIST.value in self.roles:
-            return ActorRole.CASE_SPECIALIST
-        if self.primary_role in (
-            ActorRole.CASE_SPECIALIST.value,
-            ActorRole.COMPLIANCE_REVIEWER.value,
-        ):
-            return ActorRole(self.primary_role)
-        return None
+        return ActorRole.OPERATOR if ActorRole.OPERATOR.value in self.roles else None
 
     @property
     def display_role_code(self) -> str:

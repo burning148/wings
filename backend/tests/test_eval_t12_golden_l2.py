@@ -880,7 +880,7 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
             await _backdate_approval(appr1, 40)
             a1 = await client.post(
                 f"/api/v1/approvals/{appr1}/actions",
-                headers={"X-Wings-Actor-Role": "CaseSpecialist"},
+                headers={"X-Wings-Actor-Role": "Operator"},
                 json={"action": "approve", "decision_note": "核对无误直接采用"},
             )
             assert a1.status_code == 200
@@ -920,7 +920,7 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
             minor_reply_2 = orig_reply_2.rstrip("。") + "，感谢您的耐心等待。"
             a2 = await client.post(
                 f"/api/v1/approvals/{appr2}/actions",
-                headers={"X-Wings-Actor-Role": "CaseSpecialist"},
+                headers={"X-Wings-Actor-Role": "Operator"},
                 json={
                     "action": "edit_and_approve",
                     "proposed_reply": minor_reply_2,
@@ -955,7 +955,7 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
             await _switch_staff("chen.mo@wings-hr.cn", "wings-risk-123")
             a3 = await client.post(
                 f"/api/v1/approvals/{appr3}/actions",
-                headers={"X-Wings-Actor-Role": "ComplianceReviewer"},
+                headers={"X-Wings-Actor-Role": "Operator"},
                 json={
                     "action": "edit_and_approve",
                     "proposed_reply": (
@@ -980,7 +980,7 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
             aht3 = int(body3["aht_seconds"])
             assert 119 <= aht3 <= 126
 
-            # 用例 4（服务工单中风险 -> 处置专员升级 -> 风控审核员批准，AHT 约 160s）
+            # 用例 4（运营专员原样批准，AHT 约 160s）
             r4 = await client.post(
                 "/api/v1/events/ticket-messages",
                 json={
@@ -994,23 +994,11 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
             )
             assert r4.status_code == 200
             appr4 = str(r4.json()["approval_request_id"])
-            await _backdate_approval(appr4, 30)
-            await _switch_staff("lin.xiao@wings-hr.cn", "wings-staff-123")
-            esc4 = await client.post(
-                f"/api/v1/approvals/{appr4}/actions",
-                headers={"X-Wings-Actor-Role": "CaseSpecialist"},
-                json={
-                    "action": "escalate",
-                    "risk_level": "high",
-                    "decision_note": "跨区政策请风控复核",
-                },
-            )
-            assert esc4.status_code == 200
             await _backdate_approval(appr4, 160)
             await _switch_staff("chen.mo@wings-hr.cn", "wings-risk-123")
             a4 = await client.post(
                 f"/api/v1/approvals/{appr4}/actions",
-                headers={"X-Wings-Actor-Role": "ComplianceReviewer"},
+                headers={"X-Wings-Actor-Role": "Operator"},
                 json={"action": "approve", "decision_note": "风控审核通过"},
             )
             assert a4.status_code == 200
@@ -1035,7 +1023,7 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
             await _switch_staff("lin.xiao@wings-hr.cn", "wings-staff-123")
             a5 = await client.post(
                 f"/api/v1/approvals/{appr5}/actions",
-                headers={"X-Wings-Actor-Role": "CaseSpecialist"},
+                headers={"X-Wings-Actor-Role": "Operator"},
                 json={
                     "action": "reject_and_takeover",
                     "proposed_reply": "您好，我已致电浦东站点核对现场监控并为您人工处理补录。",
@@ -1050,7 +1038,7 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
             # 附加验证：对用例 1 执行重开并更正，验证重开计数追踪
             reopen_resp = await client.post(
                 f"/api/v1/entities/Ticket/{ticket1_id}/reopen-amend",
-                headers={"X-Wings-Actor-Role": "CaseSpecialist"},
+                headers={"X-Wings-Actor-Role": "Operator"},
                 json={
                     "reason": "站点补充确认监控后追加更正答复",
                     "amended_reply": "您好，经与站点复核补充更正：您的8小时工时已确认补录。",
@@ -1081,7 +1069,7 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
         assert summary.minor_edit_approved_count == 1
         assert summary.substantial_edit_approved_count == 1
         assert summary.rejected_takeover_count == 1
-        assert summary.escalated_count == 1
+        assert summary.escalated_count == 0
         assert summary.reopen_amend_count == 1
 
         # 精确北极星公式：(approved + edited_approved) / total_decided = 4/5 = 0.80
@@ -1096,7 +1084,7 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
         )
         assert summary.avg_edit_ratio == expected_avg_edit_ratio
 
-        # 覆盖全部 5 次终局裁决（不含升级）的精确 AHT 计算
+        # 覆盖全部 5 次终局裁决的精确 AHT 计算
         expected_ahts = sorted([aht1, aht2, aht3, aht4, aht5])
         assert summary.aht_sample_count == 5
         assert summary.min_aht_seconds == expected_ahts[0]
@@ -1105,22 +1093,12 @@ async def test_human_ops_telemetry_persists_edit_diff_adoption_rate_and_aht_in_p
         assert summary.p50_aht_seconds == float(expected_ahts[2])
         assert summary.p95_aht_seconds == float(expected_ahts[-1])
 
-        # 验证按角色维度拆分的统计：
-        # 处置专员（CaseSpecialist）：1 次原样批准、1 次轻微改后放行、1 次驳回接管
-        # 风控审核员（ComplianceReviewer）：1 次原样批准、1 次实质改后放行
-        cs_stats = summary.by_actor_role["CaseSpecialist"]
-        assert cs_stats.total_decided == 3
-        assert cs_stats.approved_count == 1
-        assert cs_stats.edited_approved_count == 1
-        assert cs_stats.rejected_takeover_count == 1
-        assert cs_stats.adoption_and_edit_rate == round(2 / 3, 4)
-
-        cr_stats = summary.by_actor_role["ComplianceReviewer"]
-        assert cr_stats.total_decided == 2
-        assert cr_stats.approved_count == 1
-        assert cr_stats.edited_approved_count == 1
-        assert cr_stats.rejected_takeover_count == 0
-        assert cr_stats.adoption_and_edit_rate == 1.0
+        operator_stats = summary.by_actor_role["Operator"]
+        assert operator_stats.total_decided == 5
+        assert operator_stats.approved_count == 2
+        assert operator_stats.edited_approved_count == 2
+        assert operator_stats.rejected_takeover_count == 1
+        assert operator_stats.adoption_and_edit_rate == 0.80
     finally:
         await engine.dispose()
 

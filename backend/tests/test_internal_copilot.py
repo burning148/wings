@@ -208,7 +208,7 @@ async def test_internal_read_tools_return_masked_cross_entity_facts(
             disposition_plan_id=plan.id,
             status=ApprovalStatus.PENDING.value,
             risk_level=RiskLevel.HIGH.value,
-            assigned_role=ActorRole.COMPLIANCE_REVIEWER.value,
+            assigned_role=ActorRole.OPERATOR.value,
             due_at=now + timedelta(hours=1),
             guardrail_reasons=["four_flow_gap", "active_employee_overlap"],
             idempotency_key=f"cop-tool-appr-{uuid.uuid4().hex[:8]}",
@@ -258,7 +258,7 @@ async def test_internal_read_tools_return_masked_cross_entity_facts(
 
         # 4. 查询高危待审概览（get_high_risk_pending_overview）
         ov_env = await get_high_risk_pending_overview(
-            session, staff_role=ActorRole.COMPLIANCE_REVIEWER.value
+            session, staff_role=ActorRole.OPERATOR.value
         )
         assert ov_env.empty_reason is None
         assert ov_env.data["total_pending_count"] == 1
@@ -377,7 +377,7 @@ async def test_copilot_factual_lookup_and_adhoc_compliance_with_zero_write_side_
             disposition_plan_id=plan.id,
             status=ApprovalStatus.PENDING.value,
             risk_level=RiskLevel.HIGH.value,
-            assigned_role=ActorRole.COMPLIANCE_REVIEWER.value,
+            assigned_role=ActorRole.OPERATOR.value,
             due_at=now + timedelta(minutes=30),
             guardrail_reasons=["redline_rule_hit"],
             idempotency_key=f"cop-high-appr-{uuid.uuid4().hex[:8]}",
@@ -731,7 +731,7 @@ async def test_worker_search_beyond_200_city_filter_and_overview_drops_mismatch(
                 disposition_plan_id=plan.id,
                 turn_no=1,
                 risk_level=RiskLevel.HIGH.value,
-                assigned_role=ActorRole.COMPLIANCE_REVIEWER.value,
+                assigned_role=ActorRole.OPERATOR.value,
                 status="pending",
                 due_at=now + timedelta(minutes=30),
                 guardrail_reasons=["compliance_violation_detected"],
@@ -753,7 +753,7 @@ async def test_worker_search_beyond_200_city_filter_and_overview_drops_mismatch(
 
             # 3. 高风险概览仅透传 verified 引证，过滤 citation_mismatch
             ov_env = await get_high_risk_pending_overview(
-                session, staff_role=ActorRole.COMPLIANCE_REVIEWER.value
+                session, staff_role=ActorRole.OPERATOR.value
             )
             ev_ids = [ev.record_id for ev in ov_env.evidence_index]
             assert "GOOD-RULE@v1" in ev_ids

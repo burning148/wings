@@ -13,7 +13,6 @@ from wings.platform.workspace import (
 )
 from wings.verticals.staff_copilot.action_tools import (
     AmendOutboundReplyInput,
-    EscalateWorkItemInput,
     TakeoverWorkItemInput,
     register_staff_copilot_write_tools,
 )
@@ -46,7 +45,6 @@ __all__ = [
     "CopilotFactCard",
     "CopilotFactPair",
     "CopilotTurnResult",
-    "EscalateWorkItemInput",
     "TakeoverWorkItemInput",
     "ThreadCommandActionConfirm",
     "ThreadCommandAssistantDraft",

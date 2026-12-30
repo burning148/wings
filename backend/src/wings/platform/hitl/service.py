@@ -39,7 +39,7 @@ from wings.shared import (
     PermissionCode,
     PiiRedactor,
     RiskLevel,
-    resolve_required_permission_for_role,
+    resolve_required_permission_for_risk,
 )
 
 
@@ -84,7 +84,7 @@ class ApprovalActionRequest(BaseModel):
     )
     risk_level: RiskLevel | None = Field(
         default=None,
-        description="Optional edited risk_level (edit_and_approve) or upward escalation target.",
+        description="审批改参时提交的风险等级。",
     )
     reconcile_action: dict[str, Any] | None = Field(
         default=None,
@@ -101,7 +101,7 @@ class ApprovalActionRequest(BaseModel):
     decision_note: str | None = Field(
         default=None,
         max_length=1000,
-        description="Optional operator rationale, rejection reason, or escalation reason.",
+        description="审批说明或驳回原因。",
     )
     finalize_takeover: bool = Field(
         default=False,
@@ -211,59 +211,22 @@ class ReopenAmendResponse(BaseModel):
     pii_redacted_in_outbound: bool = False
 
 
-def _enforce_entity_role_gate(*, entity_risk: RiskLevel, actor_role: ActorRole) -> None:
-    """旧角色头兼容模式：高风险事项仅允许风控审核员操作；低/中风险允许任一岗位角色。"""
-    if entity_risk == RiskLevel.HIGH and actor_role != ActorRole.COMPLIANCE_REVIEWER:
-        raise AuthorizationError(
-            "Role gate violation: high-risk entities may only be finalized or amended "
-            "by ComplianceReviewer."
-        )
-
-
-def _enforce_approval_role_gate(
-    *,
-    approval: ApprovalRequest,
-    actor_role: ActorRole,
-    action: ApprovalAction,
-) -> None:
-    """旧角色头兼容模式：actor_role 必须等于 approval.assigned_role；升级仅限处置专员。"""
-    if actor_role.value != approval.assigned_role:
-        raise AuthorizationError(
-            f"Role gate violation: ApprovalRequest '{approval.id}' is assigned to "
-            f"'{approval.assigned_role}', not '{actor_role.value}'."
-        )
-    if action == ApprovalAction.ESCALATE and actor_role != ActorRole.CASE_SPECIALIST:
-        raise AuthorizationError(
-            "Role gate violation: only CaseSpecialist may escalate an ApprovalRequest "
-            "to ComplianceReviewer."
-        )
-
-
 def _check_staff_approval_access(
     *,
     approval: ApprovalRequest,
     client_id: str | None,
     site_id: str | None,
     staff: StaffAuthContext,
-    action: ApprovalAction,
 ) -> tuple[str | None, str | None]:
     """校验操作员同时满足「required_permission AND DataScope」，返回 `(原因, 权限)`。"""
     required_perm = (
         approval.required_permission
-        or resolve_required_permission_for_role(approval.assigned_role).value
+        or resolve_required_permission_for_risk(approval.risk_level).value
     )
     if required_perm not in staff.permissions:
         return (
             f"缺少审批权限 '{required_perm}'，无权处理人工审批单 '{approval.id}'。",
             required_perm,
-        )
-    if (
-        action == ApprovalAction.ESCALATE
-        and PermissionCode.APPROVAL_RISK_HIGH.value in staff.permissions
-    ):
-        return (
-            "当前账号已持有高危风控审批权限，无需再次升级转交。",
-            PermissionCode.APPROVAL_TICKET_STANDARD.value,
         )
     if not staff.data_scope.covers(client_id, site_id):
         return (
@@ -366,7 +329,7 @@ class HitlApprovalService:
         staff: StaffAuthContext | None = None,
         payload: ApprovalActionRequest,
     ) -> ApprovalActionResponse:
-        """原子执行 approve / edit_and_approve / reject_and_takeover / escalate。"""
+        """原子执行 approve / edit_and_approve / reject_and_takeover。"""
         if staff is None and actor_role is None:
             raise AuthorizationError("Approval action requires authenticated staff or actor_role")
 
@@ -406,24 +369,15 @@ class HitlApprovalService:
                     client_id=entity.client_id,
                     site_id=entity.site_id,
                     staff=staff,
-                    action=payload.action,
                 )
                 if reason is not None:
                     denied_info = (reason, req_perm)
-            else:
-                assert actor_role is not None
-                try:
-                    _enforce_approval_role_gate(
-                        approval=approval,
-                        actor_role=actor_role,
-                        action=payload.action,
-                    )
-                except AuthorizationError as exc:
-                    denied_info = (
-                        exc.message,
-                        approval.required_permission
-                        or resolve_required_permission_for_role(approval.assigned_role).value,
-                    )
+
+            elif actor_role != ActorRole.OPERATOR:
+                denied_info = (
+                    "该操作需要运营专员权限。",
+                    approval.required_permission,
+                )
 
             if denied_info is None:
                 if approval.status != ApprovalStatus.PENDING.value:
@@ -591,12 +545,11 @@ class HitlApprovalService:
                     has_high_risk_perm = (
                         PermissionCode.APPROVAL_RISK_HIGH.value in staff.permissions
                         if staff is not None
-                        else actor_role == ActorRole.COMPLIANCE_REVIEWER
+                        else actor_role == ActorRole.OPERATOR
                     )
                     if effective_risk == RiskLevel.HIGH and not has_high_risk_perm:
                         denied_info = (
-                            "缺少高危风控审批权限 'approval:risk:high'，"
-                            "不能通过 edit_and_approve 批准高风险方案；请使用 'escalate' 升级。",
+                            "缺少高风险审批权限 'approval:risk:high'。",
                             PermissionCode.APPROVAL_RISK_HIGH.value,
                         )
                     else:
@@ -910,83 +863,6 @@ class HitlApprovalService:
                         pii_redacted_in_outbound=pii_redacted,
                     )
 
-                # 动作 4：升级转交（ESCALATE）
-                else:
-                    new_risk = (
-                        RiskLevel.escalate(RiskLevel(approval.risk_level), payload.risk_level)
-                        if payload.risk_level is not None
-                        else RiskLevel(approval.risk_level)
-                    )
-                    approval.assigned_role = ActorRole.COMPLIANCE_REVIEWER.value
-                    approval.required_permission = PermissionCode.APPROVAL_RISK_HIGH.value
-                    approval.risk_level = new_risk.value
-                    approval.decision_note = redacted_note
-                    approval.updated_at = now
-                    entity.escalate_risk(risk_level=new_risk, now=now)
-                    # 局部导入轻量唤醒模块以避免 platform.workspace 与 platform.hitl 之间的循环导入
-                    from wings.platform.workspace.view_state import wake_thread_for_pending
-
-                    await wake_thread_for_pending(
-                        session,
-                        entity_type=entity_type,
-                        entity_id=entity.work_item_id,
-                    )
-
-                    esc_audit_payload: dict[str, Any] = {
-                        "approval_request_id": approval.id,
-                        "disposition_plan_id": plan.id,
-                        "from_role": decided_by_role_str or ActorRole.CASE_SPECIALIST.value,
-                        "to_role": ActorRole.COMPLIANCE_REVIEWER.value,
-                        "reason": redacted_note or "Escalated to ComplianceReviewer",
-                        "risk_level": new_risk.value,
-                        "aht_seconds": aht_seconds,
-                    }
-                    if staff is not None:
-                        esc_audit_payload["actor_staff_id"] = staff.id
-
-                    audit = await self._audit_repo.append_audit_event(
-                        session,
-                        entity_type=entity_type,
-                        entity_id=entity.work_item_id,
-                        turn_no=approval.turn_no,
-                        event_type="approval_escalated",
-                        actor_role=decided_by_role_str,
-                        payload=esc_audit_payload,
-                        idempotency_key=IdempotencyKey(
-                            entity_type,
-                            entity.work_item_id,
-                            approval.turn_no,
-                            f"audit_escalate_{approval.id}_{uuid.uuid4().hex[:8]}",
-                        ),
-                        high_signal_tag=None,
-                        known_names=known_names,
-                        created_at=now,
-                    )
-
-                    return ApprovalActionResponse(
-                        approval_id=approval.id,
-                        action=payload.action,
-                        approval_status=ApprovalStatus.PENDING,
-                        entity_type=entity_type,
-                        entity_id=entity.work_item_id,
-                        turn_no=approval.turn_no,
-                        entity_status=entity.status,
-                        risk_level=new_risk,
-                        assigned_role=ActorRole.COMPLIANCE_REVIEWER,
-                        decided_by_role=None,
-                        decided_at=None,
-                        decision_note=redacted_note,
-                        aht_seconds=aht_seconds,
-                        outbound_message_id=None,
-                        outbound_origin=None,
-                        outbound_ai_label=None,
-                        outbound_content=None,
-                        audit_event_id=audit.id,
-                        high_signal_tag=None,
-                        edit_diff=None,
-                        pii_redacted_in_outbound=False,
-                    )
-
         assert denied_info is not None
         deny_reason, deny_perm = denied_info
         await self.record_access_denied(
@@ -1024,7 +900,7 @@ class HitlApprovalService:
             else (actor_role.value if actor_role is not None else "")
         )
         effective_actor_enum = (
-            (staff.role or ActorRole.CASE_SPECIALIST) if staff is not None else actor_role
+            (staff.role or ActorRole.OPERATOR) if staff is not None else actor_role
         )
         assert effective_actor_enum is not None
 
@@ -1044,12 +920,8 @@ class HitlApprovalService:
                 )
                 if reason is not None:
                     denied_info = (reason, req_perm)
-            else:
-                assert actor_role is not None
-                try:
-                    _enforce_entity_role_gate(entity_risk=entity.risk_level, actor_role=actor_role)
-                except AuthorizationError as exc:
-                    denied_info = (exc.message, PermissionCode.APPROVAL_RISK_HIGH.value)
+            elif actor_role != ActorRole.OPERATOR:
+                denied_info = ("该操作需要运营专员权限。", None)
 
             if denied_info is None:
                 if entity.status != entity.human_takeover_status_value:
@@ -1176,7 +1048,7 @@ class HitlApprovalService:
             else (actor_role.value if actor_role is not None else "")
         )
         effective_actor_enum = (
-            (staff.role or ActorRole.COMPLIANCE_REVIEWER) if staff is not None else actor_role
+            (staff.role or ActorRole.OPERATOR) if staff is not None else actor_role
         )
         assert effective_actor_enum is not None
 
@@ -1196,12 +1068,8 @@ class HitlApprovalService:
                 )
                 if reason is not None:
                     denied_info = (reason, req_perm)
-            else:
-                assert actor_role is not None
-                try:
-                    _enforce_entity_role_gate(entity_risk=entity.risk_level, actor_role=actor_role)
-                except AuthorizationError as exc:
-                    denied_info = (exc.message, PermissionCode.APPROVAL_RISK_HIGH.value)
+            elif actor_role != ActorRole.OPERATOR:
+                denied_info = ("该操作需要运营专员权限。", None)
 
             if denied_info is None:
                 if not entity.is_closed:

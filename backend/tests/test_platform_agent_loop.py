@@ -170,7 +170,7 @@ def _build_test_registry(
             risk_tier=ToolRiskTier.HIGH,
             subject_bound_fields=("worker_id",),
             editable_fields=frozenset({"amount_cny", "reason"}),
-            required_approval_role=ActorRole.COMPLIANCE_REVIEWER,
+            required_approval_role=ActorRole.OPERATOR,
             continue_reasoning_after_approval=continue_after_approval,
             action_title="补发加班补贴审批",
             tags=frozenset({"ticket"}),
@@ -337,7 +337,7 @@ async def test_agent_loop_interrupt_edit_and_resume_deterministic_finish() -> No
             thread_id="ticket:TK-5001:turn:1",
             decision=ApprovalResumeDecision(
                 approved=True,
-                actor_role=ActorRole.CASE_SPECIALIST,
+                actor_role=ActorRole.SYSTEM_ADMIN,
             ),
             session_provider=session_2,
             tool_ctx=ctx,
@@ -350,7 +350,7 @@ async def test_agent_loop_interrupt_edit_and_resume_deterministic_finish() -> No
         thread_id="ticket:TK-5001:turn:1",
         decision=ApprovalResumeDecision(
             approved=True,
-            actor_role=ActorRole.COMPLIANCE_REVIEWER,
+            actor_role=ActorRole.OPERATOR,
             edited_fields={"amount_cny": 250},
             decision_note="核定夜班 250 元",
         ),
@@ -414,7 +414,7 @@ async def test_agent_loop_resume_continues_reasoning_when_configured_and_handles
 
     resumed = await runner.resume(
         thread_id="ticket:TK-6001:turn:1",
-        decision=ApprovalResumeDecision(approved=True, actor_role=ActorRole.COMPLIANCE_REVIEWER),
+        decision=ApprovalResumeDecision(approved=True, actor_role=ActorRole.OPERATOR),
         session_provider=session,
         tool_ctx=ctx,
     )
@@ -456,7 +456,7 @@ async def test_agent_loop_resume_continues_reasoning_when_configured_and_handles
 
     rejected = await runner_rej.resume(
         thread_id="ticket:TK-7001:turn:1",
-        decision=ApprovalResumeDecision(approved=False, actor_role=ActorRole.COMPLIANCE_REVIEWER),
+        decision=ApprovalResumeDecision(approved=False, actor_role=ActorRole.OPERATOR),
         session_provider=session,
         tool_ctx=ctx_rej,
     )

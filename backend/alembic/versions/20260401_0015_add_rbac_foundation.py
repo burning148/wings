@@ -14,15 +14,63 @@ import sqlalchemy as sa
 from alembic import op
 
 from wings.shared import (
-    BUILTIN_ROLE_DEFINITIONS,
     STANDARD_PERMISSION_DEFINITIONS,
     PermissionCode,
+    RoleDefinition,
 )
 
 revision: str = "20260401_0015"
 down_revision: str | Sequence[str] | None = "20260401_0014"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
+
+
+# 固定本版本的内置岗位定义，避免新版本应用代码改变历史迁移。
+BUILTIN_ROLE_CASE_SPECIALIST = "CaseSpecialist"
+BUILTIN_ROLE_COMPLIANCE_REVIEWER = "ComplianceReviewer"
+BUILTIN_ROLE_SYSTEM_ADMIN = "SystemAdmin"
+
+_LEGACY_ROLE_DEFINITIONS: tuple[RoleDefinition, ...] = (
+    RoleDefinition(
+        id="ROLE-CASE-SPECIALIST",
+        code=BUILTIN_ROLE_CASE_SPECIALIST,
+        name="处置专员",
+        description="一线运营与客服人员，负责授权范围内的工作空间查证与常规工单审批。",
+        permission_codes=(
+            PermissionCode.WORKSPACE_USE.value,
+            PermissionCode.LEDGER_READ.value,
+            PermissionCode.APPROVAL_TICKET_STANDARD.value,
+        ),
+    ),
+    RoleDefinition(
+        id="ROLE-COMPLIANCE-REVIEWER",
+        code=BUILTIN_ROLE_COMPLIANCE_REVIEWER,
+        name="风控审核员",
+        description="平台风控与法务人员，负责高危劳资投诉、合规拦截审批与重开更正。",
+        permission_codes=(
+            PermissionCode.WORKSPACE_USE.value,
+            PermissionCode.LEDGER_READ.value,
+            PermissionCode.APPROVAL_TICKET_STANDARD.value,
+            PermissionCode.APPROVAL_RISK_HIGH.value,
+            PermissionCode.WORK_ITEM_REOPEN_AMEND.value,
+            PermissionCode.APPROVAL_LEDGER_WRITE.value,
+            PermissionCode.COMPLIANCE_RULE_PUBLISH.value,
+            PermissionCode.ATTACHMENT_VIEW_ORIGINAL.value,
+        ),
+    ),
+    RoleDefinition(
+        id="ROLE-SYSTEM-ADMIN",
+        code=BUILTIN_ROLE_SYSTEM_ADMIN,
+        name="系统管理员",
+        description="系统治理人员，默认仅持有账号、角色、数据域与审计权限（与业务审批三权分立）。",
+        permission_codes=(
+            PermissionCode.ADMIN_STAFF_MANAGE.value,
+            PermissionCode.ADMIN_ROLE_MANAGE.value,
+            PermissionCode.ADMIN_DATA_SCOPE_MANAGE.value,
+            PermissionCode.ADMIN_AUDIT_READ.value,
+        ),
+    ),
+)
 
 
 def upgrade() -> None:
@@ -277,7 +325,7 @@ def upgrade() -> None:
                 "created_at": now,
             },
         )
-    for role in BUILTIN_ROLE_DEFINITIONS:
+    for role in _LEGACY_ROLE_DEFINITIONS:
         bind.execute(
             sa.text(
                 """

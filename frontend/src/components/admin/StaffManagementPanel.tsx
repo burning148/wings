@@ -65,7 +65,7 @@ export function StaffManagementPanel({
   const [createPhone, setCreatePhone] = useState("");
   const [createPassword, setCreatePassword] = useState("");
   const [createReason, setCreateReason] = useState("");
-  const [createRoleCodes, setCreateRoleCodes] = useState<string[]>(["CaseSpecialist"]);
+  const [createRoleCodes, setCreateRoleCodes] = useState<string[]>(["Operator"]);
   const [createScope, setCreateScope] = useState<DataScopePayload>(DEFAULT_SCOPE);
   const [createError, setCreateError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -165,8 +165,7 @@ export function StaffManagementPanel({
     roles.length > 0
       ? roles.map((r) => ({ code: r.code, name: r.name }))
       : [
-          { code: "CaseSpecialist", name: "处置专员" },
-          { code: "ComplianceReviewer", name: "风控审核员" },
+          { code: "Operator", name: "运营专员" },
           { code: "SystemAdmin", name: "系统管理员" },
         ];
 
@@ -183,7 +182,7 @@ export function StaffManagementPanel({
     setCreatePhone("");
     setCreatePassword("");
     setCreateReason("");
-    setCreateRoleCodes(["CaseSpecialist"]);
+    setCreateRoleCodes(["Operator"]);
     setCreateScope({ is_all: false, client_ids: [], site_ids: [] });
     setCreateError(null);
     setCreateOpen(true);

@@ -107,7 +107,7 @@ def build_hitl_router(
         operation_id="executeApprovalAction",
         summary=(
             "Execute synchronous HITL approval action "
-            "(approve/edit_and_approve/reject_and_takeover/escalate)"
+            "(approve/edit_and_approve/reject_and_takeover)"
         ),
     )
     async def execute_approval_action(

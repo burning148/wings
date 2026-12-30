@@ -11,7 +11,7 @@ const thread: WorkThreadDetail = {
   category: "Copilot",
   entity_type: null,
   entity_id: null,
-  assigned_role: "CaseSpecialist",
+  assigned_role: "Operator",
   owner_staff_id: "STAFF-RUN-TEST",
   title: "运行时序测试",
   subtitle: "",
@@ -56,8 +56,8 @@ async function workspace(page: Page, options: { lazy?: boolean } = {}) {
   await page.route("**/api/v1/auth/me", (route) => route.fulfill({
     json: {
       id: "STAFF-RUN-TEST",
-      display_name: "处置专员",
-      role: "CaseSpecialist",
+      display_name: "运营专员",
+      role: "Operator",
       permissions: ["workspace:use"],
       must_change_password: false,
     },

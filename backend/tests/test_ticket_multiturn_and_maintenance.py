@@ -282,12 +282,12 @@ async def test_multiturn_edit_approve_rehydration_reuses_citations_and_isolates_
         assert b1["turn_no"] == 1
         assert b1["thread_id"] == f"ticket:{tid}:turn:1"
         assert b1["status"] == TicketStatus.PENDING_APPROVAL.value
-        assert b1["assigned_role"] == ActorRole.CASE_SPECIALIST.value
+        assert b1["assigned_role"] == ActorRole.OPERATOR.value
 
         # 2. 处置专员执行编辑并批准 -> 服务工单变为已解决
         edit_resp = await client.post(
             f"/api/v1/approvals/{b1['approval_request_id']}/actions",
-            headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
+            headers={"X-Wings-Actor-Role": ActorRole.OPERATOR.value},
             json={
                 "action": "edit_and_approve",
                 "proposed_reply": human_edited_final,
@@ -516,7 +516,7 @@ async def test_concurrent_message_during_pending_approval_zero_llm_marks_new_and
         assert ra.status_code == 200
         ta = ra.json()
         assert ta["status"] == TicketStatus.PENDING_APPROVAL.value
-        assert ta["assigned_role"] == ActorRole.CASE_SPECIALIST.value
+        assert ta["assigned_role"] == ActorRole.OPERATOR.value
 
         rb = await client.post(
             "/api/v1/events/ticket-messages",
@@ -534,7 +534,7 @@ async def test_concurrent_message_during_pending_approval_zero_llm_marks_new_and
         appr_b_id = tb["approval_request_id"]
         assert tb["status"] == TicketStatus.PENDING_APPROVAL.value
         assert tb["risk_level"] == RiskLevel.MEDIUM.value
-        assert tb["assigned_role"] == ActorRole.CASE_SPECIALIST.value
+        assert tb["assigned_role"] == ActorRole.OPERATOR.value
         orig_due_b = datetime.fromisoformat(tb["due_at"])
 
         invocations_before = len(fake.recorded_invocations)
@@ -558,7 +558,7 @@ async def test_concurrent_message_during_pending_approval_zero_llm_marks_new_and
         assert bc1["turn_no"] == 1
         assert bc1["approval_request_id"] == appr_b_id
         assert bc1["risk_level"] == RiskLevel.MEDIUM.value
-        assert bc1["assigned_role"] == ActorRole.CASE_SPECIALIST.value
+        assert bc1["assigned_role"] == ActorRole.OPERATOR.value
         assert len(fake.recorded_invocations) == invocations_before
 
         # PostgreSQL 中人工审批单 B 的 has_new_pending_message 已置为 True
@@ -598,7 +598,7 @@ async def test_concurrent_message_during_pending_approval_zero_llm_marks_new_and
         assert bc2["turn_no"] == 1
         assert bc2["approval_request_id"] == appr_b_id
         assert bc2["risk_level"] == RiskLevel.HIGH.value
-        assert bc2["assigned_role"] == ActorRole.COMPLIANCE_REVIEWER.value
+        assert bc2["assigned_role"] == ActorRole.OPERATOR.value
         assert len(fake.recorded_invocations) == invocations_before
 
         # 收紧 SLA 截止时间 due_at（距今 <=30 分钟，严格早于原 4 小时截止时间）
@@ -620,34 +620,19 @@ async def test_concurrent_message_during_pending_approval_zero_llm_marks_new_and
         )
         assert rc2_dup.status_code == 200
         assert rc2_dup.json()["idempotent_replay"] is True
-        assert rc2_dup.json()["assigned_role"] == ActorRole.COMPLIANCE_REVIEWER.value
+        assert rc2_dup.json()["assigned_role"] == ActorRole.OPERATOR.value
 
-        # 处置专员受严格角色门禁拦截（403）；当前由风控审核员接管
-        login_cs = await client.post(
+        # 运营专员在原人工审批单上批准升危后的服务工单。
+        login = await client.post(
             "/api/v1/auth/login",
             json={"account": "lin.xiao@wings-hr.cn", "password": "wings-staff-123"},
         )
-        assert login_cs.status_code == 200
-        cs_try = await client.post(
+        assert login.status_code == 200
+        approved = await client.post(
             f"/api/v1/approvals/{appr_b_id}/actions",
             json={"action": "approve"},
         )
-        assert cs_try.status_code == 403
-
-        # 风控审核员具备升级后所需的高危审批权限，可以正常处理
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://test"
-        ) as cr_client:
-            login_cr = await cr_client.post(
-                "/api/v1/auth/login",
-                json={"account": "chen.mo@wings-hr.cn", "password": "wings-risk-123"},
-            )
-            assert login_cr.status_code == 200
-            cr_approve = await cr_client.post(
-                f"/api/v1/approvals/{appr_b_id}/actions",
-                json={"action": "approve"},
-            )
-            assert cr_approve.status_code == 200, cr_approve.text
+        assert approved.status_code == 200, approved.text
 
         # 直接校验数据库状态：已升级至风控审核员、3 条脱敏零工消息、
         # 升级审计事件，且零原始 PII
@@ -657,7 +642,7 @@ async def test_concurrent_message_during_pending_approval_zero_llm_marks_new_and
                     select(ApprovalRequest).where(ApprovalRequest.id == appr_b_id)
                 )
             ).scalar_one()
-            assert appr_row.assigned_role == ActorRole.COMPLIANCE_REVIEWER.value
+            assert appr_row.assigned_role == ActorRole.OPERATOR.value
             assert appr_row.risk_level == RiskLevel.HIGH.value
             assert appr_row.required_permission == PermissionCode.APPROVAL_RISK_HIGH.value
             assert appr_row.has_new_pending_message is False
@@ -697,8 +682,7 @@ async def test_concurrent_message_during_pending_approval_zero_llm_marks_new_and
             assert len(esc_events) == 1
             assert esc_events[0].payload["previous_risk_level"] == "medium"
             assert esc_events[0].payload["new_risk_level"] == "high"
-            assert esc_events[0].payload["previous_assigned_role"] == "CaseSpecialist"
-            assert esc_events[0].payload["new_assigned_role"] == "ComplianceReviewer"
+            assert appr_row.required_permission == "approval:risk:high"
 
             detail_blob = json.dumps(
                 {
@@ -1453,7 +1437,7 @@ async def test_rehydration_reopen_amend_excludes_unverified_citations_and_guards
         # 批准第 1 轮 -> 已解决
         ap = await client.post(
             f"/api/v1/approvals/{b1['approval_request_id']}/actions",
-            headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
+            headers={"X-Wings-Actor-Role": ActorRole.OPERATOR.value},
             json={"action": "approve"},
         )
         assert ap.status_code == 200
@@ -1462,7 +1446,7 @@ async def test_rehydration_reopen_amend_excludes_unverified_citations_and_guards
         # 重开并更正（finalize_after_amend=True）-> 已解决并生成 human_amend 对外答复
         am = await client.post(
             f"/api/v1/entities/Ticket/{tid}/reopen-amend",
-            headers={"X-Wings-Actor-Role": ActorRole.CASE_SPECIALIST.value},
+            headers={"X-Wings-Actor-Role": ActorRole.OPERATOR.value},
             json={
                 "reason": "补充高温补贴说明",
                 "amended_reply": amend_text,

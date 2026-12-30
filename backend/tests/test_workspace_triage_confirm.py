@@ -287,7 +287,7 @@ async def test_stream_translates_ag_ui_progress_to_human_lines_without_leaks(
         assert len([e for e in second_events if e.get("type") == "done"]) == 1
 
 
-async def test_confirm_ticket_unedited_and_inline_edited_with_pii_guard_and_role_gate(
+async def test_confirm_ticket_and_high_risk_review_as_operator_with_pii_guard(
     triage_db: tuple[str, async_sessionmaker[AsyncSession]],
 ) -> None:
     db_url, session_factory = triage_db
@@ -356,7 +356,7 @@ async def test_confirm_ticket_unedited_and_inline_edited_with_pii_guard_and_role
             disposition_plan_id=p1.id,
             status=ApprovalStatus.PENDING.value,
             risk_level=RiskLevel.MEDIUM.value,
-            assigned_role=ActorRole.CASE_SPECIALIST.value,
+            assigned_role=ActorRole.OPERATOR.value,
             due_at=now + timedelta(hours=2),
             idempotency_key=f"conf1-appr-{uuid.uuid4().hex[:8]}",
             created_at=now - timedelta(minutes=8),
@@ -409,7 +409,7 @@ async def test_confirm_ticket_unedited_and_inline_edited_with_pii_guard_and_role
             disposition_plan_id=p2.id,
             status=ApprovalStatus.PENDING.value,
             risk_level=RiskLevel.MEDIUM.value,
-            assigned_role=ActorRole.CASE_SPECIALIST.value,
+            assigned_role=ActorRole.OPERATOR.value,
             due_at=now + timedelta(hours=2),
             idempotency_key=f"conf2-appr-{uuid.uuid4().hex[:8]}",
             created_at=now - timedelta(minutes=4),
@@ -480,7 +480,7 @@ async def test_confirm_ticket_unedited_and_inline_edited_with_pii_guard_and_role
             disposition_plan_id=p_cr.id,
             status=ApprovalStatus.PENDING.value,
             risk_level=RiskLevel.HIGH.value,
-            assigned_role=ActorRole.COMPLIANCE_REVIEWER.value,
+            assigned_role=ActorRole.OPERATOR.value,
             due_at=now + timedelta(hours=1),
             guardrail_reasons=["redline_rule_hit"],
             idempotency_key=f"cr-conf-appr-{uuid.uuid4().hex[:8]}",
@@ -498,13 +498,6 @@ async def test_confirm_ticket_unedited_and_inline_edited_with_pii_guard_and_role
 
         # 处置专员登录
         await _login(client, account="lin.xiao@wings-hr.cn", password="wings-staff-123")
-
-        # 角色门禁：处置专员不可确认风控审核员的高风险合规预审单
-        forbidden_cr = await client.post(
-            "/api/v1/workspace/threads/cr-CR-CONF-HIGH-001/confirm",
-            json={},
-        )
-        assert forbidden_cr.status_code == 403
 
         # 空白 edited_content 必须返回 422
         blank_edit = await client.post(
@@ -551,15 +544,11 @@ async def test_confirm_ticket_unedited_and_inline_edited_with_pii_guard_and_role
 
         # 处置专员侧边栏列表：两条已确认服务工单均从待处理移至近期记录
         cs_threads = (await client.get("/api/v1/workspace/threads")).json()
-        assert cs_threads["pending"] == []
+        assert [item["entity_id"] for item in cs_threads["pending"]] == ["CR-CONF-HIGH-001"]
         recent_ids = {item["entity_id"] for item in cs_threads["recent"]}
         assert {"TKT-CONF-001", "TKT-CONF-002"}.issubset(recent_ids)
 
-        # 风控审核员登录并内联编辑确认 CR-CONF-HIGH-001
-        await client.post("/api/v1/auth/logout")
-        await _login(client, account="chen.mo@wings-hr.cn", password="wings-risk-123")
-
-        # 角色门禁：风控审核员不可确认处置专员的工作会话（若仍待处理）
+        # 同一运营专员内联编辑并确认高风险合规预审单。
         confirm_cr = await client.post(
             "/api/v1/workspace/threads/cr-CR-CONF-HIGH-001/confirm",
             json={
@@ -612,7 +601,7 @@ async def test_confirm_ticket_unedited_and_inline_edited_with_pii_guard_and_role
                 )
             )
         ).scalar_one()
-        assert audit_2.actor_role == ActorRole.CASE_SPECIALIST.value
+        assert audit_2.actor_role == ActorRole.OPERATOR.value
 
         cr_row = (
             await session.execute(
