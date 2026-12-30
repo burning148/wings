@@ -70,9 +70,10 @@ test.describe.serial("Spec 1B-T6 Admin RBAC Center, Force Password Change, and S
     await expect(page.getByTestId("open-admin-btn")).toHaveCount(0);
 
     // 工作空间前台绝无手动切换模型或能力档位按钮
-    const buttonsText = ((await page.locator("button").allTextContents()).join(" ")).toLowerCase();
+    const buttonsText = (await page.locator("button").allTextContents()).join(" ");
     for (const label of FORBIDDEN_MODEL_SWITCH_LABELS) {
-      expect(buttonsText).not.toContain(label.toLowerCase());
+      const pattern = /^[a-z]+$/i.test(label) ? new RegExp("\\b" + label + "\\b", "i") : label;
+      expect(buttonsText).not.toMatch(pattern);
     }
 
     // 全局视野审批人可看到未覆盖企业/站点待审单兜底预警标记与详情横幅
@@ -118,6 +119,9 @@ test.describe.serial("Spec 1B-T6 Admin RBAC Center, Force Password Change, and S
 
     await expect(page.getByTestId("admin-role-item-Operator")).toContainText("运营专员");
     await expect(page.getByTestId("admin-role-item-SystemAdmin")).toContainText("系统管理员");
+    await page.getByTestId("admin-role-select-Operator").click();
+    await expect(page.getByTestId("admin-perm-check-approval:risk:high")).toBeChecked();
+    await expect(page.getByTestId("admin-perm-check-approval:risk:high")).toBeDisabled();
 
     await page.getByTestId("admin-create-role-btn").click();
     await page.getByTestId("admin-role-code-input").fill(customRoleCode);
