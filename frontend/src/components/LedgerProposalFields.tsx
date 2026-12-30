@@ -8,6 +8,7 @@ import {
   flagLabels,
   payoutPreview,
   proposalFlags,
+  riskTierLabels,
   type ProposalEdits,
 } from "./ledgerProposal";
 
@@ -64,6 +65,12 @@ export function LedgerProposalFields({ proposal, edits, disabled, onEdit }: Prop
                     <option key={key} value={key}>{text}</option>
                   ))}
                 </select>
+              ) : field === "risk_tier" ? (
+                <select value={value} onChange={(event) => onEdit(field, event.target.value)}>
+                  {Object.entries(riskTierLabels).map(([key, text]) => (
+                    <option key={key} value={key}>{text}</option>
+                  ))}
+                </select>
               ) : (
                 <input
                   value={value}
@@ -82,6 +89,7 @@ export function LedgerProposalFields({ proposal, edits, disabled, onEdit }: Prop
               <strong>
                 {adjustmentTypeLabels[value] ??
                   batchDecisionLabels[value] ??
+                  riskTierLabels[value] ??
                   attendanceLabels[value] ??
                   (value || "空")}
               </strong>

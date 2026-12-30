@@ -16,6 +16,15 @@ export const fieldLabels: Record<string, string> = {
   batch_id: "结算批次",
   client_id: "用工企业",
   decision: "批次决策",
+  risk_tier: "风险档位",
+  contract_status: "合同状态",
+  compliance_notes: "追加合规备注",
+};
+
+export const riskTierLabels: Record<string, string> = {
+  low: "低风险",
+  medium: "中风险",
+  high: "高风险",
 };
 
 export const payoutStatusLabels: Record<string, string> = {
@@ -53,6 +62,8 @@ export const flagLabels: Record<string, string> = {
   paid_or_settled_adjustment: "已发薪或已结清记录追加调账",
   negative_deduction_adjustment: "负向调账/新增扣款",
   settlement_batch_decision: "结算批次放行或拦截决策",
+  client_risk_tier_change: "调整用工企业风险档位",
+  client_contract_status_change: "调整用工企业合同状态",
 };
 
 export type ProposalEdits = Record<string, unknown>;
@@ -99,6 +110,19 @@ export function proposalFlags(
       ...(Math.abs(deltaCents) > 50000 ? ["amount_over_500"] : []),
       ...(isAppendOnly ? ["paid_or_settled_adjustment"] : []),
       ...(deltaCents < 0 ? ["negative_deduction_adjustment"] : []),
+    ];
+  }
+  if (proposal.tool_name === "update_client_compliance_profile" && fact) {
+    const args = { ...proposal.arguments, ...edits };
+    const riskChanged = args.risk_tier != null && args.risk_tier !== fact.risk_tier;
+    const contractChanged =
+      args.contract_status != null && args.contract_status !== fact.contract_status;
+    return [
+      ...flags.filter(
+        (flag) => !["client_risk_tier_change", "client_contract_status_change"].includes(flag),
+      ),
+      ...(riskChanged ? ["client_risk_tier_change"] : []),
+      ...(contractChanged ? ["client_contract_status_change"] : []),
     ];
   }
   return flags;

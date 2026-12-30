@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wings.domain_ledger.batch_decision import DECIDE_SETTLEMENT_BATCH_TOOL
+from wings.domain_ledger.client_compliance import UPDATE_CLIENT_COMPLIANCE_PROFILE_TOOL
 from wings.domain_ledger.internal_read_tools import (
     InternalHighRiskPendingOverviewInput,
     InternalSearchWorkersInput,
@@ -428,3 +429,4 @@ def register_domain_ledger_tools(registry: ToolRegistry) -> None:
     registry.register(ADJUST_PAYOUT_ITEM_TOOL)
     registry.register(REQUEUE_FAILED_PAYOUT_TOOL)
     registry.register(DECIDE_SETTLEMENT_BATCH_TOOL)
+    registry.register(UPDATE_CLIENT_COMPLIANCE_PROFILE_TOOL)

@@ -1106,3 +1106,179 @@ async def test_decide_settlement_batch_preflight_guardrails_and_edit_recheck(
     assert clean_v.decision is PolicyDecision.REQUIRE_APPROVAL
     assert clean_v.proposal is not None
     assert clean_v.proposal.arguments["client_id"] == "CL-SZ-001"
+
+
+async def test_update_client_compliance_profile_append_only_scopes_and_recheck(
+    seeded_session: AsyncSession,
+) -> None:
+    """验证企业合规档案维护仅追加备注、改参升档权限、白名单及信任域硬隔离。"""
+    from wings.domain_ledger.models import Client
+    from wings.shared import AuthorizationError, IdempotencyConflictError, PermissionCode
+
+    gate = build_default_policy_gate()
+    staff_high = ToolExecutionContext(
+        trust_scope=CallerTrustScope.INTERNAL_STAFF,
+        staff_account_id="STAFF-HIGH",
+        actor_role=ActorRole.OPERATOR,
+        staff_permissions=frozenset(
+            {
+                PermissionCode.LEDGER_READ.value,
+                PermissionCode.APPROVAL_TICKET_STANDARD.value,
+                PermissionCode.APPROVAL_RISK_HIGH.value,
+            }
+        ),
+        data_scope=DataScope.all_access(),
+        as_of=FIXED_AS_OF,
+    )
+    staff_std = ToolExecutionContext(
+        trust_scope=CallerTrustScope.INTERNAL_STAFF,
+        staff_account_id="STAFF-STD",
+        actor_role=ActorRole.OPERATOR,
+        staff_permissions=frozenset(
+            {
+                PermissionCode.LEDGER_READ.value,
+                PermissionCode.APPROVAL_TICKET_STANDARD.value,
+            }
+        ),
+        data_scope=DataScope.all_access(),
+        as_of=FIXED_AS_OF,
+    )
+
+    # 1. 系统流水线及外部两域硬拒绝
+    for forbidden_scope in (
+        CallerTrustScope.SYSTEM_PIPELINE,
+        CallerTrustScope.EXTERNAL_WORKER,
+        CallerTrustScope.EXTERNAL_CLIENT,
+    ):
+        denied_scope, _ = await gate.invoke(
+            tool_name="update_client_compliance_profile",
+            ctx=ToolExecutionContext(trust_scope=forbidden_scope, client_id="CL-SH-001"),
+            session=seeded_session,
+            raw_arguments={
+                "client_id": "CL-SH-001",
+                "compliance_notes": "越权备注",
+                "reason": "越权测试",
+            },
+        )
+        assert denied_scope.decision is PolicyDecision.DENY
+
+    # 2. 清空历史备注硬拒绝
+    clear_denied, _ = await gate.invoke(
+        tool_name="update_client_compliance_profile",
+        ctx=staff_std,
+        session=seeded_session,
+        raw_arguments={
+            "client_id": "CL-SH-001",
+            "compliance_notes": "   ",
+            "reason": "尝试清空历史备注",
+        },
+    )
+    assert clear_denied.decision is PolicyDecision.DENY
+    assert "禁止清空" in clear_denied.reason
+
+    # 3. 仅追加备注 -> 标准权限、无高影响；执行后保留原备注并追加新备注
+    note_v, _ = await gate.invoke(
+        tool_name="update_client_compliance_profile",
+        ctx=staff_std,
+        session=seeded_session,
+        raw_arguments={
+            "client_id": "CL-SH-001",
+            "compliance_notes": "已完成季度合规回访",
+            "reason": "季度常规留痕",
+        },
+    )
+    note_prop = note_v.proposal
+    assert note_prop is not None
+    assert note_prop.editable_fields == ("compliance_notes", "reason", "risk_tier")
+    assert note_prop.required_permission == PermissionCode.APPROVAL_TICKET_STANDARD.value
+    assert note_prop.high_impact_flags == ()
+
+    # 改参触及 contract_status 被白名单拒绝
+    with pytest.raises(DomainValidationError):
+        async with seeded_session.begin_nested():
+            await gate.execute_approved(
+                tool_name="update_client_compliance_profile",
+                ctx=staff_high,
+                session=seeded_session,
+                original_arguments=note_prop.arguments,
+                edited_fields={"contract_status": "suspended"},
+                proposal_id=note_prop.proposal_id,
+                precondition_snapshot=note_prop.precondition_snapshot,
+                decision_note="试图越白名单改合同状态",
+            )
+
+    # 改参变更 risk_tier -> 仅标准权限被动态拒绝
+    with pytest.raises(AuthorizationError):
+        async with seeded_session.begin_nested():
+            await gate.execute_approved(
+                tool_name="update_client_compliance_profile",
+                ctx=staff_std,
+                session=seeded_session,
+                original_arguments=note_prop.arguments,
+                edited_fields={"risk_tier": "high"},
+                proposal_id=note_prop.proposal_id,
+                precondition_snapshot=note_prop.precondition_snapshot,
+                decision_note="改参升风险档位",
+            )
+
+    # 正常仅追加备注成功
+    client_before = await seeded_session.get(Client, "CL-SH-001")
+    assert client_before is not None
+    original_notes = client_before.compliance_notes
+    async with seeded_session.begin_nested():
+        res_note, _ = await gate.execute_approved(
+            tool_name="update_client_compliance_profile",
+            ctx=staff_std,
+            session=seeded_session,
+            original_arguments=note_prop.arguments,
+            proposal_id=note_prop.proposal_id,
+            precondition_snapshot=note_prop.precondition_snapshot,
+        )
+    assert res_note.data["version"] == 2
+    assert "已完成季度合规回访" in res_note.data["compliance_notes"]
+    if original_notes.strip():
+        assert res_note.data["compliance_notes"].startswith(original_notes)
+
+    # 4. 变更 risk_tier/contract_status 触发高影响与高风险权限；旧版本触发冲突
+    with pytest.raises(IdempotencyConflictError):
+        async with seeded_session.begin_nested():
+            await gate.execute_approved(
+                tool_name="update_client_compliance_profile",
+                ctx=staff_high,
+                session=seeded_session,
+                original_arguments=note_prop.arguments,
+                proposal_id="PROP-CLIENT-STALE",
+                precondition_snapshot=note_prop.precondition_snapshot,
+            )
+
+    risk_v, _ = await gate.invoke(
+        tool_name="update_client_compliance_profile",
+        ctx=staff_high,
+        session=seeded_session,
+        raw_arguments={
+            "client_id": "CL-SH-001",
+            "risk_tier": "high",
+            "contract_status": "suspended",
+            "reason": "重大合规预警",
+        },
+    )
+    risk_prop = risk_v.proposal
+    assert risk_prop is not None
+    assert risk_prop.required_permission == PermissionCode.APPROVAL_RISK_HIGH.value
+    assert set(risk_prop.high_impact_flags) == {
+        "client_risk_tier_change",
+        "client_contract_status_change",
+    }
+    async with seeded_session.begin_nested():
+        res_risk, _ = await gate.execute_approved(
+            tool_name="update_client_compliance_profile",
+            ctx=staff_high,
+            session=seeded_session,
+            original_arguments=risk_prop.arguments,
+            proposal_id=risk_prop.proposal_id,
+            precondition_snapshot=risk_prop.precondition_snapshot,
+            decision_note="风控复核确认上调风险并暂停合同",
+        )
+    assert res_risk.data["risk_tier"] == "high"
+    assert res_risk.data["contract_status"] == "suspended"
+    assert res_risk.data["version"] == 3

@@ -4,6 +4,7 @@
 """
 
 from wings.domain_ledger.batch_decision import DECIDE_SETTLEMENT_BATCH_TOOL
+from wings.domain_ledger.client_compliance import UPDATE_CLIENT_COMPLIANCE_PROFILE_TOOL
 from wings.domain_ledger.data_scope import (
     build_data_scope_clause,
     build_worker_data_scope_clause,
@@ -72,15 +73,17 @@ __all__ = [
     "ADJUST_PAYOUT_ITEM_TOOL",
     "ANCHOR_DATE",
     "ANCHOR_NOW",
+    "DECIDE_SETTLEMENT_BATCH_TOOL",
     "DEMO_SCENARIOS",
+    "REQUEUE_FAILED_PAYOUT_TOOL",
     "SEED_VERSION",
+    "UPDATE_CLIENT_COMPLIANCE_PROFILE_TOOL",
     "Client",
     "ClientBoundContext",
     "ClientComplianceProfileInput",
     "ClientEmployeeDirectory",
     "ClientLedgerTools",
     "ComplianceReview",
-    "DECIDE_SETTLEMENT_BATCH_TOOL",
     "DemoScenario",
     "DomainLedgerBase",
     "EvidenceIndexItem",
@@ -92,7 +95,6 @@ __all__ = [
     "LedgerAdjustment",
     "PayoutItem",
     "PayoutStatusFilter",
-    "REQUEUE_FAILED_PAYOUT_TOOL",
     "SandboxResetSummary",
     "SettlementBatch",
     "SettlementBatchAuditInput",
