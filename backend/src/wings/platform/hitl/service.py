@@ -26,6 +26,7 @@ from wings.platform.hitl.models import ApprovalRequest, DispositionPlan
 from wings.platform.hitl.work_item import WorkItemRegistry, WorkItemType
 from wings.shared import (
     ActorRole,
+    ActorType,
     ApprovalAction,
     ApprovalStatus,
     AuthorizationError,
@@ -123,6 +124,9 @@ class ApprovalActionResponse(BaseModel):
     entity_status: str
     risk_level: RiskLevel
     assigned_role: ActorRole
+    initiated_by_actor_type: ActorType
+    initiated_by_actor_id: str | None
+    decided_by_staff_id: str | None
     decided_by_role: ActorRole | None = None
     decided_at: datetime | None = None
     decision_note: str | None = None
@@ -457,6 +461,7 @@ class HitlApprovalService:
 
                     approval.status = ApprovalStatus.APPROVED.value
                     approval.decided_by_role = decided_by_role_str
+                    approval.decided_by_staff_id = staff.id if staff is not None else None
                     approval.decided_at = now
                     approval.decision_note = redacted_note
                     approval.has_new_pending_message = False
@@ -485,6 +490,8 @@ class HitlApprovalService:
                         entity_id=entity.work_item_id,
                         turn_no=approval.turn_no,
                         event_type="approval_approved",
+                        actor_type=ActorType.INTERNAL_STAFF,
+                        actor_id=staff.id if staff is not None else None,
                         actor_role=decided_by_role_str,
                         payload=audit_payload,
                         idempotency_key=IdempotencyKey(
@@ -508,6 +515,9 @@ class HitlApprovalService:
                         entity_status=entity.status,
                         risk_level=RiskLevel(approval.risk_level),
                         assigned_role=ActorRole(approval.assigned_role),
+                        initiated_by_actor_type=ActorType(approval.initiated_by_actor_type),
+                        initiated_by_actor_id=approval.initiated_by_actor_id,
+                        decided_by_staff_id=approval.decided_by_staff_id,
                         decided_by_role=effective_actor_enum,
                         decided_at=now,
                         decision_note=redacted_note,
@@ -666,6 +676,7 @@ class HitlApprovalService:
                         approval.risk_level = effective_risk.value
                         approval.edited_disposition = edited_disposition
                         approval.decided_by_role = decided_by_role_str
+                        approval.decided_by_staff_id = staff.id if staff is not None else None
                         approval.decided_at = now
                         approval.decision_note = redacted_note
                         approval.has_new_pending_message = False
@@ -707,6 +718,8 @@ class HitlApprovalService:
                             entity_id=entity.work_item_id,
                             turn_no=approval.turn_no,
                             event_type="approval_edited_approved",
+                            actor_type=ActorType.INTERNAL_STAFF,
+                            actor_id=staff.id if staff is not None else None,
                             actor_role=decided_by_role_str,
                             payload=edit_audit_payload,
                             idempotency_key=IdempotencyKey(
@@ -730,6 +743,9 @@ class HitlApprovalService:
                             entity_status=entity.status,
                             risk_level=effective_risk,
                             assigned_role=ActorRole(approval.assigned_role),
+                            initiated_by_actor_type=ActorType(approval.initiated_by_actor_type),
+                            initiated_by_actor_id=approval.initiated_by_actor_id,
+                            decided_by_staff_id=approval.decided_by_staff_id,
                             decided_by_role=effective_actor_enum,
                             decided_at=now,
                             decision_note=redacted_note,
@@ -748,6 +764,7 @@ class HitlApprovalService:
                 elif payload.action == ApprovalAction.REJECT_AND_TAKEOVER:
                     approval.status = ApprovalStatus.REJECTED_TAKEOVER.value
                     approval.decided_by_role = decided_by_role_str
+                    approval.decided_by_staff_id = staff.id if staff is not None else None
                     approval.decided_at = now
                     approval.decision_note = redacted_note
                     approval.has_new_pending_message = False
@@ -826,6 +843,8 @@ class HitlApprovalService:
                         entity_id=entity.work_item_id,
                         turn_no=approval.turn_no,
                         event_type="approval_rejected_takeover",
+                        actor_type=ActorType.INTERNAL_STAFF,
+                        actor_id=staff.id if staff is not None else None,
                         actor_role=decided_by_role_str,
                         payload=reject_audit_payload,
                         idempotency_key=IdempotencyKey(
@@ -849,6 +868,9 @@ class HitlApprovalService:
                         entity_status=entity.status,
                         risk_level=RiskLevel(approval.risk_level),
                         assigned_role=ActorRole(approval.assigned_role),
+                        initiated_by_actor_type=ActorType(approval.initiated_by_actor_type),
+                        initiated_by_actor_id=approval.initiated_by_actor_id,
+                        decided_by_staff_id=approval.decided_by_staff_id,
                         decided_by_role=effective_actor_enum,
                         decided_at=now,
                         decision_note=redacted_note,
@@ -982,6 +1004,8 @@ class HitlApprovalService:
                     entity_id=entity.work_item_id,
                     turn_no=entity.turn_no,
                     event_type="human_takeover_resolved",
+                    actor_type=ActorType.INTERNAL_STAFF,
+                    actor_id=staff.id if staff is not None else None,
                     actor_role=actor_role_label[:32] or None,
                     payload=tk_audit_payload,
                     idempotency_key=IdempotencyKey(
@@ -1178,6 +1202,8 @@ class HitlApprovalService:
                     entity_id=entity.work_item_id,
                     turn_no=entity.turn_no,
                     event_type="reopen_and_amend",
+                    actor_type=ActorType.INTERNAL_STAFF,
+                    actor_id=staff.id if staff is not None else None,
                     actor_role=actor_role_label[:32] or None,
                     payload=amend_audit_payload,
                     idempotency_key=IdempotencyKey(

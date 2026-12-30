@@ -79,6 +79,11 @@ class ApprovalRequest(WingsOrmBase):
             "assigned_role = 'Operator'",
             name="ck_approval_requests_assigned_role",
         ),
+        CheckConstraint(
+            "initiated_by_actor_type IN ('internal_staff', 'system_pipeline', "
+            "'external_worker', 'external_client')",
+            name="ck_approval_requests_initiated_actor_type",
+        ),
         Index("ix_approval_requests_status_role_due", "status", "assigned_role", "due_at"),
         Index(
             "ix_approval_requests_status_perm_due",
@@ -114,6 +119,11 @@ class ApprovalRequest(WingsOrmBase):
     )
     has_new_pending_message: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     edited_disposition: Mapped[dict[str, Any] | None] = mapped_column(JSONB_VARIANT, nullable=True)
+    initiated_by_actor_type: Mapped[str] = mapped_column(
+        String(32), nullable=False, server_default=text("'system_pipeline'")
+    )
+    initiated_by_actor_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    decided_by_staff_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     decided_by_role: Mapped[str | None] = mapped_column(String(32), nullable=True)
     decision_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

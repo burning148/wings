@@ -27,7 +27,7 @@ from wings.platform.workspace import (
     UpdateStaffAccountRequest,
     UpdateStaffDataScopeRequest,
 )
-from wings.shared import AuthorizationError, PermissionCode
+from wings.shared import ActorType, AuthorizationError, PermissionCode
 
 
 def _make_permission_dependency(
@@ -317,6 +317,8 @@ def build_admin_router(
         category: str | None = Query(default=None, max_length=64),
         event_type: str | None = Query(default=None, max_length=64),
         actor_staff_id: str | None = Query(default=None, max_length=64),
+        actor_type: ActorType | None = Query(default=None),
+        actor_id: str | None = Query(default=None, max_length=64),
         target_type: str | None = Query(default=None, max_length=64),
         target_id: str | None = Query(default=None, max_length=64),
         since: datetime | None = Query(default=None),
@@ -329,6 +331,8 @@ def build_admin_router(
             category=category,
             event_type=event_type,
             actor_staff_id=actor_staff_id,
+            actor_type=actor_type,
+            actor_id=actor_id,
             target_type=target_type,
             target_id=target_id,
             since=since,

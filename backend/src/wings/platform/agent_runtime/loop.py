@@ -35,6 +35,7 @@ from wings.platform.agent_runtime.tool_registry import ToolRegistry
 from wings.platform.agent_runtime.trace import RunMetricsAccumulator
 from wings.platform.agent_runtime.types import (
     ActionProposalPayload,
+    CallerTrustScope,
     PolicyDecision,
     ToolExecutionContext,
     ToolInvocationResult,
@@ -802,6 +803,11 @@ def _build_compiled_graph(runtime: _LoopRuntime, checkpointer: Any | None) -> An
         )
         exec_ctx = replace(
             runtime.tool_ctx,
+            trust_scope=(
+                CallerTrustScope.INTERNAL_STAFF
+                if runtime.tool_ctx.trust_scope == CallerTrustScope.SYSTEM_PIPELINE
+                else runtime.tool_ctx.trust_scope
+            ),
             actor_role=actor_role,
             staff_permissions=(
                 actor_perms if actor_perms is not None else runtime.tool_ctx.staff_permissions

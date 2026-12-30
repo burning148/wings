@@ -26,6 +26,7 @@ from wings.delivery_and_audit import (
     EVENT_SECURITY_ACCESS_DENIED,
     EVENT_SECURITY_BULK_QUERY,
     AuditEventRecord,
+    DeliveryAuditRepository,
     SecurityAuditService,
 )
 from wings.domain_ledger import (
@@ -66,7 +67,7 @@ from wings.platform.workspace import (
     ensure_default_staff_accounts,
     hash_password,
 )
-from wings.shared import DataScope, EvidenceSourceType, PermissionCode
+from wings.shared import ActorType, DataScope, EvidenceSourceType, PermissionCode
 
 DEFAULT_DB_URL = (
     "postgresql+psycopg://wings:wings_dev_password_change_me@127.0.0.1:5432/wings_spec1b_t4"
@@ -961,6 +962,9 @@ async def test_hitl_custom_role_approval_forged_header_and_live_revocation(
         )
         assert ok.status_code == 200, ok.text
         assert ok.json()["approval_status"] == "approved"
+        assert ok.json()["decided_by_staff_id"] == t4_env["staff_a_id"]
+        assert ok.json()["initiated_by_actor_type"] == "system_pipeline"
+        assert ok.json()["initiated_by_actor_id"] is None
 
         # 5. 收回自定义角色的数据域 -> 下一个请求立刻生效被拒 403（零滞留窗口）
         async with factory() as session, session.begin():
@@ -984,6 +988,18 @@ async def test_hitl_custom_role_approval_forged_header_and_live_revocation(
 
     # 验证被拒绝的审批单仍为 pending 且存在 access_denied 审计事件
     async with factory() as session:
+        decided = await session.get(ApprovalRequest, t4_env["appr_a1"])
+        assert decided is not None
+        assert decided.decided_by_staff_id == t4_env["staff_a_id"]
+        assert decided.initiated_by_actor_type == "system_pipeline"
+        business_events = await DeliveryAuditRepository().list_audit_events(
+            session,
+            entity_type="Ticket",
+            entity_id=decided.entity_id,
+            actor_type=ActorType.INTERNAL_STAFF,
+            actor_id=t4_env["staff_a_id"],
+        )
+        assert [event.event_type for event in business_events] == ["approval_approved"]
         appr_b = await session.scalar(
             select(ApprovalRequest).where(ApprovalRequest.id == t4_env["appr_b1"])
         )

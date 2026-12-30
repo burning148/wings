@@ -26,6 +26,15 @@ class RiskLevel(StrEnum):
         return baseline
 
 
+class ActorType(StrEnum):
+    """人工审批单与审计事件记录的主体类型。"""
+
+    INTERNAL_STAFF = "internal_staff"
+    SYSTEM_PIPELINE = "system_pipeline"
+    EXTERNAL_WORKER = "external_worker"
+    EXTERNAL_CLIENT = "external_client"
+
+
 class ActorRole(StrEnum):
     """限定人工审批权限边界的内部工作台操作员岗位角色。"""
 

@@ -12,6 +12,7 @@ from wings.shared.citations import (
 )
 from wings.shared.enums import (
     ActorRole,
+    ActorType,
     ApprovalAction,
     ApprovalStatus,
     ComplianceReviewStatus,
@@ -69,6 +70,7 @@ __all__ = [
     "PHONE_PLACEHOLDER",
     "STANDARD_PERMISSION_DEFINITIONS",
     "ActorRole",
+    "ActorType",
     "AllowedEvidenceItem",
     "ApprovalAction",
     "ApprovalStatus",

@@ -184,7 +184,7 @@ class ToolPolicyGate:
         validated_args: BaseModel,
     ) -> PolicyVerdict:
         """在不执行副作用的前提下评估已校验的工具调用。"""
-        if ctx.trust_scope not in spec.allowed_scopes:
+        if not spec.allows_scope(ctx.trust_scope):
             return PolicyVerdict(
                 decision=PolicyDecision.DENY,
                 reason=(
@@ -212,26 +212,14 @@ class ToolPolicyGate:
                 reason=f"Tool '{spec.name}' denied by deterministic policy evaluator.",
             )
 
-        if custom_decision is not None:
+        if ctx.trust_scope == CallerTrustScope.SYSTEM_PIPELINE:
+            decision = PolicyDecision.REQUIRE_APPROVAL
+        elif custom_decision is not None:
             decision = custom_decision
         elif spec.risk_tier in (ToolRiskTier.HIGH, ToolRiskTier.MEDIUM):
             decision = PolicyDecision.REQUIRE_APPROVAL
-        elif (
-            ctx.trust_scope == CallerTrustScope.INTERNAL_STAFF
-            or (ctx.guardrails_passed and ctx.prescreen_risk_level == RiskLevel.LOW)
-        ):
-            decision = PolicyDecision.AUTO_ALLOW
         else:
-            decision = PolicyDecision.REQUIRE_APPROVAL
-
-        # 硬性合规护栏：当预筛标记为高风险或确定性前置/后置护栏未通过时，
-        # 受试者作用域（SUBJECT_SCOPED）调用方不得自动执行写操作。
-        if (
-            decision == PolicyDecision.AUTO_ALLOW
-            and ctx.trust_scope == CallerTrustScope.SUBJECT_SCOPED
-            and (not ctx.guardrails_passed or ctx.prescreen_risk_level == RiskLevel.HIGH)
-        ):
-            decision = PolicyDecision.REQUIRE_APPROVAL
+            decision = PolicyDecision.AUTO_ALLOW
 
         if decision == PolicyDecision.AUTO_ALLOW:
             return PolicyVerdict(
@@ -275,7 +263,7 @@ class ToolPolicyGate:
     ) -> tuple[PolicyVerdict, ToolInvocationResult | None]:
         """绑定参数、校验输入、评估策略，并仅在 AUTO_ALLOW 时执行工具。"""
         spec = self._registry.get(tool_name)
-        if ctx.trust_scope not in spec.allowed_scopes:
+        if not spec.allows_scope(ctx.trust_scope):
             verdict = PolicyVerdict(
                 decision=PolicyDecision.DENY,
                 reason=(
@@ -286,9 +274,7 @@ class ToolPolicyGate:
             return verdict, None
 
         # 先做权限与数据域前置拦截（避免越权调用先触发无关参数校验）
-        pre_denial = self._check_staff_permission_and_scope(
-            spec, ctx, raw_arguments=raw_arguments
-        )
+        pre_denial = self._check_staff_permission_and_scope(spec, ctx, raw_arguments=raw_arguments)
         if pre_denial is not None:
             await self._emit_access_denied(
                 session, ctx, spec, pre_denial.reason, pre_denial.required_permission
@@ -319,49 +305,51 @@ class ToolPolicyGate:
     ) -> tuple[ToolInvocationResult, dict[str, Any]]:
         """校验审批权限与数据域，重新校验可编辑覆写字段并在调用方会话上执行写操作。"""
         spec = self._registry.get(tool_name)
-        _, required_approval_perm = self._resolve_required_approval(spec)
-        if ctx.trust_scope == CallerTrustScope.INTERNAL_STAFF:
-            enforce_perm = (
-                ctx.staff_permissions is not None
-                or ctx.actor_role is not None
-                or ctx.staff_account_id is not None
+        if ctx.trust_scope != CallerTrustScope.INTERNAL_STAFF or not spec.allows_scope(
+            ctx.trust_scope
+        ):
+            reason = f"Caller scope '{ctx.trust_scope.value}' cannot execute approved writes."
+            await self._emit_access_denied(session, ctx, spec, reason, None)
+            raise AuthorizationError(
+                reason,
+                details={"tool_name": spec.name, "trust_scope": ctx.trust_scope.value},
             )
-            if enforce_perm and required_approval_perm not in ctx.resolve_effective_permissions():
+        _, required_approval_perm = self._resolve_required_approval(spec)
+        enforce_perm = (
+            ctx.staff_permissions is not None
+            or ctx.actor_role is not None
+            or ctx.staff_account_id is not None
+        )
+        if enforce_perm and required_approval_perm not in ctx.resolve_effective_permissions():
+            reason = (
+                f"Missing required approval permission '{required_approval_perm}' "
+                f"for tool '{spec.name}'."
+            )
+            await self._emit_access_denied(session, ctx, spec, reason, required_approval_perm)
+            raise AuthorizationError(
+                reason,
+                details={"tool_name": spec.name, "required_permission": required_approval_perm},
+            )
+        if ctx.data_scope is not None:
+            target_cid, target_sid = _extract_target_scope(ctx, raw_arguments=original_arguments)
+            if ctx.data_scope.is_empty or (
+                (target_cid is not None or target_sid is not None)
+                and not ctx.data_scope.covers(target_cid, target_sid)
+            ):
                 reason = (
-                    f"Missing required approval permission '{required_approval_perm}' "
-                    f"for tool '{spec.name}'."
+                    f"DataScope does not cover target "
+                    f"(client_id={target_cid}, site_id={target_sid}) "
+                    f"for approved tool '{spec.name}'."
                 )
-                await self._emit_access_denied(
-                    session, ctx, spec, reason, required_approval_perm
-                )
+                await self._emit_access_denied(session, ctx, spec, reason, required_approval_perm)
                 raise AuthorizationError(
                     reason,
-                    details={"tool_name": spec.name, "required_permission": required_approval_perm},
+                    details={
+                        "tool_name": spec.name,
+                        "client_id": target_cid,
+                        "site_id": target_sid,
+                    },
                 )
-            if ctx.data_scope is not None:
-                target_cid, target_sid = _extract_target_scope(
-                    ctx, raw_arguments=original_arguments
-                )
-                if ctx.data_scope.is_empty or (
-                    (target_cid is not None or target_sid is not None)
-                    and not ctx.data_scope.covers(target_cid, target_sid)
-                ):
-                    reason = (
-                        f"DataScope does not cover target "
-                        f"(client_id={target_cid}, site_id={target_sid}) "
-                        f"for approved tool '{spec.name}'."
-                    )
-                    await self._emit_access_denied(
-                        session, ctx, spec, reason, required_approval_perm
-                    )
-                    raise AuthorizationError(
-                        reason,
-                        details={
-                            "tool_name": spec.name,
-                            "client_id": target_cid,
-                            "site_id": target_sid,
-                        },
-                    )
         validated = self._registry.validate_edited_arguments(
             spec,
             original_arguments,

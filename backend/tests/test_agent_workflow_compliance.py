@@ -177,7 +177,7 @@ async def test_compliance_tool_executor_enforces_least_privilege_and_audits_batc
     registry = build_default_tool_registry()
     gate = ToolPolicyGate(registry)
     scoped_specs = registry.list_specs(
-        scope=CallerTrustScope.SUBJECT_SCOPED,
+        scope=CallerTrustScope.SYSTEM_PIPELINE,
         tags=frozenset({"compliance_review"}),
     )
     assert {spec.name for spec in scoped_specs} == expected_tools
@@ -185,7 +185,7 @@ async def test_compliance_tool_executor_enforces_least_privilege_and_audits_batc
 
     async with factory() as session:
         ctx = ToolExecutionContext(
-            trust_scope=CallerTrustScope.SUBJECT_SCOPED,
+            trust_scope=CallerTrustScope.SYSTEM_PIPELINE,
             client_id="CL-SZ-001",
             work_item_type="ComplianceReview",
             work_item_id="CR-TEST-001",

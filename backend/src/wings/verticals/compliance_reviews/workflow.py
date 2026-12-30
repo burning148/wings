@@ -104,7 +104,7 @@ def get_compliance_tool_definitions(
     """按预审类型导出受主体范围约束的只读工具定义。"""
     registry = tool_registry or _build_default_compliance_registry()
     return registry.export_tool_definitions(
-        scope=CallerTrustScope.SUBJECT_SCOPED,
+        scope=CallerTrustScope.SYSTEM_PIPELINE,
         tags=compliance_tool_tags(review_type),
         include_write=False,
     )
@@ -609,7 +609,7 @@ async def run_compliance_review_turn(
             messages=initial_messages,
             session_provider=deps.session_factory,
             tool_ctx=ToolExecutionContext(
-                trust_scope=CallerTrustScope.SUBJECT_SCOPED,
+                trust_scope=CallerTrustScope.SYSTEM_PIPELINE,
                 client_id=client_id,
                 work_item_type="ComplianceReview",
                 work_item_id=state["review_id"],

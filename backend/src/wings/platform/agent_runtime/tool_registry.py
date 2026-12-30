@@ -40,7 +40,7 @@ class ToolSpec:
     side_effect: ToolSideEffect = ToolSideEffect.READ_ONLY
     risk_tier: ToolRiskTier = ToolRiskTier.LOW
     allowed_scopes: frozenset[CallerTrustScope] = frozenset(
-        {CallerTrustScope.SUBJECT_SCOPED, CallerTrustScope.INTERNAL_STAFF}
+        {CallerTrustScope.SYSTEM_PIPELINE, CallerTrustScope.INTERNAL_STAFF}
     )
     subject_bound_fields: tuple[str, ...] = ()
     editable_fields: frozenset[str] = frozenset()
@@ -98,6 +98,12 @@ class ToolSpec:
                 details={"tool_name": normalized_name, "fields": sorted(overlap)},
             )
 
+    def allows_scope(self, scope: CallerTrustScope) -> bool:
+        """在工具声明与执行入口统一判定信任域。"""
+        return scope in self.allowed_scopes and (
+            self.side_effect == ToolSideEffect.READ_ONLY or not scope.is_external
+        )
+
 
 class ToolRegistry:
     """统一管理工具元数据、作用域 Schema 投影与参数校验的注册表。"""
@@ -134,7 +140,7 @@ class ToolRegistry:
         """按信任作用域、标签与副作用能力筛选已注册的 ToolSpec。"""
         matched: list[ToolSpec] = []
         for spec in self._specs.values():
-            if scope is not None and scope not in spec.allowed_scopes:
+            if scope is not None and not spec.allows_scope(scope):
                 continue
             if not include_write and spec.side_effect == ToolSideEffect.CONTROLLED_WRITE:
                 continue
@@ -154,7 +160,7 @@ class ToolRegistry:
         definitions: list[ToolDefinition] = []
         for spec in self.list_specs(scope=scope, tags=tags, include_write=include_write):
             schema = copy.deepcopy(spec.input_schema.model_json_schema())
-            if scope == CallerTrustScope.SUBJECT_SCOPED and spec.subject_bound_fields:
+            if scope != CallerTrustScope.INTERNAL_STAFF and spec.subject_bound_fields:
                 bound_set = set(spec.subject_bound_fields)
                 properties_raw = schema.get("properties")
                 if isinstance(properties_raw, dict):
@@ -183,17 +189,15 @@ class ToolRegistry:
         raw_arguments: Mapping[str, Any],
     ) -> BaseModel:
         """强制执行 CallerTrustScope 访问控制、注入主体绑定字段并校验输入。"""
-        if ctx.trust_scope not in spec.allowed_scopes:
+        if not spec.allows_scope(ctx.trust_scope):
             raise AuthorizationError(
                 f"Caller scope '{ctx.trust_scope.value}' is not permitted to invoke '{spec.name}'",
                 details={"tool_name": spec.name, "trust_scope": ctx.trust_scope.value},
             )
 
         merged: dict[str, Any] = dict(raw_arguments)
-        if ctx.trust_scope == CallerTrustScope.SUBJECT_SCOPED and spec.subject_bound_fields:
+        if ctx.trust_scope != CallerTrustScope.INTERNAL_STAFF and spec.subject_bound_fields:
             for field_name in spec.subject_bound_fields:
-                # 剥离调用方传入的任何主体 ID，以中和 Prompt 注入覆写攻击
-                merged.pop(field_name, None)
                 bound_val = getattr(ctx, field_name, None)
                 if bound_val is None or (isinstance(bound_val, str) and not bound_val.strip()):
                     raise DomainValidationError(
