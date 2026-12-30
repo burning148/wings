@@ -265,6 +265,24 @@ def humanize_copilot_evidence(
                     detail=f"企业内部编号 {ref_code} 当前为在职状态，不可按灵活用工渠道重复发薪。",
                 )
             )
+        elif cit.source_type == EvidenceSourceType.LEDGER_ADJUSTMENT:
+            adj_type = str(facts.get("adjustment_type") or "adjustment")
+            adj_amt = facts.get("delta_amount_cny", 0)
+            adj_hrs = facts.get("delta_hours")
+            target_type = str(facts.get("target_entity_type") or "台账记录")
+            target_id = str(facts.get("target_entity_id") or "")
+            reason_txt = str(facts.get("reason") or "已登记调整原因")
+            delta_parts = [f"金额 ¥{float(adj_amt):+.2f}"]
+            if adj_hrs is not None:
+                delta_parts.insert(0, f"工时 {float(adj_hrs):+.2f}h")
+            ev_items.append(
+                CopilotEvidenceItem(
+                    id=f"ev-{idx}-{cit.record_id}",
+                    label="台账调整记录",
+                    title=f"{adj_type} · {' / '.join(delta_parts)}",
+                    detail=f"关联 {target_type} {target_id}；原因：{reason_txt}。",
+                )
+            )
         else:
             title = str(facts.get("citation_title") or facts.get("title") or "用工合规准则")
             category = str(facts.get("category") or "合规风控")
@@ -284,6 +302,7 @@ def humanize_copilot_evidence(
         (EvidenceSourceType.PAYOUT_ITEM, "条结算明细"),
         (EvidenceSourceType.SETTLEMENT_BATCH, "份结算批次"),
         (EvidenceSourceType.CLIENT_EMPLOYEE_DIRECTORY, "条在册人员核验"),
+        (EvidenceSourceType.LEDGER_ADJUSTMENT, "条台账调整记录"),
         (EvidenceSourceType.COMPLIANCE_RULE, "条合规规则"),
     )
     for src_type, suffix in label_order:

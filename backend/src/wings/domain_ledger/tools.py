@@ -273,12 +273,27 @@ class WorkerLedgerTools:
                 evidence_index=[],
             )
 
+        from wings.domain_ledger.adjustment_queries import (
+            adjustment_to_evidence,
+            load_adjustments_by_targets,
+            summarize_adjustments,
+        )
+
+        shift_adjustments = await load_adjustments_by_targets(
+            self._session,
+            target_entity_type="ShiftRecord",
+            target_entity_ids=[shift.id for shift, _, _ in rows],
+            data_scope=self._context.data_scope,
+        )
+
         items: list[dict[str, Any]] = []
         evidence_index: list[EvidenceIndexItem] = []
         known_names: list[str] = []
 
         for shift, site, worker in rows:
             known_names.append(worker.real_name)
+            adjs = shift_adjustments.get(shift.id, [])
+            serialized_adjs, delta_h, delta_amt = summarize_adjustments(adjs)
             items.append(
                 {
                     "shift_id": shift.id,
@@ -302,6 +317,12 @@ class WorkerLedgerTools:
                     "hourly_rate_cny": _dec_to_float(shift.hourly_rate_cny),
                     "rate_multiplier": _dec_to_float(shift.rate_multiplier),
                     "overtime_multiplier": _dec_to_float(shift.overtime_multiplier),
+                    "ledger_adjustments": serialized_adjs,
+                    "adjustment_delta_hours": _dec_to_float(delta_h),
+                    "adjustment_delta_amount_cny": _dec_to_float(delta_amt),
+                    "adjusted_total_hours": _dec_to_float(
+                        shift.approved_hours + shift.overtime_hours + delta_h
+                    ),
                 }
             )
             facts: dict[str, VerifiedFactValue] = {
@@ -324,6 +345,7 @@ class WorkerLedgerTools:
                     verified_facts=facts,
                 )
             )
+            evidence_index.extend(adjustment_to_evidence(adj) for adj in adjs)
 
         return _scrub_envelope(
             tool="get_worker_shift_attendance",
@@ -381,12 +403,27 @@ class WorkerLedgerTools:
                 evidence_index=[],
             )
 
+        from wings.domain_ledger.adjustment_queries import (
+            adjustment_to_evidence,
+            load_adjustments_by_targets,
+            summarize_adjustments,
+        )
+
+        payout_adjustments = await load_adjustments_by_targets(
+            self._session,
+            target_entity_type="PayoutItem",
+            target_entity_ids=[payout.id for payout, _, _ in rows],
+            data_scope=self._context.data_scope,
+        )
+
         items: list[dict[str, Any]] = []
         evidence_index: list[EvidenceIndexItem] = []
         known_names: list[str] = []
 
         for payout, site, worker in rows:
             known_names.append(worker.real_name)
+            adjs = payout_adjustments.get(payout.id, [])
+            serialized_adjs, _, delta_amt = summarize_adjustments(adjs)
             deduction_details = list(payout.deduction_details or [])
             has_unlawful = any(
                 not bool(entry.get("is_compliant_category", True)) for entry in deduction_details
@@ -420,6 +457,9 @@ class WorkerLedgerTools:
                     "failure_reason_detail": payout.failure_reason_detail,
                     "masked_payout_receipt": payout.masked_payout_receipt,
                     "paid_at": _iso_dt(payout.paid_at),
+                    "ledger_adjustments": serialized_adjs,
+                    "adjustment_delta_amount_cny": _dec_to_float(delta_amt),
+                    "adjusted_net_amount_cny": _dec_to_float(payout.net_amount_cny + delta_amt),
                 }
             )
             facts: dict[str, VerifiedFactValue] = {
@@ -446,6 +486,7 @@ class WorkerLedgerTools:
                     verified_facts=facts,
                 )
             )
+            evidence_index.extend(adjustment_to_evidence(adj) for adj in adjs)
 
         return _scrub_envelope(
             tool="get_worker_payout_breakdown",
@@ -536,6 +577,21 @@ class WorkerLedgerTools:
         latest_shift = shifts[0] if shifts else None
         latest_payout = payouts[0] if payouts else None
 
+        from wings.domain_ledger.adjustment_queries import (
+            adjustment_to_evidence,
+            load_adjustments_by_workers,
+            summarize_adjustments,
+        )
+
+        worker_adjs = (
+            await load_adjustments_by_workers(
+                self._session,
+                worker_ids=[worker.id],
+                data_scope=self._context.data_scope,
+            )
+        ).get(worker.id, [])
+        serialized_w_adjs, w_delta_h, w_delta_amt = summarize_adjustments(worker_adjs)
+
         summary: dict[str, Any] = {
             "worker_code": worker.worker_code,
             "masked_name": worker.masked_name,
@@ -559,6 +615,11 @@ class WorkerLedgerTools:
             "total_payout_count": len(payouts),
             "failed_payout_count": failed_payout_count,
             "total_paid_amount_cny": _dec_to_float(total_paid_amount),
+            "ledger_adjustment_count": len(worker_adjs),
+            "adjustment_delta_hours": _dec_to_float(w_delta_h),
+            "adjustment_delta_amount_cny": _dec_to_float(w_delta_amt),
+            "adjusted_paid_amount_cny": _dec_to_float(total_paid_amount + w_delta_amt),
+            "ledger_adjustments": serialized_w_adjs,
             "latest_shift_date": latest_shift.shift_date.isoformat() if latest_shift else None,
             "latest_payout_status": latest_payout.payout_status if latest_payout else None,
         }
@@ -589,6 +650,7 @@ class WorkerLedgerTools:
                     },
                 )
             )
+        evidence_index.extend(adjustment_to_evidence(adj) for adj in worker_adjs)
 
         return _scrub_envelope(
             tool="get_worker_engagement_summary",
@@ -783,6 +845,19 @@ class ClientLedgerTools:
                     else:
                         resigned_matches.append(masked_match)
 
+            from wings.domain_ledger.adjustment_queries import (
+                adjustment_to_evidence,
+                load_adjustments_for_batch,
+                summarize_adjustments,
+            )
+
+            batch_adjs = await load_adjustments_for_batch(
+                self._session,
+                batch_id=batch.id,
+                data_scope=self._context.data_scope,
+            )
+            serialized_b_adjs, b_delta_h, b_delta_amt = summarize_adjustments(batch_adjs)
+
             audit_passed = four_flow_passed and len(active_overlaps) == 0
 
             audit_items.append(
@@ -793,6 +868,12 @@ class ClientLedgerTools:
                     "period_start": batch.period_start.isoformat(),
                     "period_end": batch.period_end.isoformat(),
                     "total_amount_cny": _dec_to_float(batch.total_amount_cny),
+                    "ledger_adjustments": serialized_b_adjs,
+                    "adjustment_delta_hours": _dec_to_float(b_delta_h),
+                    "adjustment_delta_amount_cny": _dec_to_float(b_delta_amt),
+                    "adjusted_total_amount_cny": _dec_to_float(
+                        batch.total_amount_cny + b_delta_amt
+                    ),
                     "worker_count": batch.worker_count,
                     "batch_status": batch.batch_status,
                     "four_flow_passed": four_flow_passed,
@@ -842,6 +923,7 @@ class ClientLedgerTools:
                     },
                 )
             )
+            evidence_index.extend(adjustment_to_evidence(adj) for adj in batch_adjs)
 
         return _scrub_envelope(
             tool="get_settlement_batch_audit",
@@ -923,6 +1005,39 @@ class ClientLedgerTools:
                 recent_batches_stmt = recent_batches_stmt.where(batch_scope)
             recent_batches = list((await self._session.execute(recent_batches_stmt)).scalars())
 
+        from wings.domain_ledger.adjustment_queries import (
+            adjustment_to_evidence,
+            load_adjustments_for_batch,
+            summarize_adjustments,
+        )
+
+        recent_batch_entries: list[dict[str, Any]] = []
+        recent_batch_ev_adjs: list[EvidenceIndexItem] = []
+        for b in recent_batches:
+            b_adjs = await load_adjustments_for_batch(
+                self._session,
+                batch_id=b.id,
+                data_scope=self._context.data_scope,
+            )
+            serialized_b_adjs, b_delta_h, b_delta_amt = summarize_adjustments(b_adjs)
+            recent_batch_entries.append(
+                {
+                    "batch_id": b.id,
+                    "batch_code": b.batch_code,
+                    "period_start": b.period_start.isoformat(),
+                    "period_end": b.period_end.isoformat(),
+                    "total_amount_cny": _dec_to_float(b.total_amount_cny),
+                    "worker_count": b.worker_count,
+                    "batch_status": b.batch_status,
+                    "ledger_adjustment_count": len(b_adjs),
+                    "adjustment_delta_hours": _dec_to_float(b_delta_h),
+                    "adjustment_delta_amount_cny": _dec_to_float(b_delta_amt),
+                    "adjusted_total_amount_cny": _dec_to_float(b.total_amount_cny + b_delta_amt),
+                    "ledger_adjustments": serialized_b_adjs,
+                }
+            )
+            recent_batch_ev_adjs.extend(adjustment_to_evidence(adj) for adj in b_adjs)
+
         profile: dict[str, Any] = {
             "client_id": client.id,
             "client_code": client.client_code,
@@ -953,18 +1068,7 @@ class ClientLedgerTools:
                 }
                 for s in sites
             ],
-            "recent_settlement_batches": [
-                {
-                    "batch_id": b.id,
-                    "batch_code": b.batch_code,
-                    "period_start": b.period_start.isoformat(),
-                    "period_end": b.period_end.isoformat(),
-                    "total_amount_cny": _dec_to_float(b.total_amount_cny),
-                    "worker_count": b.worker_count,
-                    "batch_status": b.batch_status,
-                }
-                for b in recent_batches
-            ],
+            "recent_settlement_batches": recent_batch_entries,
         }
 
         evidence_index = [
@@ -980,6 +1084,7 @@ class ClientLedgerTools:
             )
             for batch in recent_batches
         ]
+        evidence_index.extend(recent_batch_ev_adjs)
 
         return _scrub_envelope(
             tool="get_client_compliance_profile",

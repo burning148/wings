@@ -111,6 +111,7 @@ class EvidenceSourceType(StrEnum):
     SETTLEMENT_BATCH = "SettlementBatch"
     CLIENT_EMPLOYEE_DIRECTORY = "ClientEmployeeDirectory"
     COMPLIANCE_RULE = "ComplianceRule"
+    LEDGER_ADJUSTMENT = "LedgerAdjustment"
 
 
 class EvidenceVerificationStatus(StrEnum):

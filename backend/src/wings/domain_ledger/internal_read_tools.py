@@ -18,6 +18,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from wings.domain_ledger.adjustment_queries import (
+    adjustment_to_evidence,
+    load_adjustments_by_targets,
+    load_adjustments_by_workers,
+    load_adjustments_for_batch,
+    summarize_adjustments,
+)
 from wings.domain_ledger.data_scope import (
     build_data_scope_clause,
     build_worker_data_scope_clause,
@@ -301,6 +308,9 @@ async def search_workers_read_only(
     payouts_by_w: dict[str, list[PayoutItem]] = {}
     for p in payouts:
         payouts_by_w.setdefault(p.worker_id, []).append(p)
+    adjs_by_w = await load_adjustments_by_workers(
+        session, worker_ids=worker_ids, data_scope=data_scope
+    )
 
     results: list[dict[str, Any]] = []
     evidence_index: list[EvidenceIndexItem] = []
@@ -336,6 +346,8 @@ async def search_workers_read_only(
         primary_site_visible = site is not None and (
             data_scope is None or data_scope.covers(site.client_id, site.id)
         )
+        w_adjs = adjs_by_w.get(worker.id, [])
+        _, w_delta_h, w_delta_amt = summarize_adjustments(w_adjs)
         results.append(
             {
                 "worker_code": worker.worker_code,
@@ -355,6 +367,10 @@ async def search_workers_read_only(
                 "failed_payout_count": failed_count,
                 "total_paid_amount_cny": dec_to_float(paid_total),
                 "total_pending_or_failed_amount_cny": dec_to_float(pending_total),
+                "ledger_adjustment_count": len(w_adjs),
+                "adjustment_delta_hours": dec_to_float(w_delta_h),
+                "adjustment_delta_amount_cny": dec_to_float(w_delta_amt),
+                "adjusted_paid_amount_cny": dec_to_float(paid_total + w_delta_amt),
                 "latest_shift_date": latest_shift.shift_date.isoformat() if latest_shift else None,
                 "latest_payout_status": latest_payout.payout_status if latest_payout else None,
             }
@@ -396,6 +412,8 @@ async def search_workers_read_only(
                     },
                 )
             )
+        if w_adjs and len(evidence_index) < 10:
+            evidence_index.append(adjustment_to_evidence(w_adjs[-1]))
 
     return scrub_envelope(
         tool="search_workers_read_only",
@@ -511,6 +529,18 @@ async def get_worker_recent_shifts_and_payouts(
 
     has_shift_overtime = False
     has_paid_overtime = False
+    shift_adjs_map = await load_adjustments_by_targets(
+        session,
+        target_entity_type="ShiftRecord",
+        target_entity_ids=[shift.id for shift, _ in shift_rows],
+        data_scope=data_scope,
+    )
+    payout_adjs_map = await load_adjustments_by_targets(
+        session,
+        target_entity_type="PayoutItem",
+        target_entity_ids=[payout.id for payout, _ in payout_rows],
+        data_scope=data_scope,
+    )
 
     for shift, site in shift_rows:
         if shift.overtime_hours > 0:
@@ -523,6 +553,8 @@ async def get_worker_recent_shifts_and_payouts(
             _add_flag("overtime_unpaid")
         if shift.attendance_status in ("late", "pending_verification", "missing_clock_in"):
             _add_flag("attendance_anomaly")
+        s_adjs = shift_adjs_map.get(shift.id, [])
+        ser_s_adjs, s_delta_h, s_delta_amt = summarize_adjustments(s_adjs)
 
         shifts_data.append(
             {
@@ -538,6 +570,12 @@ async def get_worker_recent_shifts_and_payouts(
                 "attendance_status": shift.attendance_status,
                 "anomaly_reason": shift.anomaly_reason,
                 "hourly_rate_cny": dec_to_float(shift.hourly_rate_cny),
+                "ledger_adjustments": ser_s_adjs,
+                "adjustment_delta_hours": dec_to_float(s_delta_h),
+                "adjustment_delta_amount_cny": dec_to_float(s_delta_amt),
+                "adjusted_total_hours": dec_to_float(
+                    shift.approved_hours + shift.overtime_hours + s_delta_h
+                ),
             }
         )
         evidence_index.append(
@@ -557,6 +595,7 @@ async def get_worker_recent_shifts_and_payouts(
                 },
             )
         )
+        evidence_index.extend(adjustment_to_evidence(adj) for adj in s_adjs)
 
     for payout, site in payout_rows:
         if payout.overtime_pay_cny > 0:
@@ -573,6 +612,8 @@ async def get_worker_recent_shifts_and_payouts(
             _add_flag("deduction_present")
         if payout.payout_status == "failed":
             _add_flag("payout_failed")
+        p_adjs = payout_adjs_map.get(payout.id, [])
+        ser_p_adjs, _, p_delta_amt = summarize_adjustments(p_adjs)
 
         payouts_data.append(
             {
@@ -591,6 +632,9 @@ async def get_worker_recent_shifts_and_payouts(
                 "payout_status": payout.payout_status,
                 "failure_reason_code": payout.failure_reason_code,
                 "failure_reason_detail": payout.failure_reason_detail,
+                "ledger_adjustments": ser_p_adjs,
+                "adjustment_delta_amount_cny": dec_to_float(p_delta_amt),
+                "adjusted_net_amount_cny": dec_to_float(payout.net_amount_cny + p_delta_amt),
             }
         )
         facts: dict[str, VerifiedFactValue] = {
@@ -611,6 +655,7 @@ async def get_worker_recent_shifts_and_payouts(
                 verified_facts=facts,
             )
         )
+        evidence_index.extend(adjustment_to_evidence(adj) for adj in p_adjs)
 
     if has_shift_overtime and not has_paid_overtime:
         _add_flag("overtime_unpaid")
@@ -827,6 +872,11 @@ async def get_settlement_batch_summary(
                     )
                 )
 
+        b_adjs = await load_adjustments_for_batch(
+            session, batch_id=batch.id, data_scope=data_scope
+        )
+        ser_b_adjs, b_delta_h, b_delta_amt = summarize_adjustments(b_adjs)
+
         summaries.append(
             {
                 "batch_id": batch.id,
@@ -838,6 +888,10 @@ async def get_settlement_batch_summary(
                 "period_start": batch.period_start.isoformat(),
                 "period_end": batch.period_end.isoformat(),
                 "total_amount_cny": dec_to_float(batch.total_amount_cny),
+                "ledger_adjustments": ser_b_adjs,
+                "adjustment_delta_hours": dec_to_float(b_delta_h),
+                "adjustment_delta_amount_cny": dec_to_float(b_delta_amt),
+                "adjusted_total_amount_cny": dec_to_float(batch.total_amount_cny + b_delta_amt),
                 "worker_count": batch.worker_count,
                 "batch_status": batch.batch_status,
                 "four_flow_passed": four_flow_passed,
@@ -861,6 +915,7 @@ async def get_settlement_batch_summary(
                 },
             )
         )
+        evidence_index.extend(adjustment_to_evidence(adj) for adj in b_adjs)
 
     return scrub_envelope(
         tool="get_settlement_batch_summary",
@@ -912,6 +967,7 @@ async def get_high_risk_pending_overview(
     cr_ids = [appr.entity_id for appr, _ in pending_rows if appr.entity_type == "ComplianceReview"]
 
     ticket_labels: dict[str, str] = {}
+    ticket_worker_ids: dict[str, str] = {}
     visible_ticket_ids: set[str] = set()
     known_names: list[str] = []
     if ticket_ids:
@@ -931,6 +987,7 @@ async def get_high_risk_pending_overview(
         t_rows = (await session.execute(t_stmt)).all()
         for ticket, worker, site in t_rows:
             visible_ticket_ids.add(ticket.id)
+            ticket_worker_ids[ticket.id] = worker.id
             known_names.append(worker.real_name)
             site_label = site.name if site else "服务工单"
             ticket_labels[ticket.id] = f"{worker.masked_name}（{worker.worker_code}）· {site_label}"
@@ -998,6 +1055,12 @@ async def get_high_risk_pending_overview(
         ),
     )
 
+    pending_worker_adjs = await load_adjustments_by_workers(
+        session,
+        worker_ids=list(ticket_worker_ids.values()),
+        data_scope=data_scope,
+    )
+
     for appr, plan in sorted_rows:
         if appr.risk_level == "high":
             high_cnt += 1
@@ -1023,6 +1086,11 @@ async def get_high_risk_pending_overview(
             if appr.entity_type == "Ticket"
             else cr_labels.get(appr.entity_id, appr.entity_id)
         )
+        linked_worker_adjs = (
+            pending_worker_adjs.get(ticket_worker_ids.get(appr.entity_id, ""), [])
+            if appr.entity_type == "Ticket"
+            else []
+        )
         items.append(
             {
                 "approval_id": appr.id,
@@ -1035,9 +1103,12 @@ async def get_high_risk_pending_overview(
                 "due_at": appr.due_at.isoformat(),
                 "has_new_pending_message": appr.has_new_pending_message,
                 "guardrail_reasons": list(appr.guardrail_reasons or []),
+                "ledger_adjustment_count": len(linked_worker_adjs),
                 "summary": plan.summary,
             }
         )
+        if linked_worker_adjs and len(evidence_index) < 6:
+            evidence_index.append(adjustment_to_evidence(linked_worker_adjs[-1]))
 
         # 透传待审拟议处置方案中已核验通过（verified）的既有证据引证（最多 6 条）
         raw_cits: Any = plan.evidence_citations

@@ -1459,7 +1459,8 @@
           "PayoutItem",
           "SettlementBatch",
           "ClientEmployeeDirectory",
-          "ComplianceRule"
+          "ComplianceRule",
+          "LedgerAdjustment"
         ],
         "title": "EvidenceSourceType",
         "type": "string"

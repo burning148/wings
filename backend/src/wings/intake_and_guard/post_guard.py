@@ -280,7 +280,12 @@ def evaluate_post_guardrail(data: PostGuardInput) -> PostGuardResult:
         effective_risk = RiskLevel.escalate(effective_risk, RiskLevel.MEDIUM)
 
     has_any_ledger_evidence = any(
-        item.source_type in (EvidenceSourceType.SHIFT_RECORD, EvidenceSourceType.PAYOUT_ITEM)
+        item.source_type
+        in (
+            EvidenceSourceType.SHIFT_RECORD,
+            EvidenceSourceType.PAYOUT_ITEM,
+            EvidenceSourceType.LEDGER_ADJUSTMENT,
+        )
         for item in data.allowed_evidence_index
     )
     if "no_records_in_range" in empty_set and (

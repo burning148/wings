@@ -1217,7 +1217,7 @@ export interface components {
          * @description 支撑证据引证（EvidenceCitation）的权威业务记录来源类型。
          * @enum {string}
          */
-        EvidenceSourceType: "ShiftRecord" | "PayoutItem" | "SettlementBatch" | "ClientEmployeeDirectory" | "ComplianceRule";
+        EvidenceSourceType: "ShiftRecord" | "PayoutItem" | "SettlementBatch" | "ClientEmployeeDirectory" | "ComplianceRule" | "LedgerAdjustment";
         /**
          * EvidenceVerificationStatus
          * @description 确定性后置护栏对证据引证（EvidenceCitation）的核验结果状态。

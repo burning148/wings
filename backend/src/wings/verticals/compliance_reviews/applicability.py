@@ -20,7 +20,11 @@ _TOOL_TAGS = {
     ComplianceReviewType.SETTLEMENT_BATCH: frozenset({"compliance_review"}),
 }
 _BATCH_ONLY_EVIDENCE = frozenset(
-    {EvidenceSourceType.SETTLEMENT_BATCH, EvidenceSourceType.CLIENT_EMPLOYEE_DIRECTORY}
+    {
+        EvidenceSourceType.SETTLEMENT_BATCH,
+        EvidenceSourceType.CLIENT_EMPLOYEE_DIRECTORY,
+        EvidenceSourceType.LEDGER_ADJUSTMENT,
+    }
 )
 
 

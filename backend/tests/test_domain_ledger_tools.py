@@ -1607,3 +1607,227 @@ async def test_reverse_ledger_adjustment_paths_constraints_and_concurrency(
             assert stacked_shift is not None and stacked_shift.approved_hours == Decimal("3.00")
     finally:
         await engine.dispose()
+
+
+async def test_all_nine_read_tools_echo_ledger_adjustments_with_scope_and_guard(
+    seeded_session: AsyncSession,
+) -> None:
+    """验证 9 个只读台账工具统一回显台账调整、差额与净额，严守数据域并支持护栏与证据展示。"""
+    from wings.domain_ledger.internal_read_tools import (
+        get_high_risk_pending_overview,
+        get_settlement_batch_summary,
+        get_worker_recent_shifts_and_payouts,
+        search_workers_read_only,
+    )
+    from wings.domain_ledger.models import LedgerAdjustment
+    from wings.intake_and_guard import evaluate_post_guardrail
+    from wings.intake_and_guard.post_guard import PostGuardInput
+    from wings.intake_and_guard.prescreen import PreScreenResult
+    from wings.platform.hitl.models import ApprovalRequest, DispositionPlan
+    from wings.platform.workspace.projection import humanize_evidence
+    from wings.shared import (
+        AllowedEvidenceItem,
+        EvidenceCitation,
+        EvidenceVerificationStatus,
+        RiskLevel,
+    )
+    from wings.verticals.staff_copilot.workflow import humanize_copilot_evidence
+
+    # 在 SH-20260410-001（WK-SH-001）与 PO-20260414-001（WK-SH-001 / SB-SH-202604-01）插入调整
+    shift_adj = LedgerAdjustment(
+        id="ADJ-ECHO-SH-1",
+        target_entity_type="ShiftRecord",
+        target_entity_id="SH-20260410-001",
+        worker_id="WK-SH-001",
+        client_id="CL-SH-001",
+        site_id="SITE-SH-001",
+        settlement_batch_id="SB-SH-202604-01",
+        adjustment_type="overtime_supplement",
+        delta_hours=Decimal("1.50"),
+        delta_amount_cny=Decimal("42.00"),
+        reason="核实加班漏计补录",
+        proposal_id="PROP-ECHO-SH-1",
+        created_at=FIXED_AS_OF,
+    )
+    payout_adj = LedgerAdjustment(
+        id="ADJ-ECHO-PO-1",
+        target_entity_type="PayoutItem",
+        target_entity_id="PO-20260414-001",
+        worker_id="WK-SH-001",
+        client_id="CL-SH-001",
+        site_id="SITE-SH-001",
+        settlement_batch_id="SB-SH-202604-01",
+        adjustment_type="base_pay_supplement",
+        delta_hours=None,
+        delta_amount_cny=Decimal("120.00"),
+        reason="补发基础薪资差额",
+        proposal_id="PROP-ECHO-PO-1",
+        created_at=FIXED_AS_OF,
+    )
+    seeded_session.add_all([shift_adj, payout_adj])
+    await seeded_session.flush()
+
+    w_tools = WorkerLedgerTools(
+        seeded_session, WorkerBoundContext(worker_id="WK-SH-001", as_of=FIXED_AS_OF)
+    )
+    # 1. get_worker_shift_attendance
+    s_env = await w_tools.get_worker_shift_attendance(
+        date_from=date(2026, 4, 10), date_to=date(2026, 4, 12)
+    )
+    s_hit = next(r for r in s_env.data if r["shift_id"] == "SH-20260410-001")
+    assert s_hit["adjustment_delta_hours"] == 1.5
+    assert s_hit["adjustment_delta_amount_cny"] == 42.0
+    assert s_hit["adjusted_total_hours"] == 9.5
+    assert any(e.source_type == EvidenceSourceType.LEDGER_ADJUSTMENT for e in s_env.evidence_index)
+    # 无调整班次
+    s_clean = next(r for r in s_env.data if r["shift_id"] != "SH-20260410-001")
+    assert s_clean["ledger_adjustments"] == []
+
+    # 2. get_worker_payout_breakdown
+    p_env = await w_tools.get_worker_payout_breakdown(
+        date_from=date(2026, 4, 8), date_to=date(2026, 4, 14)
+    )
+    p_hit = p_env.data[0]
+    assert p_hit["adjustment_delta_amount_cny"] == 120.0
+    assert p_hit["adjusted_net_amount_cny"] == 792.0
+    assert any(e.record_id == "ADJ-ECHO-PO-1" for e in p_env.evidence_index)
+
+    # 3. get_worker_engagement_summary
+    e_env = await w_tools.get_worker_engagement_summary()
+    assert e_env.data["ledger_adjustment_count"] == 2
+    assert e_env.data["adjustment_delta_hours"] == 1.5
+    assert e_env.data["adjustment_delta_amount_cny"] == 162.0
+    assert any(e.source_type == EvidenceSourceType.LEDGER_ADJUSTMENT for e in e_env.evidence_index)
+
+    # 4. get_settlement_batch_audit & 5. get_client_compliance_profile
+    c_tools = ClientLedgerTools(
+        seeded_session, ClientBoundContext(client_id="CL-SH-001", as_of=FIXED_AS_OF)
+    )
+    b_env = await c_tools.get_settlement_batch_audit(batch_id="BATCH-SH-202604-01")
+    assert b_env.data[0]["adjustment_delta_amount_cny"] == 162.0
+    assert abs(
+        b_env.data[0]["adjusted_total_amount_cny"] - (b_env.data[0]["total_amount_cny"] + 162.0)
+    ) < 1e-6
+    prof_env = await c_tools.get_client_compliance_profile()
+    assert prof_env.data["recent_settlement_batches"][0]["ledger_adjustment_count"] == 2
+
+    # 6. search_workers_read_only & 7. get_worker_recent_shifts_and_payouts
+    sw_env = await search_workers_read_only(seeded_session, "WK-SH-001")
+    assert sw_env.data[0]["ledger_adjustment_count"] == 2
+    assert sw_env.data[0]["adjustment_delta_amount_cny"] == 162.0
+    recent_env = await get_worker_recent_shifts_and_payouts(seeded_session, "WK-SH-001", days=14)
+    assert any(p["adjustment_delta_amount_cny"] == 120.0 for p in recent_env.data["payouts"])
+
+    # 8. get_settlement_batch_summary
+    bs_env = await get_settlement_batch_summary(seeded_session, "BATCH-SH-202604-01")
+    assert bs_env.data[0]["adjustment_delta_amount_cny"] == 162.0
+
+    # 9. get_high_risk_pending_overview（挂接一条待审工单验证调整计数与证据）
+    from wings.domain_ledger.models import Ticket
+
+    ticket = Ticket(
+        id="TKT-ECHO-1",
+        worker_id="WK-SH-001",
+        client_id="CL-SH-001",
+        site_id="SITE-SH-001",
+        status="pending_approval",
+        turn_no=1,
+        risk_level="medium",
+        prescreen_risk_level="medium",
+        thread_id="tkt-TKT-ECHO-1",
+        created_at=FIXED_AS_OF,
+        updated_at=FIXED_AS_OF,
+    )
+    plan = DispositionPlan(
+        id="DSP-ECHO-1",
+        entity_type="Ticket",
+        entity_id="TKT-ECHO-1",
+        turn_no=1,
+        risk_level="medium",
+        intent="pay_audit",
+        summary="核对台账调整",
+        proposed_reply="已核对",
+        evidence_citations=[],
+        guardrail_reasons=[],
+        auto_closable=False,
+        idempotency_key="echo:plan:1",
+        created_at=FIXED_AS_OF,
+    )
+    appr = ApprovalRequest(
+        id="APR-ECHO-1",
+        entity_type="Ticket",
+        entity_id="TKT-ECHO-1",
+        turn_no=1,
+        disposition_plan_id="DSP-ECHO-1",
+        status="pending",
+        risk_level="medium",
+        assigned_role="Operator",
+        due_at=FIXED_AS_OF,
+        guardrail_reasons=[],
+        idempotency_key="echo:appr:1",
+        created_at=FIXED_AS_OF,
+        updated_at=FIXED_AS_OF,
+    )
+    seeded_session.add_all([ticket, plan, appr])
+    await seeded_session.flush()
+    ov_env = await get_high_risk_pending_overview(seeded_session, "Operator")
+    ov_hit = next(it for it in ov_env.data["items"] if it["entity_id"] == "TKT-ECHO-1")
+    assert ov_hit["ledger_adjustment_count"] == 2
+    assert any(e.source_type == EvidenceSourceType.LEDGER_ADJUSTMENT for e in ov_env.evidence_index)
+
+    # DataScope 隔离：深圳站点范围不可看到上海调整记录
+    sz_scope = DataScope.restricted(client_ids=["CL-SZ-001"])
+    sz_bs_env = await get_settlement_batch_summary(
+        seeded_session, "BATCH-SH-202604-01", data_scope=sz_scope
+    )
+    assert sz_bs_env.data == []
+    sz_w_tools = WorkerLedgerTools(
+        seeded_session,
+        WorkerBoundContext(worker_id="WK-SH-001", as_of=FIXED_AS_OF, data_scope=sz_scope),
+    )
+    sz_sum_env = await sz_w_tools.get_worker_engagement_summary()
+    assert sz_sum_env.empty_reason == "no_records_in_range"
+
+    # 后置护栏校验 LEDGER_ADJUSTMENT 证据与工作空间/Copilot 人类可读展示
+    adj_ev = next(e for e in p_env.evidence_index if e.record_id == "ADJ-ECHO-PO-1")
+    guard_ok = evaluate_post_guardrail(
+        PostGuardInput(
+            prescreen=PreScreenResult(
+                risk_floor=RiskLevel.LOW,
+                redacted_content="核对补发差额",
+                original_length=6,
+                rule_set_version="v1",
+            ),
+            llm_risk_level=RiskLevel.LOW,
+            llm_citations=[
+                EvidenceCitation(
+                    source_type=EvidenceSourceType.LEDGER_ADJUSTMENT,
+                    record_id=adj_ev.record_id,
+                    verified_facts=dict(adj_ev.verified_facts),
+                )
+            ],
+            proposed_reply="已核实此前存在补差记录。",
+            allowed_evidence_index=[
+                AllowedEvidenceItem(
+                    source_type=adj_ev.source_type,
+                    record_id=adj_ev.record_id,
+                    verified_facts=dict(adj_ev.verified_facts),
+                )
+            ],
+        )
+    )
+    assert (
+        guard_ok.verified_citations[0].verification_status == EvidenceVerificationStatus.VERIFIED
+    )
+    ws_summary, ws_items = humanize_evidence(guard_ok.verified_citations)
+    cp_summary, cp_items = humanize_copilot_evidence(
+        [
+            AllowedEvidenceItem(
+                source_type=adj_ev.source_type,
+                record_id=adj_ev.record_id,
+                verified_facts=dict(adj_ev.verified_facts),
+            )
+        ]
+    )
+    assert "台账调整记录" in ws_summary and ws_items[0].label == "台账调整记录"
+    assert "台账调整记录" in cp_summary and cp_items[0].label == "台账调整记录"
